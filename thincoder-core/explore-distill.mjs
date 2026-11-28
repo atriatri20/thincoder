@@ -13,6 +13,11 @@
 import { chat } from "./provider/index.mjs"
 import { buildCompressMessages } from "./compress-form.mjs"
 import { estimateTokens, rebaseMeasured } from "./token-window.mjs"
+// 压缩/蒸馏请求形的来源面（AGENT-LOOP.md §5.5.4）：当下 provider 名与 spec 由本调用点显式传给构造器。
+import { specForModel } from "./model-specs.mjs"
+import { isThinkingRequest } from "./think-off.mjs"
+// 拍平投影与位置换算（写面单点档）：本档只读投影、写回落在在途轮的内层。
+import { flattenHistory, flatIndexOf } from "./context-push.mjs"
 
 /** Read-only knowledge tools counted as "exploration" (execute writes files → never exploration). */
 export const EXPLORE_TOOLS = new Set([
@@ -90,13 +95,28 @@ async function distillExplorations(history, start, provider, signal, agent, dept
 
   let summary
   try {
+    const spec = specForModel(provider?.model)
+    const distillerProvider = { ...provider, thinking: null }
     // Silent by design (D11): thinking:null and no onToken/onReasoning — this internal
     // distillation must not stream to the frontend. signal propagates user cancellation.
     // 会话续写形态（§6.15 / D-CC21）：messages 由单源构造器 buildCompressMessages 产出（不设第二构造
     // 点）；tools 取与回合请求同一声明面（**不带** tool_choice——实测该参数使服务端丢弃 tools 区）；
     // 不覆盖 reasoningEffort ⇒ 与回合侧同源（v3 形态）。extras 缺省 ⇒ 退化面 1（无 system / 无 tools）。
-    const resp = await chat({ ...provider, thinking: null }, {
-      messages: buildCompressMessages(history, cut, extras?.systemPrompt, EXPLORE_SUMMARY_PROMPT),
+    // 不带上一次摘要（第五参传 `null`）：摘要累积的射程是压缩（需求 §4「压缩时把上一次摘要全文并入
+    // 摘要请求的输入」），蒸馏只共用前缀、声明与 reasoningEffort（需求 §7）——不在累积之列。
+    const resp = await chat(distillerProvider, {
+      // 来源面（AGENT-LOOP.md §5.5.4）：当前 provider 名与当下 spec 由本调用点显式传入，构造器不补默认。
+      messages: buildCompressMessages(
+        history,
+        cut,
+        extras?.systemPrompt,
+        EXPLORE_SUMMARY_PROMPT,
+        null,
+        provider?.name,
+        spec,
+        isThinkingRequest(distillerProvider, spec),
+        Array.isArray(extras?.tools) && extras.tools.length > 0,
+      ),
       tools: extras?.tools,
       signal,
       // TRACES.md §6.1 D-TR4：轨迹元数据增补——kind=distill（探索蒸馏面——agent 元数据透出；
@@ -137,16 +157,23 @@ async function distillExplorations(history, start, provider, signal, agent, dept
  * ONLY after the replacement actually lands (never on no-op/failure) — callers persist the
  * compressed session (SEND-STALL-DISTILL §2.3).
  * `extras` = 前缀面（{ systemPrompt, tools }——调用点透传、与回合请求同源 · §6.15）；缺省 ⇒ 退化面 1。
+ * 射程 = 外层最后一个轮元素的内层（`CONTEXT-COMPACTION.md` §1.1）——本轮探索只在本轮自己那一截里发生；
+ * 定稿写回也是原位改那一轮的内层数组，外层元素与其它轮一条动。
  */
 export async function summarizeRunExplorations(agent, callbacks, signal, depth = 0, extras) {
-  const before = agent.history
-  const measuredEnd = Number.isInteger(agent._usageAtLen) ? agent._usageAtLen : before.length
-  const next = await distillExplorations(before, agent._runStartHistoryLen ?? 0, agent.provider, signal, agent, depth, extras)
+  const turns = Array.isArray(agent.history) ? agent.history : []
+  const last = turns.at(-1)
+  const innerLen = Array.isArray(last?.messages) ? last.messages.length : 0
+  if (innerLen === 0) return
+  const before = flattenHistory(turns)
+  const turnStart = before.length - innerLen
+  const measuredEnd = agent._usageAt ? flatIndexOf(turns, agent._usageAt) : before.length
+  const next = await distillExplorations(before, turnStart, agent.provider, signal, agent, depth, extras)
   if (!next) return
-  agent.history = next
+  last.messages = next.slice(turnStart)
   // 基线按 §3.1 **重定，不归零**：蒸馏是「替换非删除」——被换掉的那些块与替换上来的那条注记各取
-  // `estimateTokens`，差就是这一步在实测尺上的差。剪辑后仍属旧前缀的消息按身份找回，其后的第一个下标
-  // 即新的 `_usageAtLen`（与压缩同一条重定规则）。
+  // `estimateTokens`，差就是这一步在实测尺上的差。剪辑后仍属旧前缀的消息按身份找回，其后的第一个位置
+  // 即新的 `_usageAt`（与压缩同一条重定规则）。
   const kept = new Set(next)
   const dropped = before.filter((m) => !kept.has(m))
   const note = next.find((m) => typeof m.content === "string" && m.content.startsWith("[Exploration summary]"))

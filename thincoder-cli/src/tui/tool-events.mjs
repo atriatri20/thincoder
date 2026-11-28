@@ -81,13 +81,24 @@ export function buildToolCallbacks(deps) {
   // dispatched inside executeToolCalls; onTurnEnd fires after the turn loop
   // resumes). If a future change calls flushStream mid-advisor-execution the
   // in-progress thinking WOULD be lost — keep the ordering, or flush here too.
-  const flushStream = () => {
-    if (state.reasoning) {
-      pushLine(state.reasoning, C.reason, "thinking")
-      // Reasoning folds IMMEDIATELY on flush (user ruling 2026-08-30): default-folded,
-      // named header + tail 3 — same shape as the restore path, zero exceptions.
-      state.reasoning = ""
+  const flushReasoning = () => {
+    if (!state.reasoning) return
+    const phase = state._reasoningPhase ?? "thinking"
+    const durationMs = typeof state._reasoningStartedAt === "number" ? Math.max(0, Date.now() - state._reasoningStartedAt) : null
+    pushLine(state.reasoning, C.reason, "thinking")
+    const flushed = state.lines[state.lines.length - 1]
+    if (flushed && flushed._kind === "thinking") {
+      flushed._phase = phase
+      if (durationMs !== null) flushed._durationMs = durationMs
     }
+    // Reasoning folds IMMEDIATELY on flush (user ruling 2026-08-30): default-folded,
+    // named header + tail 3 — same shape as the restore path, zero exceptions.
+    state.reasoning = ""
+    state._reasoningPhase = null
+    state._reasoningStartedAt = null
+  }
+  const flushStream = () => {
+    flushReasoning()
     if (state.streaming) {
       pushLine(state.streaming, C.text, "text")
       state.streaming = ""
@@ -101,18 +112,28 @@ export function buildToolCallbacks(deps) {
       // block (D4). Event tokens (⟦ev⟧…) update ONLY the header state — never the
       // block content, never the main stream (D1). Routing details in subagent-blocks.
       if (routeSubToken(state, t, scheduleRender)) return
+      flushReasoning()
       ensureAssistantLabel()
       state.streaming = appendCapped(state.streaming, t, STREAM_CAP_OPTS) // §5.1 STREAM_MAX_CHARS
-      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §7.7）：①流式——主文本增量
+      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §4 状态栏与活动）：①流式——主文本增量
       scheduleRender()
     },
-    onReasoning: (t) => {
+    onReasoning: (t, meta) => {
       // Subagent reasoning tokens also carry role#id/ prefix — appended into the block
       // buffer as kind=think (F2: same treatment as the main reasoning stream).
       if (routeSubReasoning(state, t, scheduleRender)) return
       ensureAssistantLabel()
+      const phase = meta?.phase === "planning" ? "planning" : "thinking"
+      if (state.reasoning && state._reasoningPhase && state._reasoningPhase !== phase) {
+        flushReasoning()
+      }
+      if (!state.reasoning) {
+        state._reasoningPhase = phase
+        state._reasoningStartedAt = Date.now()
+        state.status = phase === "planning" ? "Planning next moves…" : "Thinking…"
+      }
       state.reasoning = appendCapped(state.reasoning, t, STREAM_CAP_OPTS) // §5.1 STREAM_MAX_CHARS
-      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §7.7）：①流式——推理增量
+      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §4 状态栏与活动）：①流式——推理增量
       scheduleRender()
     },
     onToolCall: (name, args, toolId) => {
@@ -131,7 +152,7 @@ export function buildToolCallbacks(deps) {
       flushStream()
       ensureAssistantLabel()
       state.currentTool = name
-      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §7.7）：②工具面——调用（标题行 ∕ 状态栏）
+      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §4 状态栏与活动）：②工具面——调用（标题行 ∕ 状态栏）
       // Advisor's effective model (resolved once for the status line + inline title below).
       const advModel = name === "advisor" ? (() => { try { return resolveAdvisorProvider(agent).model } catch { return null } })() : null
       // Update status bar with current tool and key arguments for user visibility
@@ -146,6 +167,9 @@ export function buildToolCallbacks(deps) {
         state.status = `glob: ${args.pattern}`
       } else if (name === "websearch" && args.query) {
         state.status = `search: ${args.query.length > 40 ? args.query.slice(0, 40) + "…" : args.query}`
+      } else if (name === "step" && (args.title || args.goal)) {
+        const g = String(args.title || args.goal).replace(/\s+/g, " ").trim()
+        state.status = `step${args.readonly ? "(ro)" : ""}: ${g.length > 45 ? g.slice(0, 45) + "…" : g}`
       } else if (name === "advisor") {
         state.status = `advisor review (round ${(agent._advisorRound || 0) + 1}${advModel ? " · " + advModel : ""})`
       } else {
@@ -179,12 +203,12 @@ export function buildToolCallbacks(deps) {
       budgetSync()
       tickStart(name, toolId)
     },
-    // docs/cli/design/TUI.md §6.8（方案 e）：dispatch runOne 把工具 ctx 上的 _subagentKey（sync spawn/
+    // docs/cli/design/TUI-TOOL-OUTPUT.md §3 分流（方案 e）：dispatch runOne 把工具 ctx 上的 _subagentKey（sync spawn/
     // escalate 成功路径设置——relayPrefix 去尾）作为第 4 参传来——undefined 兼容既有
     // 签名（普通工具/老回调/错误路径不带 key）。
     onToolResult: (name, result, toolId, subKey) => {
       state.currentTool = null
-      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §7.7）：②工具面——结果（含子代理 ∕ escalate ∕ advisor 面同刻）
+      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §4 状态栏与活动）：②工具面——结果（含子代理 ∕ escalate ∕ advisor 面同刻）
       // AGENT-LOOP-SUBAGENT.md §6.7 merged family: route per the action recorded at onToolCall (no record = default spawn).
       let subAction = null
       if (name === "subagent") {
@@ -207,9 +231,9 @@ export function buildToolCallbacks(deps) {
         settleToolBlock(state, name, toolId, "completed")
         // Async spawn (AGENT-LOOP-SUBAGENT.md §6.7.3 D-A1): the result is a status JSON, not a report — the
         // child KEEPS running; skip the freeze (it would tombstone a live block and
-        // drop its relay stream). 块保 live——settle 发 ⟦ev⟧settled；冻结落消费窗（#746 · ASYNC-POOL §6.8）。
+        // drop its relay stream). 块保 live——settle 发 ⟦ev⟧settled；冻结落消费窗（#746 · ASYNC-POOL §1 挂起与 digest）。
         if (!isAsyncSpawnResult(result)) {
-          // §6.8 sync spawn 完成精确冻结：结果按 key 归属三支——
+          // TUI.md §2 渲染 sync spawn 完成精确冻结：结果按 key 归属三支——
           // ① dispatch 同步成功路径带 subKey（ctx._subagentKey = relayPrefix 去尾）：
           //    finishSubTaskKey 按 key 精确冻——不再落 finishSubTask 的"最早 started"
           //    启发式（async eng-coder 先启动时 explore 完成会误冻其块——7.2.3.1/T-F2）；
@@ -242,10 +266,10 @@ export function buildToolCallbacks(deps) {
         settleToolBlock(state, name, toolId, "completed")
         // ESCALATE.md §5 D-R17b (R17): async escalate ack ({id, role:"escalate", status:
         // running|queued}) — the child KEEPS running — skip the freeze like the
-        // async spawn path (settle ⇒ ⟦ev⟧settled 驻留；冻结落消费窗——#746 · ASYNC-POOL §6.8；
+        // async spawn path (settle ⇒ ⟦ev⟧settled 驻留；冻结落消费窗——#746 · ASYNC-POOL §1 挂起与 digest；
         // cancel 径 ⟦ev⟧stopped 即冻——照旧). Sync results (async:false) freeze below.
         if (!isAsyncSpawnResult(result)) {
-          // §6.8（round1 #2）：escalate 成功返回带 subKey（escalate#N）→ 精确冻；
+          // §4 统一 settle（round1 #2）：escalate 成功返回带 subKey（escalate#N）→ 精确冻；
           // 失败/老回调无 subKey → 不冻结任何块（F-2 收窄——finishSubTask 恒 no-op，
           // 块由回合尾 freezeAllSubTasks 兜底清场）。
           // SYNC-CANCEL（R6）：同上——escalate 路径同款扩展（sync escalate 无 registry——
@@ -256,6 +280,14 @@ export function buildToolCallbacks(deps) {
           } else {
             finishSubTask(state, ["escalate"], note)
           }
+          freezeDoneSubTasks(state)
+        }
+      } else if (name === "step") {
+        // `step` 分叉微步（STEP-FORK.md §3）：通过 ctx._subagentKey（subKey = step#N / step-ro#N）
+        // 即时冻结对应活动区块；外层 `❯ step` 工具块继续走下方通用分支保留精炼返回摘要。
+        const note = result.includes(TURN_CAP_MARK) ? "turn cap reached — work may be partial" : result.includes(STOPPED_MARK) ? "stopped by user — work may be partial" : null
+        if (subKey !== undefined && subKey !== null && subKey !== "") {
+          finishSubTaskKey(state, String(subKey), note)
           freezeDoneSubTasks(state)
         }
       } else if (name === "consult_stop") {
@@ -334,7 +366,7 @@ export function buildToolCallbacks(deps) {
       }
       if (!part.text) return
       if (routeSubToolOutput(state, name, part, scheduleRender)) return
-      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §7.7）：②工具面——输出流（含 advisor 输出）
+      state.lastOutputAt = Date.now() // 停滞轻显形（TUI.md §4 状态栏与活动）：②工具面——输出流（含 advisor 输出）
       if (name === "advisor") {
         // Accumulate to buffer — formatTables + wrapText in render-conversation
         // handles markdown formatting, same as main agent response.
@@ -370,17 +402,17 @@ export function buildToolCallbacks(deps) {
       }
       scheduleRender()
     },
-    // Manual-tier auto-turn digests (agent-turn.mjs suspension driver) pass null
-    // handlers — permission requests then deny WITHOUT a panel (AGENT-LOOP-ASYNC-POOL.md §6.8 D-S7: no modal
-    // during unattended digestion) and question errors out instead of hanging.
+    // AGENT-LOOP-ASYNC-POOL.md §8.7「工具面与审批呈递不按轮型改变」：审批面按批准档给（handler = 寻常路径，
+    // 自动回合与用户回合同一份）；端壳根本没有 handler 时权限请求按「无 handler = 拒」收口，
+    // 提问则以可读句返回而不挂起。
     ...(askPermission ? { onPermissionRequest: (name, args) => askPermission(name, args) } : {}),
     // Merged batch ask (D-B1): one confirmation for N non-readonly tools in
     // the same response — "approve all / one by one / deny" (key-handler resolves
     // the verdict string; approveAll is batch-scope only, never the AUTO flag).
     ...(askBatchPermission ? { onBatchPermissionRequest: (req) => askBatchPermission(req) } : {}),
-    ...(askQuestion ? { onQuestion: (text, options) => askQuestion(text, options) } : {}),
-    // SSH 凭据窗（SSH-SESSION 批 §6.22 ⑧）：注入面 = 交互面 askSecretInput；未注入（无人值守档 /
-    // headless 装配）⇒ 端面显式拒（可读句 + 指引——不挂起、不静默；核工具侧同族兜底句单源 =
+    ...(askQuestion ? { onQuestion: (text, options, meta) => askQuestion(text, options, meta) } : {}),
+    // SSH 凭据窗（SSH-SESSION 批 §6.22 ⑧）：注入面 = 交互面 askSecretInput；未装配（headless ∥ 端壳无该门）
+    // ⇒ 端面显式拒（可读句 + 指引——不挂起、不静默；核工具侧同族兜底句单源 =
     // secret-prompt.mjs `SECRET_NO_UI_TEXT`）。
     onSecretInput: askSecretInput ? (payload) => askSecretInput(payload) : () => refuseSecretInput(),
     // Compression lifecycle (CONTEXT-COMPACTION.md §7 D-C2): the compression session
@@ -426,11 +458,16 @@ export function buildToolCallbacks(deps) {
       render()
     },
     onTaskUpdate: (items) => {
+      const prevLen = Array.isArray(state.tasks) ? state.tasks.length : 0
       state.tasks = items
-      const done = items.filter((i) => i.status === "done").length
-      // Leave trace with current task title: reviewing history shows what was in progress
-      const current = items.find((i) => i.status === "in_progress")
-      pushLine(`  [task] ${done}/${items.length}${current ? ` ▶ ${current.title}` : ""}`, C.dim)
+      if (items.length === 0) {
+        if (prevLen > 0) pushLine("  [task] cleared", C.dim)
+      } else {
+        const done = items.filter((i) => i.status === "done").length
+        // Leave trace with current task title: reviewing history shows what was in progress
+        const current = items.find((i) => i.status === "in_progress")
+        pushLine(`  [task] ${done}/${items.length}${current ? ` ▶ ${current.title}` : ""}`, C.dim)
+      }
       render()
     },
     // Incremental save: flush to disk every 5 tool turns — mid-crash loss window shrinks from an entire round to a few turns
@@ -442,12 +479,13 @@ export function buildToolCallbacks(deps) {
         // returning to the TUI — without flushing, old thinking bleeds into
         // the next turn and the guard reminder is invisible.
         flushStream()
-        // Mirror the last system-reminder from agent.history so guard
-        // pushback messages appear in the conversation at the right spot.
-        const last = agent.history.at(-1)
+        // Mirror the last system-reminder from the待发队（B 段）——注入不在机读线上，`agent.history.at(-1)`
+        // 恒是轮壳（`.content` 为 undefined）。队列空 ⇒ 无镜像。
+        const pending = Array.isArray(agent._pendingInject) ? agent._pendingInject : []
+        const last = pending.at(-1)
         if (last?.role === "user" && typeof last.content === "string" && last.content.startsWith("[System reminder:")) {
           // Reminders can embed long prior tables — show only the first lines
-          // (the full text is in agent.history); 3 lines + ellipsis.
+          // (the full text is delivered in the request); 3 lines + ellipsis.
           const lines = last.content.split("\n")
           const shown = lines.length > REMINDER_CAP ? lines.slice(0, REMINDER_CAP).join("\n") + "\n…" : last.content
           pushLine(shown, C.warn)

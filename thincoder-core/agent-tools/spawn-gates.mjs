@@ -18,6 +18,12 @@
  */
 export const ROUND_VALUES = ["initial", "fix"]
 
+/** explore 彻底程度合法值（单源：schema 面与校验面同引用）。 */
+export const EXPLORE_THOROUGHNESS_VALUES = ["quick", "medium", "thorough"]
+
+/** 只读轻派单角色（explore / plan）：只需 goal + scope 必填，其余三项可选（传了仍按原序拼入任务书）。 */
+const READONLY_LIGHT_ROLES = new Set(["explore", "plan"])
+
 /** 任务书样例内容（供人照抄；不是门的判据——门只判存在 / 类型 / 非空）：非工程角色
  *  = 四项核心 + `scope`（工程角色无任务书文本参数——任务书 = 绑定批档，按角色切片（§8.1））。 */
 const TASK_BOOK_CORE_MIN = {
@@ -120,39 +126,56 @@ const TASK_BOOK_LABELS = {
   reportFormat: "Delivery report format",
 }
 
+/** 角色 → 该角色的任务书必填名集：工程角色空集；只读轻派单角色（explore / plan）= goal + scope；
+ *  写盘/执行角色（coder / tester）= 四项核心 + scope。 */
+export function requiredTaskBookParamsFor(role) {
+  if (isEngineeringRole(role)) return []
+  if (READONLY_LIGHT_ROLES.has(role)) return ["goal", "scope"]
+  return taskBookParamsFor(role)
+}
+
 /**
  * F2 任务书参数校验（ENGINEERING-MODE-V2-MODULE-DELEGATION §2.2）· **非工程角色**：
- * 名集按角色取（`taskBookParamsFor(role)` = 四项核心 + `scope`）。判据只有三条——参数存在 ∧
- * typeof string ∧ trim() 非空。不读内容：无正则、无标题匹配、无双语 marker。缺 / 空白 /
- * 非字符串 → 合并抛，文案逐项点名该参数；`scope` 缺失而 `designPoints` 在场时，文案附一句
- * 指路（只作文案，不加判据；工程角色不经本门——它们拒收全部自由文本键）。
+ * 必填名集按角色取（explore / plan = goal + scope，其余三项可选；coder / tester = 四项核心 + scope）。
+ * 判据只有三条——必填项存在 ∧ typeof string ∧ trim() 非空；可选项若在场须为 string；explore 的
+ * thoroughness 若在场须属 EXPLORE_THOROUGHNESS_VALUES。不读内容：无正则、无标题匹配、无双语 marker。
  */
 export function validateTaskBookParams(args, role) {
   const a = args ?? {}
-  const names = taskBookParamsFor(role)
+  const required = new Set(requiredTaskBookParamsFor(role))
+  const allNames = taskBookParamsFor(role)
   const fifth = TASK_BOOK_PARAMS.fifth
   const otherFifth = "designPoints"
   const failed = []
-  for (const name of names) {
+  for (const name of allNames) {
     const v = a[name]
+    const isReq = required.has(name)
     if (v === undefined || v === null) {
+      if (!isReq) continue
       const hint = name === fifth && a[otherFifth] !== undefined && a[otherFifth] !== null
         ? ` (got ${otherFifth} instead — ${otherFifth} is retired for every role; the fifth parameter here is ${fifth})`
         : ""
-      failed.push(`${name} — missing (the task book is four core parameters + the role's fifth)${hint}`)
+      failed.push(`${name} — missing${hint}`)
     }
     else if (typeof v !== "string") failed.push(`${name} — must be a string (got ${typeof v})`)
-    else if (v.trim() === "") failed.push(`${name} — blank (trim() is empty)`)
+    else if (isReq && v.trim() === "") failed.push(`${name} — blank (trim() is empty)`)
+  }
+  if (role === "explore" && a.thoroughness !== undefined && a.thoroughness !== null) {
+    if (!EXPLORE_THOROUGHNESS_VALUES.includes(a.thoroughness)) {
+      failed.push(`thoroughness ∈ {${EXPLORE_THOROUGHNESS_VALUES.join(", ")}} (got ${JSON.stringify(a.thoroughness)})`)
+    }
   }
   if (failed.length === 0) return
+  const reqDesc = READONLY_LIGHT_ROLES.has(role)
+    ? `goal / scope required (knownFacts / acceptance / reportFormat optional)`
+    : `four core parameters (${TASK_BOOK_PARAMS.core.join(" / ")}) plus ${fifth}`
   throw new Error(
     `Spawn task-book gate (role='${role}'): ${failed.join(" · ")}. ` +
-    `The task book is four core parameters (${TASK_BOOK_PARAMS.core.join(" / ")}) plus ${fifth} ` +
-    `(the fifth parameter for role='${role}'); a missing, blank or non-string value is a dispatch defect and the spawn is refused.`)
+    `The task book requires ${reqDesc}; a missing, blank or invalid value is a dispatch defect and the spawn is refused.`)
 }
 
 /** 非工程角色任务书 → 子代理任务书文本（**非门禁**，纯拼装）：按 `taskBookParamsFor(role)` 固定序
- * + 标签，空值跳过，`\n\n` 分隔。拼装单源 = 本函数——子代理 input、权限预览与探针判官同源。
+ * + 标签，空值跳过，`\n\n` 分隔；explore 若传 `thoroughness` 则附深度行。
  * 工程角色名集为空 ⇒ 返回空串（任务书 = 绑定批档，按角色切片（§8.1），运行时不拼装——KD-SC5）。 */
 export function composeTaskBookBrief(args, role) {
   const a = args ?? {}
@@ -161,42 +184,34 @@ export function composeTaskBookBrief(args, role) {
     const v = a[name]
     if (typeof v === "string" && v.trim() !== "") parts.push(`${TASK_BOOK_LABELS[name]}: ${v.trim()}`)
   }
+  if (role === "explore" && typeof a.thoroughness === "string" && a.thoroughness.trim() !== "") {
+    parts.push(`Thoroughness: ${a.thoroughness.trim()}`)
+  }
   return parts.join("\n\n")
 }
-
-/**
- * F6 过程档 basename 族（父侧维护文件——AGENT-LOOP-SUBAGENT.md §6.9 R26 同族扩展）：
- * CHANGELOG.md。（台账 = 用户数据目录键控库——项目内无文件，不再入族；老台账族 todo.md /
- * todo-archive.md / checklist 族随 M2 SQLite 化 + M7 checklist 废除退役。）
- * 大小写不敏感全名匹配（路径任意层——归一化在调用点 normalizeFileList 已做）。
- */
-const PROCESS_BASENAMES = new Set(["changelog.md"])
 
 /**
  * 写域 basename（**模式无关**——#33 二道防线；`PROJECT-MANIFEST.json` 是项目级状态档，其写门对任何会话生效；设计 docs/core/design/MANIFEST.md §2.5 / KD-M1-14）：
  * PROJECT-MANIFEST.json = M1 项目状态档——写门唯主 agent（`manifest.mjs` `writeManifest` 的
  * `writer` 闸，fail-closed）；本常量 = `files` 声明面**第二道防线**（子代理无法把该路径声明为
  * 写域）。字面量（匹配前已大小写归一；**不** import `MANIFEST_REL`——保本模块「叶子·零 import」
- * 性质；单源指针 = `thincoder-core/manifest.mjs`）。**不入** `PROCESS_BASENAMES`：两族理由不同
- * ——过程档 = 父侧对账职责；本档 = 写门唯主 agent。
+ * 性质；单源指针 = `thincoder-core/manifest.mjs`）。本谓词唯一的一支。
  */
 const MANIFEST_BASENAME = "project-manifest.json"
 
 /**
- * F6 files 声明面拦截谓词（ENGINEERING-MODE-V2-MODULE-DELEGATION §2.2）：过程档（父侧职责）与项目状态档
+ * F6 files 声明面拦截谓词（ENGINEERING-MODE-V2-MODULE-DELEGATION §2.2）：项目状态档
  * → 收集全部违规后抛合并错误（fail-closed——错误即工具结果 JSON——无排队残留）。目录声明不在本谓词
  * （normalizeFileList 循环内先行拒——错误序不变）。调用点 = normalizeFileList（subagent-scheduler.mjs——
- * 本谓词在循环后跑——目录错误先于过程档错误）。
+ * 本谓词在循环后跑——目录错误先于本谓词错误）。
  * 产品面路径（含仓根 `scripts/**` · `test/**`）本就该进 `files` 声明面——工程工具面退役后不再有这一臂。
  */
-export function rejectProcessDocPaths(files) {
+export function rejectParentOwnedPaths(files) {
   const violations = []
   for (const f of Array.isArray(files) ? files : []) {
     const segs = String(f).replace(/\\/g, "/").split("/").filter((s) => s)
     const base = (segs[segs.length - 1] ?? "").toLowerCase()
-    if (PROCESS_BASENAMES.has(base)) {
-      violations.push(`Parent-side maintained file ${f} must not be listed in files — reconciliation is the parent's duty; use the design-doc path if you need to edit a design doc`)
-    } else if (base === MANIFEST_BASENAME) {
+    if (base === MANIFEST_BASENAME) {
       violations.push(`Manifest file ${f} must not be listed in files — PROJECT-MANIFEST.json is the project state manifest and the main agent is its only writer (M1 write gate); this files-domain check is the second line of defense`)
     }
   }

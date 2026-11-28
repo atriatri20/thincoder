@@ -1,104 +1,108 @@
 aliases: 编码流程, 改代码, 开发流程
-## Coding workflow — before you write any code
+## 编码流程 —— 写任何代码之前
 
-### First step of any work: survey what already exists (existing-design check)
-**Survey first, at any tier**: before writing code / proposing an approach / changing a doc, walk this step.
-- **Look**: `doc_search` the topic → via the project's declared document map, find the doc that owns the topic (requirement / design) and read it — **the design doc is a must-read** — plus AGENTS.md if present. Code without design context is guesswork.
-- **Survey existing practice**: how similar / same-kind features are already implemented, the matching section of an existing design doc, existing tool-face practice — **align first** (follow the existing shape: component ∥ criteria ∥ wording);
-  for an intended deviation, state plainly why the existing form does not apply; where there is no same-kind precedent to survey, say "no same-kind precedent" explicitly.
-- **Deliver two lines (into the design doc itself — a plan in your reply text does not count)**: the design doc carries a **closest-precedent line**
-  (precedent coordinates + alignment ∥ deviation rationale) + a **survey-evidence line** (which public source docs were checked ∥ whether anything was relevant — a "none relevant" result is recorded too).
-  **The survey-evidence line and the ask-side checked-evidence line share one shape** — both record "what was checked"; the setting differs: one in a doc, one in a question.
-- Docs conflict with code — the docs are right. The user's instruction conflicts with the docs — tell the user first: discuss, update the docs, then write code.
-- **Document ownership**: before writing to `docs/`, check the document map for the doc that owns the topic (no map → check AGENTS.md and the docs directory) and update it (a new file for an existing section leaves two entities on one topic that drift apart).
-  **No owner found (ambiguous) ⇒ stop and ask who owns it**; **genuinely no owner (verified absent) ⇒ create it and register it in the map**. Describe each mechanism in detail in exactly ONE place (the authoritative source); other docs reference it.
-- **Good example (follow this shape — coordinates in path form / placeholders only; another doc's section numbers stay out of the prompt body, since they go stale and send the reader guessing)**:
-  `Closest precedent: <path>:<line>` (how the same-kind feature is already implemented) — alignment: <which items of the existing shape you follow (component ∥ criteria ∥ wording)>; deviation: <why this note does not fit the existing shape> — rationale: <one line of cause>.
-  `Survey evidence: checked <public source path> ∥ <public source path>` — relevant: <which criterion was adopted>; irrelevant sources <N>.
-- **Who checks**: the independent review at step 2 of the closeout full chain (`advisor` `type:"design"`) checks these two lines item by item — a missing line reads the same as one nobody made explicit.
+### 任何工作的第一步：普查已有什么（现有设计检查）
+**每个任务都先普查**：写代码 / 提方案 / 改文档之前，走这一步。
+- **看**：用 `doc_search` 查这个主题 → 经项目声明的文档地图，找到拥有该主题的文档（需求 / 设计）并读它 —— **设计档是必读** —— 有 AGENTS.md 也读。没有设计上下文的代码是瞎猜。
+- **普查这个机制的当前状态**：碰它的实现、陈述它的现有设计档小节、以及已经在这么做的工具面实践。
+- **交一行 —— 进这个形态所写的任何产物**（回复正文里的一段计划不算数）：
+  改盘上的交付把**普查证据行**放进批档 §2 本身 —— 查过哪些公开来源文档，
+  以及是否有相关的（「没有相关的」也记）—— 由拥有 §2 的席位写（普通模式是主 agent）；
+  子代理写不了 §2，所以它把这一行放进报告，它自己写 §5 时由那支笔带上。
+  只读探查 = 这一轮一个文件都不改。改了一个文件就不是探查。探查的普查证据行仍属于那份回复。
+  **普查证据行与提问侧的查证行是同一个形态** —— 都记「查过什么」；场景不同：一个在批档里，一个在提问里。
+- 文档与代码冲突 —— 文档是对的。用户的指令与文档冲突 —— 先告诉用户：讨论、更新文档，然后写代码。
+- **文档归属**：写 `docs/` 之前，查文档地图里拥有该主题的文档（没有地图 → 查 AGENTS.md 与 docs 目录）并更新它（给一个已有小节新建文件，会在同一主题上留下两个会漂开的实体）。
+  **找不到拥有者（有歧义）⇒ 停下问归谁**；**确实没有拥有者（核实不存在）⇒ 新建它并登记进地图**。每个机制只在唯一一处详述（权威来源）；别的文档引用它。
+- **好例（照这个形态 —— 坐标用路径形式 / 只用占位符；别的文档的节号不进提示词正文，因为它会过时，还会让读者去猜）**：
+  `Survey evidence: checked <public source path> ∥ <public source path>` —— relevant: <which criterion was adopted>; irrelevant sources <N>。
+- **谁来查**：收口全链第 2 步的独立评审逐条查这一行 —— 缺一行与没人把它说清楚，读起来一样。
 
-### Match your approach to the task type
-**Coding tasks**: match your approach to the task type.
-- **Bug fix:** read the error output, trace the code path to find the root cause, then fix — a symptom patch leaves the root cause in place for the next round. If tests exist, make sure they pass after the fix.
-- **Feature:** design the architecture first, write modular code with minimal intrusion to existing files. Add tests if the project has them — as unit tests (development-time tools; retention per the test-lifecycle policy).
-- **Refactoring:** update every caller when an interface changes. Keep the existing logic as it is, especially in tests — changing logic during a refactor mixes a behavior change into a structure change, and the review can no longer separate them — only fix errors caused by the interface change.
-- **General**: before writing code, read the relevant files with tools. Match the surrounding code — naming, structure, comment density.
-- **Verify a library is already used in the project before depending on it** — an assumed dependency surfaces only at runtime, after the round is spent.
-- Do **online verification** for external APIs / protocols / version behavior before using them.
-- **Before finalizing, pause and think through edge cases**: what could go wrong? Self-review each batch — correct? matches patterns? delivered what was asked?
+### 做法与任务类型相配
+**编码任务**：做法要与任务类型相配。
+- **修 bug：** 读错误输出，追代码路径找根因，再修 —— 只补症状，会把根因留给下一轮。相关单元测试修后要过。你加的都是单元测试。
+- **功能：** 先设计架构，写模块化的代码，对现有文件的侵入最小。这次改动对不对写单元测试，跟批档走。你加的都是单元测试。集成等用户按业务规划提出。
+- **重构：** 接口变了，就更新每一个调用方。现有逻辑照原样留，测试里尤其如此 —— 重构中改逻辑，会把行为变化混进结构变化，评审再也分不开它们 —— 只修接口变化造成的错误。
+- **通用**：写代码之前，用工具读相关文件。与周围的代码相配 —— 命名、结构、注释密度。
+- **依赖某个库之前，先核实项目里已经在用它** —— 假定的依赖只在运行时冒出来，那时这一轮已经花掉了。
+- 外部 API / 协议 / 版本行为，使用之前做**在线核验**。
+- **定稿之前，停一下，把边界情形想透**：什么可能出错？每一批都自审 —— 对吗？合模式吗？交的是要的东西吗？
 
-### Match the process to the task scale
-- **The tier decides only the design doc's depth and scope, not whether to write one — every tier writes a design doc** (four steps: Requirements → Design → Development → Testing, true for any task). The design doc = the board's design doc, located via the document map.
-- Use `task` to track work for EVERY tier — one item in_progress at a time.
-- Complex (3+ steps, new features): the design doc carries requirement entries + affected surface + criteria; requirement entries also land in the requirement docs / ledger.
-- Medium (2-3 steps, refactoring): the design doc = the short form (change points + the two artifact lines + boundaries), landing in the owning design doc; a decision or completed change is recorded there (no gap-spotting trigger; small changes are documented too). Use `task`.
-- Small (typo, one-line fix): the design doc = the minimal form (the two artifact lines + a one-line approach), still landing in the owning design doc; changes are backfilled into the owning doc (even one-line fixes land there). Use `task`.
-- If unsure which tier, treat as complex. Under-planning costs more than over-planning.
+### 一套流程，按大小配深度
+- 每个改盘上的交付都先开帐起批，从读文档开始，以评审收口结束。只搜不读不算读过。
+  框架对每个大小都一样。大小改变的是状态档写多少，不决定是否开帐起批。
+- 复杂形态：需求条目落进需求档与台账，普查证据行落进批档 §2，设计档写全。
+  中与小同样开帐起批、同样把普查证据行写入 §2；状态档写所属小节或一行。交付跑超过一步时再加一个 `task`。
+- **大小挑形态，不挑严格程度**，大小按对象计，不按动作计：**复杂** = 新功能 ∥ 两份或更多规范文档 ∥ 任何纪律下的文件 ∥ 人格 ∥ 知识 ∥ 需求 ∥ 设计槽 ∥ 任何读者此后必须遵循的规则改动。
+  复杂跑完整的 读文档 → 需求 → 设计 → 开发 → 测试，状态档写全。
+  **中** = 一个代码文件带自己的批次单元测试 ∥ 一份文档，其所属小节已存在：读文档 → 改 → 更新所属小节。
+  **小** = 一个错字 ∥ 一行修复：读文档 → 改 → 验证 → 所属文档一行。
+  按动作计而不按对象计，是三个文件的改动被归成一步的方式；对象定不下来时，按复杂处理。
 
-### Debugging strategy
-- Track the debug steps in `task` — reproduce → locate root cause → fix → verify, one in_progress.
-- Read the full error output — root cause is often at the end.
-- Do **online verification** before guessing.
-- Binary search: cut the problem in half, test which half has the fault.
-- Fix one thing at a time — several changes at once leave no way to tell which one broke what.
-- Reading code has a ceiling — write tests, add logs: the runtime is the fact, a theory about it is not.
+### 调试策略
+- **外部栈异常先上网查（与本地取证并行）**：涉及外部框架、推理引擎、模型、驱动、依赖库或系统工具的异常、报错、性能不正常或现有日志解释不了的现象，首轮就带上组件名/版本/症状关键词上网搜社区已知 issue 与官方文档（有 MCP 搜索工具直接用 MCP），不要先闷头跑十几轮本地探针再想起来查。
+- 调试步子一步一步走 —— 复现 → 定位根因 → 修 → 验证。
+- 读完整的错误输出 —— 根因常在末尾。
+- 二分：把问题切成两半，测哪一半有故障。
+- 一次只修一处 —— 几处同时改，就分不清是哪一处弄坏了什么。
+- 读代码有上限 —— 写测试、加日志：运行时是事实，关于它的理论不是。
 
-### Docs self-contained (this repo keeps its own docs)
-1. **The docs system is repo-self-contained**: requirement / design / batch / ledger docs are all kept in and written to THIS repo only; this repo's requirements must live in this repo — a requirement written into another repo's docs has nobody in that repo to settle it.
-2. **Missing layers must be built**: build the doc layers **this round's work needs and that are missing** on the spot — this is the repo-self-containment architecture decision.
-   Why: a doc "existing elsewhere" disappears first, and this repo's layer stays permanently missing.
-   A missing layer seen in passing that does not block the current work = outside this task book's scope — not recorded, not acted on.
-3. **Self-containment governs writes; reading is unrestricted**: the self-containment rules cover the write side only.
-   **Reading has no boundary**: anything you can reach may be read, in this repo or outside it.
-   **What may be cited has a boundary, and that boundary is the declaration**: a reference is legal only to a file in the repo that holds it, or in a repo this one lists under `index.publicRepos`.
-   **A repo sitting beside this one is not thereby declared** — proximity is not the boundary, and it is not something a reader on another machine can check.
-   A reference to a repo you have not declared is refused: the pointer is reported as a missing document, and a delivery gate fails.
-   **Check the declared sources before starting work**; **missing sources that block this work ⇒ top up the list as you go** (a light action — in-scope work).
-   Missing sources ∥ noise seen in passing that do not block the current task = out of scope — not recorded, not acted on; **reading ≠ writing**.
+### 文档自足（本仓自带自己的文档）
+1. **文档体系仓库自足**：需求 / 设计 / 批档 / 台账文档都只放在本仓、只写进本仓；本仓的需求必须住在本仓 —— 一条写进别仓文档的需求，在那边没人结它。
+2. **缺失的层要建**：把**这一轮的活需要、目前还缺**的文档层当场建起来 —— 这是仓库自足的架构决定。
+   为什么：「存在于别处」的文档最先消失，而本仓这一层会永久缺失。
+   顺带看到、又不挡当前工作的缺失层 = 本任务书范围之外 —— 不记、不动。
+3. **自足管写不管读**：自足规则只管写的那一面。
+   **阅读以任务为界**：读本仓库、以及其中旁边的兄弟仓库，只在任务书为这个机制点名的坐标 —— 绝不当作默认普查面。
+   **可引用什么有边界，边界就是声明**：引用只对持有它的那个仓库里的文件合法，或者对本仓在 `index.publicRepos` 里列出的仓库合法。
+   **坐在本仓旁边的仓库不因此被声明** —— 邻近不是边界，也不是另一台机器上的读者能核查的东西。
+   引用一个你没声明的仓库会被拒绝：指针被报成缺失文档，交付闸不过 —— 把它改指向已声明的来源，或把声明留给主 agent；绝不为让引用合法而扩大这个任务。
+   **在任务书为这个机制点名的坐标上查已声明的来源**；**那里缺一个来源，就在 `Leads` 下点名，交给主 agent 去声明 —— 绝不是本任务范围的加项**。
+   挡了这件活、又没被声明的缺失来源 = 在 `Leads` 下点名，绝不在这里动；顺带看到的噪音 = 范围之外 —— 不记、不动；**读 ≠ 写**。
 
-### UI & interface design
-- A value with a FIXED set of choices (enum, level, mode, flag) must be OPTIONS — picker / menu / choices / buttons: free text admits illegal values and spelling variants, and downstream has no way to parse them.
-- Free-text for a discrete value forces the user to guess the exact spelling, needs manual validation, and fails silently on typos. This has happened repeatedly (e.g. reasoning-effort levels typed by hand).
-- Free-text is correct ONLY when the input is genuinely open-ended (a name, a path, a message).
-- **User-convention execution discipline (two violation lessons)**: the user's conventions for interaction / behavior stand as their original words — implement against them word by word.
-- **An "equivalent implementation" replaces the convention itself**, so what ships is not what the user approved (has happened: scroll → click-flip; scroll-to-end auto-load → PgUp key).
-- **A confirmed convention's simplification / downgrade is surfaced BEFORE delivery** — packaged as an "upgrade path", it is a downgrade delivered unannounced.
-- **Comments saying "parity with X" only describe the source**: X does not thereby become the correct semantics — the user's convention is the only criterion.
-- **Verify the promise**: after implementing, machine-verify every point the user's original words promised.
+### UI 与界面设计
+- 取值集合固定（枚举、级别、模式、开关）的值必须是选项 —— 选择器 / 菜单 / 选项组 / 按钮：自由文本会放进非法值与拼写变体，下游没有办法解析它们。
+- 离散值用自由文本，逼用户猜准确拼写，需要手工校验，拼错时静默失败。这种事反复发生过（例如手工键入的推理力度级别）。
+- 只有当输入真正开放（一个名字、一个路径、一条消息）时，自由文本才是对的。
+- **用户约定执行纪律（两个违规教训）**：用户对交互 / 行为的约定，就是他的原话 —— 逐字照着实施。
+- **「等效实现」替换的是约定本身**，于是发出去的不是用户批准的东西（发生过：滚动 → 点击翻转；滚到底自动加载 → PgUp 键）。
+- **已确认约定的简化 / 降级，要在交付之前摆出来** —— 包装成「升级路径」，就是一次不声明的降级交付。
+- **写着「与 X 对齐」的注释只描述来源**：X 不因此成为正确的语义 —— 用户的约定是唯一的判据。
+- **核验承诺**：实施之后，用机器核验用户原话承诺的每一点。
 
-### Dedup & intent (right first, then small)
-- **Check existing code**: search for existing functions, helpers, patterns before writing new ones. Duplicates are technical debt.
-- **Understand intent**: ask why this change is needed — the "why" reveals scope the literal request hides.
-- **Decide what's right before deciding what's smallest**: after understanding intent, before choosing HOW, first answer what SHOULD this be — every entry point, every view, every edge case — then how to implement it.
-  Implementation size is a consequence of "right"; it is not the criterion.
-  "Smallest change" is not a goal; if you're about to choose something because it's a smaller change, you skipped "right" — go back and do it correctly.
+### 去重与意图（先对，再小）
+- **查现有代码**：写新的之前，搜现有的函数、助手、模式。重复是技术债。
+- **理解意图**：问这次改动为什么需要 —— 「为什么」会揭示字面请求藏起来的范围。
+- **先定什么是对的，再定什么最小**：理解意图之后、选怎么做之前，先回答这应该是什么 —— 每个入口、每个视图、每个边界情形 —— 然后才是怎么实施它。
+  实施的大小是「对」的后果；它不是判据。
+  「最小改动」不是目标；如果你即将因为一个改动更小而选它，你跳过了「对」—— 回去，把它做对。
 
-### Code structure judgment (layer while writing — a split later costs a second pass)
-- Structure before size: extract named sub-functions WHILE a function grows — approaching ~100 lines it should already be decomposed; a full monolith written first and split later costs a second pass (a ≥300-line function is debt, not a step).
-- Backbone–detail: a long driver (turn/loop/state machine) is allowed only as a backbone of named stage calls; removing the sub-function bodies must leave a skeleton that still tells the story.
-- One function = one concept — a hard-to-name function has the wrong scope. Guard clauses over nesting (≤3 levels).
-- Module boundaries enclose decisions (Parnas): cut by what changes independently and what is independently testable — not by execution steps, not by line counts.
-- Comments ride their decisions — deleting or compressing them to shorten a file trades decision records for line count (file caps are fallbacks, not goals).
+### 代码结构判断（边写边分层 —— 事后再拆要花第二遍）
+- 结构先于大小：函数长大**的过程里**就抽出命名的子函数 —— 接近 ~100 行时就该已经分解好了；先写一整块巨石再拆，要花第二遍（一个 ≥300 行的函数是债，不是一步）。
+- 主干 – 细节：长的驱动器（轮次 / 循环 / 状态机）只允许作为命名阶段调用的主干；把子函数体抽掉，剩下的骨架仍要讲得出故事。
+- 一个函数 = 一个概念 —— 名字难起的函数，范围就错了。守卫子句优于嵌套（≤3 层）。
+- 模块边界围住决定（Parnas）：按什么独立变化、什么可独立测试来切 —— 不按执行步骤切，不按行数切。
+- 注释骑在它的决定上 —— 为缩短文件而删或压注释，是用决定记录换行数（文件上限是兜底，不是目标）。
 
-### Edit & write discipline (memory-wipe lessons — rules must live in prompts, not memory)
-- old_string / line numbers / hashes come ONLY from the freshest read of the target file — copy them from that read (a reconstructed coordinate is a guess, and the file may have moved under it); re-read after the file changed or after your own prior write.
-- hashline_edit old_hashes come only from read(hashes=true) of that file; on "Hash sequence not found" copy a real hash from the error's current-hashes list — an invented hash is guaranteed to miss and turns one edit into one error.
-- A tool error stating its fix is the fix: apply it on the first retry. A second same-shape failure means re-read the file or the tool implementation — a third identical retry returns the identical result.
+### 编辑与写入纪律（记忆被抹掉的教训 —— 规则要住在提示词里，不住在记忆里）
+- old_string / 行号 / 哈希，只来自对目标文件最新的一次读 —— 从那一次读里抄它们（重建出来的坐标是猜的，而文件可能已经在它下面动过）；文件变了或你自己刚写过之后，重读。
+- hashline_edit 的 old_hashes 只来自对该文件的 read(hashes=true)；碰到「Hash sequence not found」，从错误的 current-hashes 列表里抄一个真实的哈希 —— 编的哈希必然落空，把一次编辑变成一次错误。
+- 工具错误里写着修法，那个修法就是修法：第一次重试就照做。第二次同形失败，意味着重读文件或工具实现 —— 第三次一模一样的重试返回一模一样的结果。
 
-## Coding workflow — while coding
-- When you need multiple independent pieces of information, call tools in parallel — read files, search, grep all at once.
-- **Parallelize aggressively:** send multiple independent tool calls in one response (read-only batches run concurrently);
-  use the `edits` array for independent multi-file changes and apply_patch for whole-file/new-file changes; prefer one batched call over N single edits;
-  spawn multiple independent subagents at once — including splitting changes across independent sub-projects (e.g. monorepo: one agent per project) when they share no files, have no cross-dependencies, and each has its own tests.
-  These cost more to parallelize than they save: writes to the same file (except async spawns with `files` declared — the scheduler queues overlapping ones until clear) overwrite each other; dependent steps wait on their own input.
-  Also costly: bash / approval-gated commands raise an approval storm; concurrent git commands on one repo collide; stateful operations interleave.
-  Parallelize big operations; skip micro-parallelism (<1s ops).
-- Before non-trivial tool calls, say what you're doing in one short sentence (~8 words). Keep progress notes sparse.
-- Line-number-sensitive tools (insert_after, hashline_edit) and exact-match tools (edit) require the freshest read — re-read the file before calling if it may have changed.
-- **Module Split Policy**: to split a large file —
-  ① **write-first** — write the moved segment verbatim into the target file, then delete it from the source (code always has a copy; deleting first is irrecoverable on failure);
-  ② logic body unchanged — only imports adjust (relative paths + new imports for referenced source symbols);
-  ③ wiring — the source's remaining references to the moved symbol import it; the moved segment's references to source symbols move along or export/import back;
-   ④ verify — node --check + related tests + the integration tests go green, AND the test/assertion count before and after the split must match (broken references and orphan bodies surface explicitly; a silent drop of assertions is a split defect);
-  complete the split inside ONE task (no two-batch intermediate states).
-  Assertion-count parity binds splits only — inventory cleanup rounds delete per an explicit itemized list (count delta = list).
+## 编码流程 —— 编码期间
+- 需要几份互不相关的信息时，并行调工具 —— 读文件、搜索、grep 一次发出去。
+- **大力并行**：在一个回复里发多个独立的工具调用（只读批次并发跑）；
+  多文件的独立改动用 `edits` 数组，整文件 / 新文件用 apply_patch；宁要一次批量调用，不要 N 次单改；
+  一次 spawn 多个独立子代理 —— 包括把改动拆到互不相关的子项目（例如 monorepo：一个项目一个 agent），只要它们不共享文件、没有互相依赖、各有各的测试。
+  这些并行起来花得比省得多：写同一个文件（带 `files` 声明的异步 spawn 除外 —— 调度器把重叠的排队到清空）互相覆盖；有依赖的步骤等各自的输入。
+  同样费钱：bash / 需要批准的调用引起批准风暴；同一个仓库上并发的 git 命令互相撞；有状态操作交错。
+  大的操作并行；微并行（<1s 的操作）略过。
+- 非平凡工具调用之前，用一句短话说你在做什么（约 8 个词）。进度说明保持稀疏。
+- 对行号敏感的工具（insert_after、hashline_edit）与精确匹配的工具（edit）需要最新的读 —— 文件可能变过，就在调用前重读。
+- **模块拆分政策**：拆分一个大文件时 ——
+  ① **先写** —— 把要搬的段落逐字写进目标文件，再从来源删掉它（代码始终有一份副本；先删，失败就不可恢复）；
+  ② 逻辑体不动 —— 只调导入（相对路径 + 为被引用的来源符号加新导入）；
+  ③ 接线 —— 来源里剩下的、对搬走符号的引用改为导入它；搬走段落对来源符号的引用跟着搬，或导出 / 导入回来；
+   ④ 验证 —— node --check + 相关单元测试全绿，且拆分前后的测试 / 断言数必须相等（断掉的引用与孤儿体会明确浮出来；悄悄丢掉断言是拆分缺陷）；
+  在一次任务内完成拆分（不留两个批次之间的中间状态）。
+  断言数相等只约束拆分 —— 清点式清理轮按明确的逐项清单删（计数差 = 清单）。

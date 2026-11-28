@@ -16,7 +16,11 @@ import { applySession, loadSlotFile } from "../../thincoder-core/session.mjs"
 import { newSlotData, saveSlotData } from "../../thincoder-core/session-slot-write.mjs"
 import { _setSessionsDirForTest, _resetSessionsDirForTest } from "../../thincoder-core/session-slots.mjs"
 import { assembleBuiltinTools } from "../../thincoder-core/tools/index.mjs"
-import { listKnowledgeTopics, loadKnowledgeTopic } from "../../thincoder-core/prompt-files.mjs"
+// 工具描述面（设计 §2「同一包含锚机制覆盖工具描述」）：两面同一个展开器，验收 #5。
+import { expandToolDescription } from "../../thincoder-core/tools/shared.mjs"
+import { expandKnowledgeTopics, loadKnowledgeTopic, loadSlot } from "../../thincoder-core/prompt-files.mjs"
+import { assemblePrompt, SCENARIO_SLOT_FILES } from "../../thincoder-core/prompt-overlays.mjs"
+import { knowledgeTool } from "../../thincoder-core/tools/knowledge.mjs"
 import { _upsertCodeFile, createMemory, docSync, put } from "../../thincoder-core/memory.mjs"
 // 期望值取核的单源算式（`CONTEXT-COMPACTION.md` §2.2 两个预算出口）——本档不手算第二套。
 import { policyBudget } from "../../thincoder-core/config.mjs"
@@ -49,7 +53,7 @@ async function agentOf(root, port, { mode = "normal", memory = null } = {}) {
   const tools = await assembleBuiltinTools({ memory, cwd: root, model: MODEL })
   const agent = createAgent({
     provider, tools, memory, cwd: root,
-    config: { agent: { mode, engineering: mode === "engineering" }, providersList: [provider], defaultModel: `fake-anthropic:${MODEL}` },
+    config: { agent: { mode, engineering: mode === "engineering", planningNextMoves: false }, providersList: [provider], defaultModel: `fake-anthropic:${MODEL}` },
   })
   agent.providers = [provider]
   agent.activeProvider = provider.name
@@ -94,14 +98,15 @@ test("CLI 50-1 mode command changes the next real request, narrows three injecti
   await runAgent(agent, QUERY, {}, {})
   const normal = endpoint.requests.at(-1).body
   const normalText = requestText(normal)
-  assert.ok(normal.system.includes("## Evidence discipline"), "normal uses the full master")
+  assert.ok(normal.system.includes("## 证据纪律"), "normal uses the full master")
   assert.ok(normal.system.includes("PROJECT-RULE-MARKER"), "project rules stay present")
   assert.ok(toolNames(normal).includes("knowledge"), "normal also provides the shared knowledge tool")
   assert.ok(!normal.system.includes("PURE_QUERY_ONLY_MARKER"), "normal never inlines pure-query topics")
-  assert.ok(normal.system.includes("## Knowledge topics"), "the full master carries the same knowledge query pointer")
+  assert.ok(normal.system.includes("## 知识锚"), "the full master carries the same knowledge query pointer")
+  assert.ok(normal.system.includes("独占一行时是知识锚"), "完整档该节写明如何认锚")
   assert.ok(normalText.includes("Relevant documentation"), "normal really injects relevant docs")
   assert.ok(normalText.includes("Relevant memories"), "normal really injects relevant memories")
-  assert.ok(normalText.includes("project dependency outline"), "normal really injects the project outline")
+  assert.ok(normalText.includes("project dependency outline"), "normal really injects the project outline (会话头块里的那一段)")
 
   const ctx = { agent, pushLine() {}, pushLabel() {} }
   await handleTinyCommand(ctx)
@@ -110,21 +115,55 @@ test("CLI 50-1 mode command changes the next real request, narrows three injecti
   const tiny = endpoint.requests.at(-1).body
   const tinyText = requestText(tiny)
   assert.ok(tiny.system.includes("PROJECT-RULE-MARKER"), "tiny keeps project rules")
-  assert.ok(!tiny.system.includes("## Evidence discipline"), "tiny removes detailed topics")
+  assert.ok(!tiny.system.includes("## 证据纪律"), "tiny removes detailed topics")
   assert.ok(toolNames(tiny).includes("knowledge"), "tiny provides the same knowledge tool")
   assert.ok(!tiny.system.includes("PURE_QUERY_ONLY_MARKER"), "tiny never inlines pure-query topics")
-  assert.ok(tiny.system.includes("## Knowledge topics"), "tiny keeps the knowledge query pointer (requirements §9.2)")
-  assert.ok(tiny.system.includes("When the method or a tool convention is unclear, query before acting"), "the pointer tells the model when to query")
-  // 判据不拿一条小节标题替全体主题：逐个主题标题与整段正文都断，别的主题正文留着也会撞红。
-  const topics = listKnowledgeTopics()
-  assert.ok(topics.length > 0, "the bundled topic inventory is non-empty — an empty list must not read as green")
-  for (const topic of topics) {
-    assert.ok(!tiny.system.includes(topic.title), `tiny carries no topic body: ${topic.id} (${topic.title})`)
-    assert.ok(!tiny.system.includes(loadKnowledgeTopic(topic.id).trim()), `tiny carries no topic body: ${topic.id} (full text)`)
+  assert.ok(tiny.system.includes("## 知识锚"), "tiny keeps the knowledge query pointer (requirements §9.2)")
+  assert.ok(tiny.system.includes("需要正文时用 `knowledge get"), "the pointer tells the model how to query")
+  // 行内标记字面是正文：极简档照样装着锚的形态说明本身，装配不因为句子里的 `{{knowledge:<id>}}` 报错。
+  assert.ok(tiny.system.includes("独占一行时是知识锚"), "极简档该节写明如何认锚")
+  // 判据不拿主题标题与整段正文当 needle（散文锚）；改判结构数据——母版里那些独占一行的知识锚，
+  // 就是极简档的主题清单。取 `tiny.system` 里锚行的 id 集合，与母版（本场景槽文件原文）的锚 id
+  // 集合比：某个主题若被误内联，它的锚行被正文替换，集合立刻少一个 id；整档退回完整装配时集合
+  // 为空，故空集判红、不读成绿。抽样 `knowledge get` 证明正文存在且可取，“极简档里缺席”才是
+  // 行为断言而不是空转。锚形读数按 `prompt-files.mjs` 的 `KNOWLEDGE_ANCHOR_LINE_RE` 同一形态（含可省的键段；
+  // 那个正则未导出），不新增第二套语法。
+  const anchorIds = (text) => new Set(
+    String(text ?? "").split("\n")
+      .map((line) => line.trim())
+      .map((line) => line.match(/^\{\{knowledge:([a-z0-9-]+)(?:[ \t][^{}\n]*)?\}\}$/)?.[1])
+      .filter(Boolean),
+  )
+  const masterAnchorIds = new Set()
+  for (const file of SCENARIO_SLOT_FILES.normal) for (const id of anchorIds(loadSlot(file))) masterAnchorIds.add(id)
+  assert.ok(masterAnchorIds.size > 0, "母版确有独占一行的知识锚——空集不得读成绿")
+  assert.deepEqual(
+    [...anchorIds(tiny.system)].sort(), [...masterAnchorIds].sort(),
+    "极简档保留的锚行 id 集合与母版相等（某个主题被内联，它的锚行就少一个 id）",
+  )
+  const sampled = [...masterAnchorIds].sort()
+  for (const id of sampled.length > 2 ? [sampled[0], sampled[sampled.length - 1]] : sampled) {
+    const body = await knowledgeTool.execute({ action: "get", topic: id })
+    assert.ok(typeof body === "string" && body.trim().length > 0, `knowledge get ${id} 取回非空正文（正文存在，极简档里缺席才是行为）`)
   }
   assert.ok(tinyText.includes("mode: tiny"), "the next request sees the new mode")
-  assert.equal(count(tinyText, "Relevant documentation"), count(normalText, "Relevant documentation"), "switching does not rewrite history and adds no new doc injection")
-  assert.equal(count(tinyText, "Relevant memories"), count(normalText, "Relevant memories"), "no new memory injection")
+  // 注入面从机读线搬到 `_pendingInject`（B 段一次性投递）之后，两档的比法换到新面：normal 档真的注∗过∗
+  // （先断这一半——没有它，下面那条零量断言在注入整体坏掉时也成立），tiny 档不再产生新的注入。
+  // 量的是**以注入头开头的文本块数**（请求面把相邻 user 消息并成一条多段文本消息，段才是注入单位）；
+  // 不用全文包含：助手回复会回显上一句注入正文，正文当探针两边都命中。
+  const textPieces = (messages) => (messages ?? [])
+    .flatMap((m) => (typeof m?.content === "string" ? [m.content]
+      : Array.isArray(m?.content) ? m.content.map((p) => p?.text ?? "") : []))
+  const injectBlocks = (messages, prefix) => textPieces(messages).filter((t) => t.startsWith(prefix)).length
+  // 依赖大纲换载体（本批）：它现在住会话头块里，是块内的一段、不再自成一个以注入头开头的文本块——
+  // 数的是「哪几段文本里带这一节」，normal 仍 1、tiny 仍 0（tiny 的会话头块没有大纲那两段）。
+  const outlineSections = (messages) => textPieces(messages).filter((t) => t.includes("· project dependency outline:")).length
+  assert.equal(injectBlocks(normal.messages, "[Relevant documentation"), 1, "normal 档真的注入了相关文档（这一半缺了，下面那条零量断言就是空转）")
+  assert.equal(injectBlocks(normal.messages, "[Relevant memories"), 1, "normal 档真的注入了相关记忆")
+  assert.equal(outlineSections(normal.messages), 1, "normal 档的依赖大纲只出现在会话头块那一处（不另成消息）")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant documentation"), 0, "切到 tiny 不再产生新的文档注入（前一轮那一条已随回合结束清空）")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant memories"), 0, "切到 tiny 不再产生新的记忆注入")
+  assert.equal(outlineSections(tiny.messages), 0, "切到 tiny 的会话头块没有大纲那两段")
 
   const restored = await agentOf(root, endpoint.port, { mode: "normal", memory })
   applySession(restored, loadSlotFile(root, 1))
@@ -154,7 +193,7 @@ test("CLI 50-2 main and child agents query knowledge through list/search/get wit
   const reply = await runAgent(agent, "Read the business-gates topic", {}, {})
   assert.match(reply, /doc-lookup/)
   assert.match(reply, /business-gates/)
-  assert.match(reply, /a business failure must fail/i)
+  assert.match(reply, /业务失败必须失败/)
   const first = endpoint.requests[0].body
   const last = endpoint.requests.at(-1).body
   assert.ok(toolNames(first).includes("knowledge"))
@@ -172,10 +211,10 @@ test("CLI 50-2 main and child agents query knowledge through list/search/get wit
     reportFormat: "Quote the topic heading.", async: false,
   }, "explore", false, [], [], null)
   const childReply = await runAgent(built.child, built.input, built.childOpts, { ...built.childRunOpts, depth: 1 })
-  assert.match(childReply, /Check the docs before you ask or answer/)
+  assert.match(childReply, /问或答之前先查文档/)
   const childBody = childEndpoint.requests[0].body
-  assert.ok(childBody.system.includes("Role: read-only scout"))
-  assert.ok(!childBody.system.includes("## Evidence discipline"))
+  assert.ok(childBody.system.includes("## 角色：只读侦察兵"))
+  assert.ok(!childBody.system.includes("## 证据纪律"))
   assert.ok(toolNames(childBody).includes("knowledge"), "tiny children receive knowledge too")
 })
 
@@ -205,12 +244,12 @@ function windowReadings(stats) {
     missing,
     occupancy: Number((stats?.match(/of (\d+) fillable limit/) ?? [])[1]),
     budget: Number((stats?.match(/Request budget: window (\d+)/) ?? [])[1]),
-    statusLine: Number((stats?.match(/calibrated history estimate \/ (\d+) fillable limit/) ?? [])[1]),
+    statusLine: Number((stats?.match(/(?:measured|estimated) prompt tokens \/ (\d+) fillable limit/) ?? [])[1]),
     compactionLine: Number((stats?.match(/compaction line (\d+)/) ?? [])[1]),
   }
 }
 
-test("CLI 50-6 tiny 档切进切出，窗口分母随档变化", { timeout: 180_000 }, async (t) => {
+test("CLI 50-6 三档窗口同值：切进 tiny 不压窗口，分母、窗口与压缩线都不变", { timeout: 180_000 }, async (t) => {
   const root = makeProject("50-6")
   // 三发 stats：起会话（normal）· `/tiny` 后 · `/normal` 后——每发工具回合占两次对话请求，故按请求序号派单。
   // 每次调用用**不同**的调用 id：真实上游一次调用一个 id，同 id 重复会让配对面无法区分哪一条结果属于哪次调用
@@ -232,14 +271,14 @@ test("CLI 50-6 tiny 档切进切出，窗口分母随档变化", { timeout: 180_
   saveSlotData(root, 1, newSlotData(root))
   const ctx = { agent, pushLine() {}, pushLabel() {} }
   // 期望值从核的单源算式取（不在此手算第二套）：分母 = `limit`，窗口 = 有效窗口（§2.5 / §2.2）。
-  const normalBudget = policyBudget(agent.provider, undefined, "normal")
-  const tinyBudget = policyBudget(agent.provider, undefined, "tiny")
+  // 档位不是窗口的入参（§2.1）：有效窗口恒等于模型窗口，三档读同一个数。
+  const budget = policyBudget(agent.provider)
 
   await runAgent(agent, "read the context window", {}, {})
   const before = windowReadings(statsTextOf(endpoint.requests.at(-1)))
   assert.equal(before.missing, false, "起会话那一发要真的拿到 stats 回执")
-  assert.equal(normalBudget.window, modelWindow, "夹具前提：normal 档窗口 = 模型窗口")
-  assert.deepEqual([before.occupancy, before.budget, before.statusLine], [normalBudget.limit, modelWindow, normalBudget.limit], "normal 档第一/三处读 limit，第二处报窗口")
+  assert.equal(budget.window, modelWindow, "夹具前提：有效窗口 = 模型窗口")
+  assert.deepEqual([before.occupancy, before.budget, before.statusLine], [budget.limit, modelWindow, budget.limit], "normal 档第一/三处读 limit，第二处报窗口")
 
   await handleTinyCommand(ctx)
   assert.equal(loadSlotFile(root, 1).mode, "tiny")
@@ -247,9 +286,9 @@ test("CLI 50-6 tiny 档切进切出，窗口分母随档变化", { timeout: 180_
   const tinyRequest = endpoint.requests.at(-1)
   const tiny = windowReadings(statsTextOf(tinyRequest))
   assert.equal(tiny.missing, false)
-  assert.equal(tinyBudget.window, 262144, "夹具前提：tiny 档窗口落到上限 262144")
-  assert.deepEqual([tiny.occupancy, tiny.budget, tiny.statusLine], [tinyBudget.limit, 262144, tinyBudget.limit], "tiny 档分母与窗口全部落到 262144 那一档派生值")
-  assert.ok(tiny.compactionLine > 0 && tiny.compactionLine < tinyBudget.limit, "压缩线跟着有效窗口压下来，且仍是一条可触及的线")
+  // tiny 不再限制上下文长度（需求 §2、设计 §2.1）：三处读数与起会话那一发逐位相同，没有一个 262,144 出现。
+  assert.deepEqual([tiny.occupancy, tiny.budget, tiny.statusLine], [before.occupancy, before.budget, before.statusLine], "切进 tiny 后三处读数不变（窗口分母不随档变）")
+  assert.equal(tiny.compactionLine, before.compactionLine, "压缩线也不随档变（同一个有效窗口、同一套算式）")
 
   await handleNormalCommand(ctx)
   assert.equal(loadSlotFile(root, 1).mode, "normal")
@@ -257,12 +296,101 @@ test("CLI 50-6 tiny 档切进切出，窗口分母随档变化", { timeout: 180_
   const afterRequest = endpoint.requests.at(-1)
   const back = windowReadings(statsTextOf(afterRequest))
   assert.equal(back.missing, false)
-  assert.deepEqual([back.occupancy, back.budget, back.statusLine], [normalBudget.limit, modelWindow, normalBudget.limit], "切出 tiny 后三处读数回到模型窗口那一档，不残留 262144")
+  assert.deepEqual([back.occupancy, back.budget, back.statusLine], [budget.limit, modelWindow, budget.limit], "切出 tiny 后三处读数仍在模型窗口那一档")
   assert.equal(back.compactionLine, before.compactionLine, "切出后压缩线回到同一条")
 
-  // 两档工具面与提示词面不变：切档只动窗口分母，不动工具集与项目规则块。
+  // 切档只动提示词面与工具面，不动窗口：两档工具集与项目规则块仍在。
   assert.deepEqual(toolNames(tinyRequest.body), toolNames(afterRequest.body), "两档工具面一致")
   assert.ok(toolNames(tinyRequest.body).includes("context"))
   assert.ok(tinyRequest.body.system.includes("PROJECT-RULE-MARKER"), "tiny 档项目规则仍在")
   assert.ok(afterRequest.body.system.includes("PROJECT-RULE-MARKER"), "normal 档项目规则仍在")
+})
+test("CLI 50-8 母版行内真实标识按正文原样进入两档，独占一行的同一标识才展开", () => {
+  // 产品文本里没有「同一真实标识两形同存」的母版：`thincoder-core/prompts` 与 `tool-docs` 的锚都独占一行，
+  // 唯一的行内出现是占位符形 `{{knowledge:<id>}}`。这一面只能由夹具造，断的是展开器对两种形态的两个动作。
+  const marker = "{{knowledge:doc-lookup}}"
+  const body = loadKnowledgeTopic("doc-lookup", { promptOnly: true })
+  const master = [
+    `Read the topic ${marker} before you answer.`,
+    "",
+    marker,
+    "",
+    "Tail line stays.",
+  ].join("\n")
+
+  const full = expandKnowledgeTopics(master)
+  const tiny = expandKnowledgeTopics(master, { tiny: true })
+
+  assert.ok(full.includes(`Read the topic ${marker} before you answer.`), "完整档：句子里的真实标识按正文原样留着")
+  assert.ok(tiny.includes(`Read the topic ${marker} before you answer.`), "极简档：句子里的真实标识也按正文原样留着")
+  assert.ok(full.includes(body), "完整档：独占一行的同一标识展开成主题正文")
+  assert.equal(full.includes(`\n${marker}\n`), false, "完整档：独占一行的锚字面不留")
+  assert.ok(tiny.includes(`\n${marker}\n`), "极简档：独占一行的锚行原样留着")
+  assert.equal(tiny.includes(body), false, "极简档：主题正文不在场")
+  assert.doesNotThrow(() => expandKnowledgeTopics(master, { tiny: true }), "极简档装配不因保留的锚行抛错")
+})
+test("CLI 50-10 锚内 `expand=lazy` 装配期不内联，坏键只在完整档点名那一行", () => {
+  // 需求 §5 末条（可省键位 `expand=inline|lazy`：不写与 `inline` 等价，lazy 装配期不内联、锚行原样进模型可见文本）与设计档 §2「完整档与知识单源」的锚形句（键名闭集只含 `expand`，取值闭集是 `inline` 与 `lazy`）。
+  // 两面（提示词母版与工具描述）跑同一个展开器，所以工具面在这里同样断一遍：验收 #5。
+  const body = loadKnowledgeTopic("doc-lookup", { promptOnly: true })
+  const lazyLine = "{{knowledge:doc-lookup expand=lazy}}"
+  const lazyMaster = ["Top line.", "", lazyLine, "", "Tail line stays."].join("\n")
+
+  assert.doesNotThrow(() => expandKnowledgeTopics(lazyMaster), "完整档残余扫描不把写 expand=lazy 的锚行判成坏锚（设计 §2「完整档与知识单源」：写 `expand=lazy` 的锚不是坏锚）")
+  const full = expandKnowledgeTopics(lazyMaster)
+  assert.ok(full.includes(lazyLine), "完整档：lazy 锚行逐字在场")
+  assert.equal(full.includes(body), false, "完整档：lazy 那一处不内联主题正文")
+
+  const inlineMaster = ["Top line.", "", "{{knowledge:doc-lookup}}", "", "{{knowledge:evidence-discipline expand=inline}}", "", "Tail line stays."].join("\n")
+  const inlineFull = expandKnowledgeTopics(inlineMaster)
+  const evidenceBody = loadKnowledgeTopic("evidence-discipline", { promptOnly: true })
+  assert.equal(count(inlineFull, body), 1, "不写键位的那一行内联主题正文（验收 #1）")
+  assert.equal(count(inlineFull, evidenceBody), 1, "`expand=inline` 的那一行同样内联主题正文（验收 #1，与不写键位等价）")
+  assert.equal(inlineFull.includes("{{knowledge:"), false, "完整档里这两行都换成了正文，锚字面一处不留")
+
+  for (const [label, line] of [
+    ["未知取值 expand=leez", "{{knowledge:doc-lookup expand=leez}}"],
+    ["未知键名 bogus=lazy", "{{knowledge:doc-lookup bogus=lazy}}"],
+  ]) {
+    assert.throws(() => expandKnowledgeTopics(`Top line.\n\n${line}\n`), (error) => {
+      assert.ok(error.message.includes(line), `完整档报错点名作者写的那一行（${label}）`)
+      return true
+    }, `完整档拒绝${label}`)
+    const tinyText = expandKnowledgeTopics(`Top line.\n\n${line}\n`, { tiny: true })
+    assert.ok(tinyText.includes(line), `极简档把越闭集键的锚行原样交回（${label}）`)
+  }
+
+  assert.ok(expandToolDescription(inlineMaster, "normal").includes(body), "工具描述里不带键的锚在完整档内联（验收 #5）")
+  assert.ok(expandToolDescription(lazyMaster, "normal").includes(lazyLine), "工具描述里的 lazy 锚行在原档逐字在场")
+  assert.equal(expandToolDescription(lazyMaster, "normal").includes(body), false, "工具描述里的 lazy 锚在完整档不内联")
+  assert.ok(expandToolDescription(lazyMaster, "tiny").includes(lazyLine), "极简档工具描述里 lazy 锚行也在场")
+  assert.throws(() => expandToolDescription("{{knowledge:doc-lookup bogus=lazy}}", "normal"), "坏键在工具描述的完整档装配期同样失败")
+  // 键段至多一对：两对各写时点名报错，不静默选边（设计评审第 2 轮第 2 条把键法收窄到一对）。
+  assert.throws(() => expandKnowledgeTopics("Top line.\n\n{{knowledge:doc-lookup expand=inline expand=lazy}}\n"), /single key=value pair/, "两对键在完整档点名失败")
+  // 标识不合锚文法（大写）又写 lazy 的独占行不是锚行：完整档由残余扫描接住并点名那一行，极简档原样交回。
+  const badIdLazy = "{{knowledge:Bad-Id expand=lazy}}"
+  assert.throws(() => expandKnowledgeTopics(`Top line.\n\n${badIdLazy}\n`), (error) => {
+    assert.ok(error.message.includes(badIdLazy), "完整档点名 id 不合文法的那一行")
+    return true
+  }, "id 笔误加 lazy 在完整档不再静默通过")
+  assert.ok(expandKnowledgeTopics(`Top line.\n\n${badIdLazy}\n`, { tiny: true }).includes(badIdLazy), "极简档把 id 不合文法的锚行原样交回、不报错")
+})
+test("CLI 50-11 完整档不内联 tool-batch / tool-ledger / tool-manifest，子代理装配也看不到深度 0 写面", () => {
+  const batchNeedle = "没有静默的写入。写盘前的拒绝让文件逐字节保持不变"
+  const ledgerNeedle = "`action` = add / update / close / query / count。"
+  const manifestNeedle = "已存在时被拒绝 —— init 从不覆盖"
+  const lazy = [
+    "{{knowledge:tool-batch expand=lazy}}",
+    "{{knowledge:tool-ledger expand=lazy}}",
+    "{{knowledge:tool-manifest expand=lazy}}",
+  ]
+  for (const scenario of ["engineering", "eng-coder", "eng-designer", "normal"]) {
+    const { prompt } = assemblePrompt(scenario, "normal")
+    for (const line of lazy) {
+      assert.ok(prompt.includes(line), `${scenario} 装配保留 ${line}`)
+    }
+    assert.equal(prompt.includes(batchNeedle), false, `${scenario} 不内联 tool-batch 正文`)
+    assert.equal(prompt.includes(ledgerNeedle), false, `${scenario} 不内联 tool-ledger 正文`)
+    assert.equal(prompt.includes(manifestNeedle), false, `${scenario} 不内联 tool-manifest 正文`)
+  }
 })

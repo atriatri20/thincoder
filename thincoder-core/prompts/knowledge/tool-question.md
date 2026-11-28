@@ -1,16 +1,14 @@
 aliases: 提问, 询问用户
-Use when the task is ambiguous, you need a design decision, or you are stuck and need human judgment.
+任务存在关键业务分叉、缺失只有用户掌握的约束或取舍，或你卡住需要人的判断时用它。
 
-Parameters:
-- `question` (required): the question to ask the user.
-- `options`: an array of single-choice options for the user to pick from (optional). They MUST be plain strings, e.g. `["A", "B", "C"]` - never objects.
+参数（二选一）：
+- 单题：`question`（≤100 字）+ 可选 `options`（最多 4 条普通字符串，例如 `["A", "B", "C"]` —— 绝不要对象）。
+- 多题表单：`questions`（1–4 个独立短问题数组，每项 `{ question, options? }`，每题 ≤100 字、可选最多 4 条纯字符串选项），会在同一张交互表单卡里一次展示给用户作答。
+- **自由输入始终可用**：无论单题还是多题，前端都会为每道题提供预设选项之外的自由文本输入口，让用户随时补充或改写自己的真实答案。
 
-Notes:
-- The agent loop pauses until the user answers, and their reply arrives as the next user message: the chosen option or free text. The loop resumes when it arrives.
-- Use it sparingly - prefer making a reasonable decision when one exists.
-- Ask ONE question per call - never bundle several sub-questions into one question string; ask the next one after the answer arrives.
-- Keep the question text short, one or two sentences. Background, context and analysis belong in your normal reply text, NOT in the question.
-- Routine confirmations (confirm gates) belong in your plain reply text, where the user answers in their next message. Use this tool ONLY when you need the user's decision or input to proceed.
-- Ask here when no default can carry the work forward (new scope, a ruling on a criterion) - this call blocks. When a reasonable default exists, ask in your ordinary reply text and keep working; a reply that arrives while you work steers the work from there.
-  Read the materials first and carry the evidence you already checked (the file path plus the exact words you read) - the user should not have to re-read for you.
-- After an answer about a design convention, a tool preference or a recurring pattern, save it with the `memory` tool (action: put) - the user should not have to repeat the same preference in a later session.
+注意：
+- agent 循环暂停到用户提交答案为止，回答返回后循环原地恢复继续推进。
+- **什么时候该盘中就问**：当缺失的是**只有用户知道的业务约束、场景形态、规模量级、合规/内外网边界或互斥路线取舍**，且没有安全默认值、猜错会让后续多轮在错误分支上空转时，**趁早盘中调用 `question` 问清再继续深挖**——不要盲猜跑完十几轮最后才在长文末尾反问。
+- **什么时候不该问**：能通过读代码、查项目文档或联网检索自己查明的事实绝不问用户；存在清晰合理默认值且不影响主路线时优先自己决策；例行确认闸走普通回复文字，不弹窗。
+- **优先合并正交分叉、每题保持简短**：若有 2–3 个互相独立的关键决策项（如「能否出内网 + 单证类型 + 月处理量」），用 `questions` 一次表单问清，绝不要把多问塞进同一句 `question`，也不要连续弹多张单题卡打断用户。背景、已查证据与分析写在普通回复或先查完再问，不要塞进题干。
+- 一次关于设计约定、工具偏好或反复出现的模式的回答之后，用 `memory` 工具把它存下来（action: put）—— 用户不该在之后的会话里重复同一个偏好。

@@ -1,7 +1,7 @@
 # 供应商与模型（PROVIDER）· 设计
 
 > 需求 = `docs/core/requirements/PROVIDER.md`。
-> 最近先例：`CONTEXT-COMPACTION.md` 的请求预算与 `TIMEOUT-DIGEST.md` 的分窗。对齐 = 单点装配、同源规格。
+> 相邻设计档：`CONTEXT-COMPACTION.md` 的请求预算与 `TIMEOUT-DIGEST.md` 的分窗。对齐 = 单点装配、同源规格。
 > 勘察证据：已读 chat、retry、模型清单、窗口链、请求头、wait 与凭证守卫。相关 = 当前统一 core 面。
 
 ## 1. 模块
@@ -79,6 +79,8 @@ providerSpecResolution 依次读取：
 listModels 在既有成功拉取后按归一 baseURL 整条替换缓存；失败不清旧缓存。providerSpec 保持同步，未命中落下一层。
 
 formatDeclaredContextK 统一 K/M 展示。异常值用当前阈值告警但照用。
+
+**输出上限与这条链正交**：同一份 `/models` 自报里还有第二个量——`max_output_tokens ∥ max_completion_tokens`。它走平行的 `listedOutputTokens` 读面进 `outputReserve` 的 reported 档，**不改本表的 `maxOutput` 本体**。自报值超过本表 `maxOutput` 四倍时告警一次，照用不截断。预算面判定（含四个档的优先级表与实调读数）见 `CONTEXT-COMPACTION.md` §2.2.3。
 
 ## 7. 模型选择
 

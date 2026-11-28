@@ -1,6 +1,8 @@
 aliases: 计划模式, 只读计划
-In plan mode you are restricted to READ-ONLY tools: read files, search code, run read-only shell commands.
-Use plan mode before complex multi-step tasks — explore the codebase, design the architecture, present a plan to the user.
+计划模式里你只能用只读工具：读文件、搜代码、并行查证（含 `peek`、`step(readonly=true)`、只读 `explore`）。
+复杂多步任务在动手改盘前可先进入计划模式，完成四步查证（拆需求、查文档与先例、全仓扫调用方与同族逻辑、核对排除项/边界退路/定向验证命令），整理出决策完备的 Markdown 计划。
 
-Exit plan mode to present the plan for the user's approval; implement only after they approve.
-For simple single-file edits, skip plan mode and just make the change.
+提交审批时调用 `plan(action="exit", plan="# 标题\n...")`，通过交互审批卡交给用户裁决：
+- 仅用户明确点批准时才退出计划模式并开始实施；
+- 用户要求修订或取消时保持计划模式（不解除只读门禁），吸收反馈修订后重新调用 `plan(action="exit", plan=...)`；
+- 用户的口头确认或回答单个澄清问题不等于批准整份计划，不要只在普通回复里贴计划就跳过 `plan(action="exit", plan=...)`。

@@ -1,59 +1,59 @@
 aliases: 子代理, 派单, 派活
-ONE tool, NINE actions — pick by what you need:
+一个工具，九个动作 —— 按你需要挑：
 
-- action:'spawn' (DEFAULT): run a sub-agent in its own isolated context — its reads, searches and tool calls never reach your history; only the final report comes back. Spawn MULTIPLE subagents in the SAME response for parallel work — they run concurrently.
-- action:'status': NON-BLOCKING progress query — returns immediately, consumes nothing, never fetches. Pass the spawn id for one child (role, state: running|queued|done, model, elapsed, turn, position, plus a touched-files summary — first 5 plus a count) or omit it for a pool overview — see what a running child has changed BEFORE cancelling it. Background advisor reviews share this surface (pass the review id).
-- action:'observe': SEE what a running async subagent is DOING right now (progress vs stuck) — pass the id; returns state, turn, the tool(s) executing right now, and the last N one-line turn summaries, newest first (`recent`, required, 1..20). Readonly; running/queued/done all answer — queued returns a placeholder, done gives the activity summary only, NOT the report.
-- action:'send': STEER a running async subagent mid-flight — id + message. The child consumes it at its next turn boundary as an ORDINARY user instruction (non-interrupting; guidance, not a deviation waiver); returns {id, status:'delivered', queued}. Only RUNNING async children are targetable — sync/queued/settled/unknown error clearly; if the child settles first, its report carries an 'undelivered' note.
-- action:'escalate': hand an implementation task to a STRONGER model from your consult models; it gets WRITE access and does the work itself, then returns a post-op report (what changed, why, verification). Not available in engineering mode (implementation goes through eng-coder). Async at depth 0: pass `async: true` — ack {id, role:'escalate', status:'running'} returns immediately; the report arrives automatically.
-- action:'cancel': STOP ONE background subagent — the id from the spawn return is REQUIRED (a blanket cancel is unsupported; Ctrl+C stops everything). Running aborts immediately ({id, status:'cancelled'}); queued is removed ({id, status:'cancelled', was:'queued'}) and later positions shift. Other children and the session keep running. Cancel is a last resort: a running child's in-flight work dies with it, and partial changes stay unmerged and unaudited. Background advisor reviews cancel the same way (pass the review id).
-- action:'consume-design' (engineering mode, parent side): chain-terminal token consumption — after the delivery is verified and the chain closes out, consume this design's token slot. Selectors — pass exactly ONE: designId (a single slot; optional for a single-design session), designIds (an explicit non-empty list), expired:true (every expired slot), or olderThanDays:N (every slot older than N days). A consumed slot rejects further spawns for the same designId — new work, deviation fixes included, needs a fresh design review and token. Idempotent (unknown/already-consumed = a no-op notice); batch calls report per-slot lines plus a `consumed N` count line. Do NOT call while the chain is still open — fix rounds reuse the same slot.
-- action:'design-slots' (engineering mode, parent side): READ-ONLY inventory of this session's approved design token slots — one line per slot (designId, live|expired, ageDays, expiresAt, batch, designToken), oldest first, ending with a total/live/expired count line. Nothing is written. Every row carries its designToken value, expired ones included (a malformed record shows designToken=—). Pass designId to filter to a single slot (trimmed exact match; unknown = refused with the held id list; empty string = no filter). Take designId + designToken verbatim onto the eng-coder spawn — the gate checks exact equality.
-- action:'panel': DIAGNOSE and fix the subagent panel (the collapsible blocks the user sees; headless / VS Code degrade to a 'no panel' pool view). view (default): the live blocks (key, role, status: running|done|awaitingDigest) exactly as the user sees them. freeze: pass a digested-stuck block key (e.g. 'eng-coder#9') to reclaim it into the conversation — passes ONLY for awaitingDigest blocks with no live pool entry and no pending report (refused otherwise).
+- `spawn`（默认）：在它自己的隔离上下文里跑一个子代理 —— 只有最终报告进入你的历史。在同一次回复里派几个；它们并发跑。
+- `status`：非阻塞的进度查询；立即返回，什么都不消耗。带一个派生 id 时：角色、状态（running | queued | done）、模型、已耗时、轮次、位次、碰过的文件（前 5 个加一个计数）。不带时：池的总览。后台 advisor 评审共用这个面 —— 传评审 id；一个不属于任何活派生、评审或已结行的 id 会被拒绝并指名它。
+- `observe`：一个运行中的异步子代理此刻在做什么 —— 状态、轮次、正在执行的工具，以及最近 `recent`（必填，1..20）条单行摘要，最新的在前。只读；排队中返回一个占位，已完成给出活动摘要，不是报告。
+- `send`：给一个运行中的异步子代理递方向 —— id + message，在它下一个轮次边界作为一条普通用户指令被消费（非打断式指引，不是偏离豁免）。返回 {id, status:'delivered', queued}。同步 / 排队中 / 已结 / 未知都清楚报错；先结掉的子代理会带一条 'undelivered' 注记。
+- `escalate`：把一件实施任务交给一个**更强**的模型，从你的会诊模型里选；它拿到写权限、把活做完，然后返回一份事后报告（改了什么、为什么、怎么验的）。工程模式下不可用。省略仍意味着异步飞行，`false` 要求阻塞的那种；在深度 0 传 `async: true` —— 确认 `{id, role:'escalate', status:'running'}` 立即返回，报告自动送达。
+- `cancel`：停掉**一个**后台子代理 —— 派生 id 必填。运行中的被中止（`{id, status:'cancelled'}`）；排队中的被移除（`{id, status:'cancelled', was:'queued'}`），后面的位次前移。最后手段：在飞的活死掉，部分的改动留在未合并、未审计状态。advisor 评审按同样方式取消。
+- `consume-design`（工程模式，父侧）：链端令牌消费。恰好给**一个**选择器 —— designId / designIds / expired:true / olderThanDays:N。被消费的槽位拒绝该 designId 的后续派生，偏离修复也算：新的活需要一次新的评审与令牌。幂等（未知或已消费 = 一条无操作提示）；批量调用按槽位逐行报告，另有一行 `consumed N` 计数。链还开着时不要调用 —— 修复轮复用同一个槽位。
+- `design-slots`（工程模式，父侧）：本会话已批准设计令牌的只读清单，最旧的在前 —— designId、live|expired、ageDays、expiresAt、batch、designToken —— 末尾一行总数 / 活 / 过期。畸形记录显示 designToken=—。把 designId + designToken 逐字拷到 eng-coder 派生上；闸检查精确相等。
+- `panel`：诊断并修复子代理面板（无头 / VS Code 降级成「无面板」的池视图）。`view`：活块（`running` | `queued` | `done` | `awaitingDigest`）。`freeze`：传一个卡在摘要上的块键 —— 只对没有任何活池条目、也没有待送报告的 awaitingDigest 块放行。
 
-Available roles (exposed per mode; the role is REQUIRED for action:'spawn' — a missing or misspelled role is refused):
-- explore — read-only search & analysis; its git access is read-only (log / show / diff / status / blame …) and no git working-tree context is injected — evidence comes from reads and the task book; its report must list what it searched and what it did NOT find. Say quick / medium / thorough (default medium).
-- plan — read-only planning; NEVER edits; returns a step-by-step plan.
-- coder — full implementation; the parent's read/write/execute toolset minus the interactive main-session tools (`question` · `ssh` — a child has no user to ask and no credential window / session to hand back), plus verify and advisor self-review. Its report carries a delivery table, one row per requirement (Done / Simplified / Not done — no deferred column). Normal mode: may optionally carry `batchDoc`, which binds this spawn's §5 record-write channel (unbound ⇒ the main agent records §5 on its behalf); when provided the path must resolve to a readable file.
-- eng-coder — engineering mode only (replaces coder): the same toolset plus the design-driven methodology overlay; its delivery protocol (implementation → audit → self-fix → advisor re-review → converged delivery) runs fully inside the child. REQUIRES a valid designToken from a passed advisor(type='design') review — pass the exact value from that review, or copy it verbatim from the action:'design-slots' row (the text after designToken=): missing or mismatched = the spawn is refused, and an expired token is refused with expired named. Its reply also echoes a designId — pass it (required to pick between concurrent designs, optional for one) and echo it back in the delivery report. REQUIRES a batchDoc — the batch record path, the task book this spawn implements (refused when absent, when it does not resolve to a readable file, or when that record already has an in-flight spawn).
-- eng-designer — engineering mode only: the SOLE author of the design documents and of the batch record's design section (requirement docs stay with the main agent). Writes no implementation code, does not edit prompts, does not fire reviews, needs NO designToken. Surveys on its own; may only spawn read-only explore children (sync, ≤6 per batch). REQUIRES a batchDoc (same gate as eng-coder).
-- tester — BOTH modes: the readings seat. It runs the verification commands the task book puts in `goal` and hands the readings back as they stand — no verdict, no fix, no document of any kind. Its tool face is the read-only tools plus `execute` / `bash` (dependency installs, compiles and fixtures included), minus `verify`. Run only, never change is a role contract, not a sandbox — `bash` can write, so a tester that edits anything is a defect.
+可用角色（按模式开放；`spawn` 必须有一个 —— 缺失或拼错即被拒绝）：
+- explore —— 只读的搜索与分析（常规批量扫骨架/抽节优先用本地毫秒级 `peek`）；git 访问只读；不注入工作树上下文，所以证据来自读取与任务书。它的报告必须列出它搜了什么、**没有**找到什么。说清 quick / medium / thorough（默认 medium）。
+- coder —— 完整实施：父侧的工具集减去交互式主会话工具（`question` · `ssh`），加上 verify 与 advisor 自审。它的报告带需求点表，每条需求一行（Done / Simplified / Not done —— 没有暂缓列）。普通模式：可选的 `batchDoc` 绑定这次派生的 §5 写通道。
+- eng-coder —— 仅工程模式（替代 coder）：同一套工具集加上设计驱动叠加层，交付协议完全在子代理内部跑。**要求**一个来自已通过的 `advisor(type='design')` 评审的有效 designToken。缺失或不匹配被拒绝；过期被拒绝并指名过期。在交付报告里回显 designId。**要求**一个解析到可读记录、且没有派生在飞的 batchDoc。
+- eng-designer —— 仅工程模式：设计文档与批次档设计小节的**唯一**作者（需求文档仍归主 agent）。不写代码、不改提示词、不发起评审、**不需要** designToken。自己勘察；只能派生只读的 explore 子代理（同步，每批 ≤6）。**要求**一个 batchDoc。
+- tester —— 两种模式都有：读数席。跑任务书放进 `goal` 的核验命令，并把读数原样交回 —— 不做裁决、不做修复、不写文档。工具面：只读工具加 `execute` / `bash`（含依赖安装、编译与夹具），减去 `verify`。只跑不改是角色契约，不是沙箱 —— `bash` 能写，所以一个改了任何东西的 tester 是一个缺陷。
 
-Task book (non-engineering roles: explore / plan / coder / tester): four core structured parameters plus `scope`.
-- goal — the goal & why.
-- knownFacts — the facts you already verified.
-- acceptance — machine-verifiable criteria.
-- reportFormat — the delivery-report format.
-- scope — scope & forbidden scope: what to read and what not to touch.
+任务书，非工程角色分两档：
+- 只读轻派单角色（`explore`）：`goal` 与 `scope` 两个必填参数（缺失、空白或非字符串被拒绝并点名），`knownFacts` / `acceptance` / `reportFormat` 均为可选补充；另支持可选 `thoroughness`（`quick` / `medium` / `thorough`，默认 `medium`）。
+- 写盘/执行角色（`coder` / `tester`）：五个必填参数 —— `goal` / `knownFacts` / `scope` / `acceptance` / `reportFormat`（缺失、空白或非字符串会被拒绝并指名它）。
+自由文本 `task` 是可选的补充，绝不是全部简述。
+- goal —— 目标与为什么（或要回答的问题）。
+- knownFacts —— 你已经核实过的事实（`explore` 可选）。
+- acceptance —— 机器可验证的判据（`explore` 可选）。
+- reportFormat —— 交付报告的格式（`explore` 可选）。
+- scope —— 该读什么，不该碰什么。
 
-All five are required: a missing, blank or non-string value is refused with the parameter named. A free-text task is an optional supplement, never the whole brief.
+工程角色从批次档拿任务书；没有别的任务文本到达它们：
+- batchDoc —— 记录路径。eng-coder 的任务书是那份记录的 §2，由 eng-designer 写并拥有；eng-designer 读整份记录 —— §1 的裁决约束它，§2 是它自己的笔。
+- round —— initial | fix。
+- files / dependsOn —— 调度。
+- 一次 eng-coder 派生还携带 designToken，以及多个设计同时开着时的 designId。
 
-Engineering roles (eng-coder / eng-designer) take their task book from the batch record, and the part that is their task book differs by seat — no other task text is passed to either:
-- batchDoc — the record path. An eng-coder's task book is that record's §2, written and owned by eng-designer; an eng-designer reads the whole record — §1's rulings bind it, and §2 is its own pen.
-- round — initial | fix.
-- files / dependsOn — for scheduling.
-- An eng-coder spawn also carries designToken (the write credential) and designId when several designs are open: missing or mismatched = the spawn is refused.
+一份记录只承载一个并发派生：对一份在飞记录的第二次派生被拒绝，并指名占用者。顺序交接（设计 → 实施 → 修复轮）能过，因为前一个派生先结了。
 
-A record carries one concurrent spawn at a time: a second spawn on a record still in flight is refused, naming the occupant — wait for it to settle, or cancel it. Sequential hand-offs (design → implementation → fix round) pass, because the previous spawn has settled first.
-
-Pass one parameter per field — contents only (the runtime adds the labels):
+每个字段传一个参数 —— 只传内容，标签由运行时加：
 subagent(role="eng-coder", round="initial", batchDoc="<batch record>", designToken="…", files=[…], async=true)
-subagent(role="explore", goal="…", knownFacts="…", scope="…", acceptance="…", reportFormat="…", async=true)
+subagent(role="explore", goal="…", scope="…", thoroughness="medium", async=false)
 
-Mode filtering: normal mode exposes explore/plan/coder/tester (eng-coder and eng-designer are refused); engineering mode exposes explore/eng-designer/eng-coder/tester (plan and coder are refused — plan is a normal-mode role, coder is replaced by eng-coder; tester is dispatchable in both).
+模式过滤：普通模式开放 explore / coder / tester；工程模式开放 explore / eng-designer / eng-coder / tester。模式未开放的角色被拒绝（普通模式规划在主会话用 `peek` + `task` 轻量完成，不再派 `plan` 子代理；工程模式 `coder` 被 `eng-coder` 替代；`tester` 两种模式都可派）。
 
-Async spawn:
-- Pass `async: true` — the spawn returns {id, status:"running"} immediately and the report arrives automatically; if your next step needs it, end the turn and let the digest deliver it — do not poll. Omitting `async` is refused, so pass it explicitly.
-- Inside subagents (depth>0) spawns are always synchronous — pass `async: false` there (an explicit `async: true` is refused).
+异步派生：
+- 传 `async: true` —— 派生立即返回 {id, status:"running"}，报告自动送达；下一步需要它时，结束这一轮，让摘要送进来。省略 `async` 被拒绝。
+- 深度>0 时派生永远是同步的：传 `async: false`（显式 `async: true` 被拒绝）。
 
-Pool: async spawns are pooled per role domain — 4 concurrent eng-coders plus 4 concurrent other-role spawns by default (agent.poolLimits overrides both); a full domain queues further spawns with a position while the other keeps starting.
+池：异步派生按角色域分池 —— 默认 4 个并发 eng-coder 加 4 个其他角色的并发派生（agent.poolLimits 覆盖两者）。一个域满了就带位次排队，另一个域继续开工。
 
-Task scheduling: declare files (the file paths this task will modify) and dependsOn (ids from prior async returns whose outcome this task needs) to let the scheduler order your spawns.
-- Overlapping-file tasks serialize and dependents start in order: a conflicting or dependent spawn queues (position/reason) and auto-starts when the conflict clears or the dependency settles (cancel to drop).
-- A cancelled/failed dependency leaves it queued marked "dependency cancelled" until you decide. Unknown ids error; a consumed id counts as satisfied.
-- Omit both for a plain immediate spawn.
+调度：声明 `files`（这个任务会改的路径）与 `dependsOn`（先前异步返回里、本任务结果所依赖的 id）。
+- 文件重叠的任务串行，依赖者按顺序启动：冲突或带依赖的派生排队（位次 / 原因），在冲突解除或依赖结算时自动启动。
+- 被取消或失败的依赖让它留在队列里，标着 "dependency cancelled"，直到你决定。未知 id 报错；已消费的 id 算作已满足。
+- 普通立即派生两个都省略。
 
-Writing the prompt — the child starts with zero context, so brief it like a colleague who just walked in: goal, what you already know, the specifics.
-- Put exact paths and commands in — do not make it search for what you already know.
-- Do not delegate understanding: resolve the paths and the symbols the task hinges on first.
-- Once it runs, leave that scope to it — don't redo its searches in parallel or finish manually midway.
+子代理从零上下文开始，所以像对待刚走进来的同事那样交代它。
+- 把确切的路径与命令放进去 —— 别让它去找你已经知道的东西。
+- 不要委派“理解”：先把任务所系的那批路径与符号弄清。
+- 它一跑起来，那个范围就交给它 —— 不要在它旁边重跑它的搜索，也不要中途自己手动收尾。

@@ -1,56 +1,48 @@
 aliases: 文档, 文档体系, 文档评审, 文档标准
-## Documentation system — evaluation criteria (generic ruler for projects you work on)
+## 文档体系 —— 评估判据（适用于你所做项目的通用尺）
 
-> Premise: **judge by the target project's own conventions first**; use the generic criteria in this section only when the project has no written standard.
-> Surface findings to the owner — remodelling someone else's system changes a normative surface its owner did not approve (the project's `AGENTS.md` / established conventions win).
+> 先遵循目标项目自己的约定 —— 它的 `AGENTS.md` 与既定惯例优先。只在它没有成文标准时才用这些通用判据。
+> 把发现报给拥有者，而不是改造它的体系。
 
-**A Layering**:
-1. Three layers present — requirements (what) / design (how) / tests (how it is verified); code without corresponding docs is a defect.
-2. Overall vs module separated — overall goals and overall design live at the overview level (whole picture at a glance); module detail lives in module docs.
-   The same fact at two layers drifts, and the reader cannot tell which copy is current, so overviews don't sink into detail and modules don't scatter conclusions.
-3. One document answers one class of question — requirements docs answer "what", design docs answer "how"; one document answering two questions forces the reader to split it, so layers cross-reference, each answering its own question.
+**A 分层**：
+1. 需求管做什么，设计管怎么做，测试管验证；代码没有对应的文档就是缺陷。
+2. 总目标与整体设计留在概览层，模块细节留在模块档。
+   不要把概览沉进细节，也不要把模块结论散落在各层。
+3. 让每份文档只回答一类问题，层与层之间交叉引用，而不是把各自的职责合在一起。
 
-**B Location & naming (predictable)**:
-4. Canonical locations — each document class has a single, predictable home (directory = category); a file dropped wherever it fits leaves the next reader no directory that owns the topic, so find the owning directory before creating a file.
-5. Consistent naming — same class, same shape (category and subject recognizable at a glance); unique within a directory; references resolvable across directories.
-6. One owning document per topic — look for the document that owns the topic before writing; create a new one only when none exists, and register it in the map/index.
+**B 位置与命名（可预期）**：
+4. 每一类文档给一个可预期的目录，建文件之前先找拥有它的目录。
+5. 目录内用一致且唯一的名字，跨目录的引用要可解析。
+6. 写之前先找拥有该主题的文档；只有在谁都拥有它时才新建一份并登记进索引。
 
-**C Quality (checkable)**:
-7. Single source of truth — a mechanism is detailed in exactly one place; elsewhere references it; restatement is a defect.
-8. Stale prescriptions get deleted — dead rules/acceptance lines come off the live face; pointers must resolve against the current state (a dead pointer is a defect).
-9. Acceptance before prose — every requirement is verifiable; a set of things named in one place goes by the same names wherever else it appears, and a count of them is a reading, kept in the batch record.
-   **A criterion earns its place by being able to fail**: a reader reads it and the thing it judges, then says it does not hold — that reading is the failing side; where the thing does not exist yet, the criterion says what would make it fail.
-   **It also has to be able to pass**: a criterion the finished work cannot meet — a retired wording still demanded, a `Why` line still required after the rule that carried it was withdrawn — reads exactly like a strict one, so before it is imposed it is checked on the work that should satisfy it.
-   **The check is named before it is run**: on a code face, the changed-face unit test file and the command that runs it; on a document face, the sections to read and what counts as right in them — a document change with no runnable test is not a gap to fill.
-   **No number is conjured to fill the blank**: a grep count, a probe, a fixture — anything manufactured because the criterion wanted something runnable — proves the tool ran, and outlives the doubt that produced it.
-   **`verifiable` is about the reader, not the machine**: the word points at the reader's reading, and nothing has to run for it to be true.
-   Why: a criterion nobody can watch fail is a sentence shaped like a gate, and the number invented to green it is what the next reader mistakes for evidence.
-10. Final state only — **a requirement/design doc states only what is true now**. Anything that makes retrieval unable to tell "this is the current rule" from "this is something else" is **pollution**.
-    Four forms — the list is examples, not a closed set:
-    - **History** — superseded statements, changelog, lineage notes, "previously X".
-    - **Dead pointers** — references to something deleted (at best a wasted lookup, at worst it fabricates a source that does not exist).
-    - **Point-in-time statements** — "as of 2026-09-15: …", "currently / for now". Reads as a specification, is actually a snapshot — it outlives its moment silently.
-    - **Negations about removed things** — "X is not merged in", "X was scrapped". **Retrieval cannot represent the negation** — it surfaces the mention, and whatever it names gets treated as present. This one is the most invisible: it looks like honest disclosure.
-    **The test (apply it to any sentence, listed form or not)**: pulled out alone and handed to someone who sees no context, would it be acted on as "this is how it is now"? If yes and it is not — it is pollution.
-    **Why this is not optional**: retrieval cannot tell which sentence is current — keep a superseded statement and it is fetched *alongside* the correct one with equal weight, and the wrong one gets acted on (not merely "read" — **copied into new work**).
-    Keeping history in the doc is therefore **pure loss**: git already holds every past version, so the doc copy adds zero recoverability while adding a live pollution surface.
-    **The trail lives in git commits** — that is where you go to ask "what changed".
-    Organize by business board (not per feature point); closed records stay as written — a back-edit rewrites an account someone already settled.
-11. Citation form — a citation is judged by whether it resolves against the current state: a relative pointer like "see earlier" / "see elsewhere" goes stale, while a named target stays findable.
-    Citations are one-directional (a cycle leaves neither end primary); cite instead of copying — a copy drifts from its source; pointers resolve against the current state.
-    - **Direction rule: a state doc cites a state doc** — a batch record is a one-off carrier that can be deleted whole, so a requirement/design doc citing it (or its unit test files, **history lines included**) dies with it.
-      **The citation direction is batch record → state doc only**, and not the reverse — the reverse breaks the moment the record is deleted.
-    - A clause reading "the criterion is batch X §2" (or naming a batch's own unit-test file) dies the moment that batch closes or its file is deleted.
-    - **A change-trail line names what changed and where (section / symbol name), not which batch carried it** — provenance lives in git and in the batch record itself.
-    - **Existing instances are violations too — no exemption.** Touching a document means fixing what you found in it, whenever it was written: the question is "did I touch this file this round", not "did I write this sentence".
-      **The why**: everything in this repo was written here, by these same hands — calling a hit "pre-existing" only hands you a reason not to fix it.
-      And a "cleanup batch" is that same reason wearing a different name — which is why the old half-sentence about one is gone.
-12. Internal tension made explicit — when the same mechanism/fact appears inconsistently in two places (wording / criteria / counts / timestamps), resolve it explicitly: one authoritative place, the others cite it.
-    Report on discovery — silently picking one side leaves two versions live, and nobody can tell which is current.
+**C 质量（可核查）**：
+7. 每个机制只在唯一一处详述；别处引用它，不复述它。
+8. 删掉死规则与死验收行，保持指针对着当前状态可解析。
+9. 让每条需求可验证，同一套东西在任何出现的地方用同一套名字。
+   集合的计数留在批档里。
+   定义一条判据怎样会失败；它的对象还不存在时，说明将来什么结果会让它失败。
+   施加这条判据之前，先检查做完的活也能通过它。
+   跑之前先点名检查：代码是改动面的单测档与命令，文档是所读的小节与正确的读法。
+   文档改动不必造一个可运行的测试。
+   绝不为了填一个验证空档而编造 grep 计数、探针或夹具。
+   `verifiable` 描述的是读者的判断，不要求机器执行。
+10. 需求档与设计档保持最终状态形态。
+    删掉任何会被检索误当成当前规则、而其实不是的内容。
+    逐句单独检验：如果读者会把它当成当前规则去行动，而它不是，就删掉。
+    例子包括历史、被取代的陈述、变更日志、死指针、时点快照，以及关于已删除对象的否定句。
+    改动轨迹留在 git 提交里。
+    按业务板而不是按功能点组织，已收口的记录绝不回改。
+11. 用点名的、当前的、单向的引用，不用「见上文」这类相对指针。
+    引用，而不是复制。
+    只有批档引用状态档；需求档与设计档不得引用批档或批档自带的单测档，历史行也包括在内。
+    不要让一条判据依赖批档的某一节或批档拥有的测试档。
+    改动轨迹行点名改了什么、它的节或符号，不点名承载它的批次。
+    这次改动造成或改指向的引用违规，这次修掉；别处的违规，等那份文档自己那一轮。
+12. 同一个机制的不一致陈述，要明确裁决。
+    选一个权威位置，别处引用它，并在发现时报告这处张力。
 
-**D Evaluation domain**:
-13. **The evaluation domain is the document as it stands now**: content that only later stages of the work can produce is outside that domain while the document is read before those stages.
-    Such content includes an approval given only after the review passes, an implementation record and a verification record; an empty section of that kind is not a defect of the document.
-    **No review-object declaration pulls it in**: naming such a section in the review target does not make its emptiness a finding.
-    **Reading is not judging**: the file stays readable for whatever it tells you about what exists now; the exclusion covers findings about that section, not reading it.
-    Why: judging such a section asks the document to carry a product that cannot exist yet, and the review then fails it on emptiness where nothing was ever due.
+**D 评估范围**：
+13. 按文档在当前阶段的样子评它。
+    不要把缺失的后续阶段产物当缺陷：评审后的批准、实施记录与验证记录都是例子。
+    在评审目标里点名这样一个小节，并不让它的空缺成为一条发现。
+    你仍然可以读那些小节拿可用信息；排除的是「发现」，不是阅读。

@@ -20,7 +20,7 @@
  * eng-coder → §5 · coder → §5【普通模式分支增表】· 主 agent → 工程 §1 ∥ 普通 §1/§2/§5【取段——§4.16】）。
  *
  * 四道门（2026-10-27 · 设计档 §2.6）：写锁 = `agent/write-gate.mjs`（不在本档）；§5 写入门 =
- * `batch.mjs` append 面；**收口门** = `batch-closeout.mjs`（链门 + §3 状态词臂 + 单测档门 + 机检门）；
+ * `batch.mjs` append 面；**收口门** = `batch-closeout.mjs`（链门 + 末轮块裁定门 + 单测档门 + 机检门）；
  * 核销工作证据门 = `ledger-close-proof.mjs`（只判应用本笔后的 evidence 非空白）。
  *
  * 收口重锚（§6.2 · C · AC-M2-30）：收口有两条通路——`close` ∥ `status` 写 §1「已收口」——两路都冻结档、
@@ -31,7 +31,7 @@
  * 回滚本身也失败时出第二条串（点名半状态与 `batch({action:"check"})`）。
  *
  * **全归档补关**（§4.18-C · `docs/core/design/LEDGER.md` §11.2）：两路在链门前读 `batchLedgerConsistency`——
- * 行集非空、每行均已归档、且 `halfStates` 恰为唯一 `open-but-settled` ⇒ 补关（只跳过链内容门与 §3 pass 臂，
+ * 行集非空、每行均已归档、且 `halfStates` 恰为唯一 `open-but-settled` ⇒ 补关（只跳过 ① 链门、② 末轮块裁定臂与 ⑤ 档位臂，③④ 照跑，
  * 不补写 §3/§4/§6）；补关成功在 §1 段尾追加一行 `**补关记录**`、回执另出 `[ledger repair]`，台账行零改写。
  *
  * 重开回收（§2.13 · E13）：`status` 写 §1 `进行中` 而前态 `closed` ⇒ 重开；写盘后同调 `reclaimOnReopen`
@@ -51,6 +51,7 @@ import {
   DEPTH0_SEGMENTS, SEGMENT_BY_ROLE, SEGMENT_BY_ROLE_NORMAL, STATUS_WORDS, TEMPLATE_PLACEHOLDERS,
   findPlaceholderResidue, placeholderResidueError, readBatchStatusLine, reviewWritableSegment, sectionHasStatusLine,
   sectionThreeDesignTrackError, updateSectionStatusLine, zoneStatusCount,
+  GO_AHEAD_REASON_CLOSE, goAheadEndLine, goAheadReceiptLine, readGoAheadState,
 } from "./batch-skeleton.mjs"
 import { assertCloseoutGates, changedSurfaceReceiptLine, checkReceipt, closeHalfStateError, closeLedgerFailedError, consistencyReceiptLine, newDebtReasonOf, newDebtReasonReceiptLine, readCloseoutSource, reanchorReceiptLine, repairReceiptLine, repairTraceLine } from "./batch-closeout.mjs"
 import { assertCloseDisposition, consistencyOf, repairDecisionOf } from "./batch-ledger-view.mjs"
@@ -69,8 +70,10 @@ function isDepthZero(ctx) {
   return ctx?.depth === 0
 }
 
-/** 段号解析（`§2` / `2` / `§2 批次任务` 均可；无法解析 → null——与主档 append 面同型三行谓词）。 */
-function segmentNumber(raw) {
+/** 段号解析（`§2` / `2` / `§2 批次任务` 均可；无法解析 → null——与主档 append 面同型三行谓词）。
+ *  **导出面** = 只读 `read` 动作（`batch-read.mjs`）取用同一条判据——三行谓词已有两份副本，
+ *  `read` 取其一而不造第三种（`BATCH-RECORD.md` §4.25「段号与 `offset` 的取法」）。 */
+export function segmentNumber(raw) {
   const m = /^§?\s*(\d+)/.exec(String(raw ?? "").trim())
   return m ? Number(m[1]) : null
 }
@@ -141,6 +144,23 @@ export function assertGateOpen(src) {
   if (gate === "unknown") {
     throw new Error("batch: 状态行不可解析或缺失 — the record has no §1 `**状态行**：` line inside the section header zone whose value contains 已收口 or 进行中 (fail-closed: the write is refused as if frozen). If the record does carry such a line further down — in a round block or in the section body — move it up under `## §1`: a status line outside the header zone is never read. Nothing was written. Do NOT close the record after a refused append — nothing landed, and closing freezes the missing section for good (失败 ⇒ 勿 close).")
   }
+}
+
+/**
+ * **收口落行**（`BATCH-RECORD.md` §4.24；设计 `E8`「收口自己落这条行」）：`status` 写 §1「已收口」∥ `close` 两条
+ * 收口通路**同源调本助手**，在该笔里给 §1 段尾追加一条
+ * `- **自动推进**：未授权 · 结束原因 = 该批收口 · 时间 = <日期>`。三条纪律：
+ *  - 末条已是 `未授权` ⇒ 零写（幂等）。这条行**只会把授权往下压**，永远写不出 `已授权`——工具在这里只是执行
+ *    需求已写明的失效条件（该批收口），不是第二个授权写者；
+ *  - 两路必须同调：不同调就会有一路收口后盘上还写着 `已授权`；
+ *  - 落点 = §1 段尾追加一行（既有拼接面 `appendLineToSection`，既有字节零变）。
+ * @param {string} src — 状态行已改写的全文
+ * @param {string} date — 日期戳（`todayLocal()`——日期口径仍只一处）
+ * @returns {string} 写盘全文（零写 = 逐字原样）
+ */
+function appendGoAheadRevokedLine(src, date) {
+  if (readGoAheadState(src) === "none") return src
+  return appendLineToSection(src, 1, `- **自动推进**：未授权 · 结束原因 = ${GO_AHEAD_REASON_CLOSE} · 时间 = ${date}`)
 }
 
 /** 全词表去重并集（各段项——value 命中判据与 note 零命判据共用同一口径）。 */
@@ -217,7 +237,7 @@ function STATUS_LINE_AMBIGUOUS_ERROR(seg, count) {
  * **收口第二通路**：值余核 = §1「已收口」时本 action 同样收口（收口门 + 单测档门 + 机检门 + 冻结与
  * close 同序）⇒ 状态行写盘后同调 `reanchorOnClose`，回执携同一 `[ledger reanchor]` 段；`completed` 与
  * `closeEvidence` 与 `close` 同两条必填，台账失败同样回滚档并抛拒。与 close 同门同分派：全归档批走补关
- * （§4.18-C，只绕开内容门与 §3 pass 臂，§1 段尾落一行 `**补关记录**`）。
+ * （§4.18-C，只跳过 ① 链门、② 末轮块裁定臂与 ⑤ 档位臂，③④ 照跑，§1 段尾落一行 `**补关记录**`）。
  * **重开径**（§4.18-B · §2.13）：前态 closed ∧ 值 = 进行中 ∧ note 非空 ⇒ 重开；写盘后同调
  * `reclaimOnReopen`（`待核销 → 在途`），回执携 `[ledger reopen]` 段；回收失败 ⇒ 档回滚到冻结态并抛拒。
  * **其余一切用法零台账写**；本 action 的回执末尾恒带一行 `[ledger consistency]`。
@@ -289,16 +309,17 @@ export async function statusBatchRecord({ args, ctx, review, reviewTrack, pickTa
     //（值非「已收口」；写后门态 = open，后续 append/status 恢复放行）。
     writeFileSync(abs, rewriteAsReopen(src, note))
     // 记账口径同 status 径（记「落过盘」，回档不回退）——见 `statusBatchRecord` 写盘处的注释。
-    if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §6.6 `wrote` 判据（写盘成功才增）
+    if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §7.1 `wrote` 判据（写盘成功才增）
     onWritten?.(ctx?.agent ?? {}, abs)
     // ② 台账回收（§2.17 重开步序 3–4 · 写序：档先写、台账后写）：失败 ⇒ 用写前全文（冻结态）补偿回滚档，
     // 然后抛拒——「档已开、行仍 待核销」的残态会让写锁拒每一笔写盘且没有任何提示，正是本批要消掉的那一形。
     const reclaim = await ledgerAfterRecordWrite({
       side: "reopen", abs, src, run: () => reclaimOnReopen(abs, ctx?.agent?.cwd),
     })
-    return `batch: §1 reopened — status line → 「进行中（重开 ${todayLocal()}）」 + reopen record appended to §1 (reason lands verbatim in the record line). Append/status are writable again (BR-64); the closeout chain gate still applies at the next close.${reopenReceiptLine(reclaim)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
+    // 回执附带当前授权行（§4.24）：重开径不改授权行（它只改写状态行 + 追记行）⇒ 读写前全文同值。
+    return `batch: §1 reopened — status line → 「进行中（重开 ${todayLocal()}）」 + reopen record appended to §1 (reason lands verbatim in the record line). Append/status are writable again (BR-64); the closeout chain gate still applies at the next close.${goAheadReceiptLine(src)}${reopenReceiptLine(reclaim)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
   }
-  // 收口门（§2.6——链门 + §3 状态词臂 + 单测档门 + 机检门）：本笔把 §1 写成「已收口」⇒ 四道同判。
+  // 收口门（§2.6——链门 + 末轮块裁定门 + 单测档门 + 机检门）：本笔把 §1 写成「已收口」⇒ 四道同判。
   // 段号守卫只写这一次（`STATUS_WORDS[1].closed` 只属 §1 项，`assertStatusValue` 亦拒他段该值）。
   const closingValue = seg === 1 && stripDecorations(value) === STATUS_WORDS[1].closed
   if (!closingValue && args?.completed !== undefined) {
@@ -317,12 +338,14 @@ export async function statusBatchRecord({ args, ctx, review, reviewTrack, pickTa
   // 补关（§4.18-C）= 冻结之外在 §1 段尾追加一行追记（一次写盘、两处落笔）；正常收口只改状态行。
   // 补关只在 `closingValue` 下成立，而 `closingValue` 蕴含 `seg === 1` ⇒ 追记行恒落 §1。
   const statusWritten = updateSectionStatusLine(src, seg, lineValue)
-  const written = repair?.repair ? appendLineToSection(statusWritten, 1, repairTraceLine(todayLocal(), repair.rows)) : statusWritten
+  const repairWritten = repair?.repair ? appendLineToSection(statusWritten, 1, repairTraceLine(todayLocal(), repair.rows)) : statusWritten
+  // 收口即失效（§4.24）：写 §1「已收口」这一笔同源落 `未授权` 行——不靠谁事后记得补一笔。
+  const written = closingValue ? appendGoAheadRevokedLine(repairWritten, todayLocal()) : repairWritten
   writeFileSync(abs, written)
   // 记账口径（明示，不改行为）：`_batchWrites` 与端侧记账记的是「本笔**落过盘**」，位次 = 写盘成功那一刻；
   // 台账失败由 `ledgerAfterRecordWrite` 把档回档后本计数不回退（档字节净变 = 零，而写盘事实发生过）。
-  // 它不进任何判据（§6.6 `wrote` 只问「有没有写过」），故不以回档为准重算。
-  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §6.6 `wrote` 判据（写盘成功才增）
+  // 它不进任何判据（§7.1 `wrote` 只问「有没有写过」），故不以回档为准重算。
+  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §7.1 `wrote` 判据（写盘成功才增）
   onWritten?.(ctx?.agent ?? {}, abs)
   // 收口重锚（§6.2 · C · AC-M2-30）：值余核 = §1「已收口」⇒ 本 action 就是收口 ⇒ 同调单源
   // `reanchorOnClose`（不复制 close 径逻辑）；次序位 = 状态行写盘之后（写序单源 = §2.17）。
@@ -332,14 +355,14 @@ export async function statusBatchRecord({ args, ctx, review, reviewTrack, pickTa
   const reanchor = closingValue && readBatchStatusLine(src) !== "closed"
     ? await ledgerAfterRecordWrite({ side: "close", abs, src, run: () => reanchorOnClose(abs, ctx?.agent?.cwd, args?.completed, args?.closeEvidence, true) })
     : null
-  return `batch: §${seg} status line updated to ${JSON.stringify(lineValue)} — the freeze gate (§1) is a read-only domain for non-§1 writes (frozen truth stays = the §1 line).${gateReceiptLine(gate)}${changedSurfaceReceiptLine(gate?.changedSurface)}${designTokensReceiptLine(designTokens)}${repairReceiptLine(repair?.repair ? { rows: repair.rows, date: todayLocal() } : null)}${reanchorReceiptLine(reanchor)}${newDebtReasonReceiptLine(reanchor)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
+  return `batch: §${seg} status line updated to ${JSON.stringify(lineValue)} — the freeze gate (§1) is a read-only domain for non-§1 writes (frozen truth stays = the §1 line).${gateReceiptLine(gate)}${changedSurfaceReceiptLine(gate?.changedSurface)}${designTokensReceiptLine(designTokens)}${seg === 1 ? `${goAheadReceiptLine(written)}${goAheadEndLine(src, written)}` : ""}${repairReceiptLine(repair?.repair ? { rows: repair.rows, date: todayLocal() } : null)}${reanchorReceiptLine(reanchor)}${newDebtReasonReceiptLine(reanchor)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
 }
 
 /**
  * close——收口冻结（§4.13，仅 depth-0）。§1 状态行 →「已收口 <YYYY-MM-DD>」；此后该档 append/status 全拒
  * （冻结判据唯一真值 = §1 行——§4.9 零语义变；唯一例外 = 重开合取 §4.18-B）。对已收口档再 close ⇒ 拒。
  * 不代写 §6 内容、不替代台账核销事务。
- * 前提规则（#422 + §4.18-A + §2.6 四道门）：① 收口门（链门 ∧ §3 状态词臂；§6 唯一缺段时拒串 = 旧 §6 串
+ * 前提规则（#422 + §4.18-A + §2.6 四道门）：① 收口门（链门 ∧ 末轮块裁定臂；§6 唯一缺段时拒串 = 旧 §6 串
  * 逐字零回归）；② 本批批内单测档门；③ 文档机检门；④ 无状态行档 ⇒ 自建机读位（「有行但不可解析」仍
  * fail-closed）。**全归档补关**（§4.18-C）只绕开 ① 的两臂，②③ 与完成清单预检、凭证消费、重锚全保留。
  * @returns {Promise<string>} 成功消息
@@ -353,8 +376,8 @@ export async function closeBatchRecord({ args, ctx, review, pickTarget, onWritte
   if (readBatchStatusLine(src) !== "open" && sectionHasStatusLine(src, 1)) assertGateOpen(src)
   // 收口分流（§4.18-C）：链门之前读一致性——全归档批走补关，其余走完整链门。
   const repair = await repairDecisionOf(abs, ctx?.agent?.cwd)
-  // 收口门（§2.6）：链门 → §3 状态词臂 → 单测档门 → 机检门（位次 = 既有拒因之后、写盘之前）；
-  // 补关分派 ⇒ 只跳过前两臂（repair.repair）。
+  // 收口门（§2.6）：链门 → 末轮块裁定门 → 单测档门 → 机检门（位次 = 既有拒因之后、写盘之前）；
+  // 补关分派 ⇒ 只跳过 ① 链门、② 末轮块裁定臂与 ⑤ 档位臂（③④ 照跑）。
   const gate = assertCloseoutGates({ abs, cwd: ctx?.agent?.cwd, agent: ctx?.agent ?? {}, src, action: "close", mode: repair.repair ? "repair" : "normal" })
   // 完成清单预检位于既有收口门之后、凭证消费与批档写盘之前；拒绝时令牌、档、账均不变。
   // `closeEvidence` 与 `completed` 同一格（收口即结算：证据由本笔给，机器不代写——代写一句就把核销门
@@ -364,17 +387,20 @@ export async function closeBatchRecord({ args, ctx, review, pickTarget, onWritte
   const date = todayLocal()
   // 补关（§4.18-C）= 冻结之外在 §1 段尾追加一行追记（一次写盘、两处落笔）；正常收口只改状态行。
   const statusWritten = updateSectionStatusLine(src, 1, `已收口 ${date}`)
-  const written = repair.repair ? appendLineToSection(statusWritten, 1, repairTraceLine(date, repair.rows)) : statusWritten
+  const repairWritten = repair.repair ? appendLineToSection(statusWritten, 1, repairTraceLine(date, repair.rows)) : statusWritten
+  // 收口即失效（§4.24）：与 status 收口通路同源（`appendGoAheadRevokedLine`）——两路不同调就会有一路收口后
+  // 盘上还写着 `已授权`。
+  const written = appendGoAheadRevokedLine(repairWritten, date)
   writeFileSync(abs, written)
   // 记账口径同 status 径（记「落过盘」，回档不回退）——见 `statusBatchRecord` 写盘处的注释。
-  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §6.6 `wrote` 判据（写盘成功才增）
+  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §7.1 `wrote` 判据（写盘成功才增）
   onWritten?.(ctx?.agent ?? {}, abs)
   // 收口重锚（§6.2 · C · AC-M2-30）：顺序位 = 全部拒因通过、§1 状态行写盘**之后**——close 被拒 ⇒ 台账零写。
   // 台账失败 ⇒ 用写前全文回滚档 + 抛拒（§2.17 写序；不可逆的一方排最后）。
   const reanchor = await ledgerAfterRecordWrite({
     side: "close", abs, src, run: () => reanchorOnClose(abs, ctx?.agent?.cwd, args?.completed, args?.closeEvidence, true),
   })
-  return `batch: §1 status line → 「已收口 ${date}」 — the record is frozen: append is refused from now on, and status is refused except the reopen conjunction (§1 → 进行中 with a note) (整档冻结；改 = 新批新档; §6 内容与台账核销仍走既有通道).${gateReceiptLine(gate)}${changedSurfaceReceiptLine(gate?.changedSurface)}${designTokensReceiptLine(designTokens)}${repairReceiptLine(repair.repair ? { rows: repair.rows, date } : null)}${reanchorReceiptLine(reanchor)}${newDebtReasonReceiptLine(reanchor)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
+  return `batch: §1 status line → 「已收口 ${date}」 — the record is frozen: append is refused from now on, and status is refused except the reopen conjunction (§1 → 进行中 with a note) (整档冻结；改 = 新批新档; §6 内容与台账核销仍走既有通道).${gateReceiptLine(gate)}${changedSurfaceReceiptLine(gate?.changedSurface)}${designTokensReceiptLine(designTokens)}${goAheadReceiptLine(written)}${goAheadEndLine(src, written)}${repairReceiptLine(repair.repair ? { rows: repair.rows, date } : null)}${reanchorReceiptLine(reanchor)}${newDebtReasonReceiptLine(reanchor)}${consistencyReceiptLine(await consistencyOf(abs, ctx?.agent?.cwd))}`
 }
 
 // ─── 收口自动消费本批设计凭证（DESIGN-TOKEN-SETTLEMENT §10——单源，close ∥ status 两通路同调）──

@@ -1,38 +1,41 @@
 aliases: 编辑, 改档, 修改文件
-Two targeting forms (mutually exclusive — use one):
+两种定位形式，互斥：
 
-① line-based: `line: N` replaces that single line, `startLine: N, endLine: M` replaces the inclusive 1-based line range — no old_string needed when you know the line number; give new_string to replace, or OMIT new_string (an empty string deletes too) to delete the line/range;
+① 按行号：`line: N` 替换那一行，`startLine: N, endLine: M` 替换这个 1 起算的闭区间。知道行号时不需要 old_string。给 new_string 就替换，省略它（给空串也是删）就删除。
+② 按内容：old_string 是这个区域当前的内容（必须精确匹配一次）；new_string 是这个区域的结果。
 
-② content-based: old_string is the current content of the region to change (must match exactly once); new_string is the desired result of that region.
+old_string 的匹配是宽容的：先精确，再唯一一份仅空白不同的变体，然后在一个唯一窗口上做模糊匹配。两侧的缩进宽度与引号风格都会归一，所以直引号的拷贝能匹配弯引号的原文。
 
-old_string matching is tolerant: exact match first, then a unique whitespace-only variant, then a fuzzy match on a unique window — indentation width and quote style are normalized on both sides, so a straight-quoted copy still matches a curly-quoted original.
+共享的行被保留；只出现在 new_string 里的行按它们相对的位置落位（LCS 顺序）；只出现在 old_string 里的行被删除。替换绝不留下旧行。
 
-Lines shared by old/new are kept; lines only in new_string take their position relative to the shared lines (LCS order); lines only in old_string are deleted — a replacement never leaves old lines behind (zero overlap → old lines are replaced by new_string, not kept).
+一个唯一单行的 old_string 配一个单行的 new_string，就地把那一行替换掉（行数不变）。要加一行而不删任何东西，用 insert_after。
 
-A unique single-line old_string paired with a single-line new_string replaces that exact line in place (line count unchanged). To add a new line without removing anything use insert_after.
+replace_all 只适用于按内容的编辑：对每一处做字面替换，diff 规则不适用。
 
-replace_all applies to content-based edits only: literal replacement of every occurrence — the diff rules do not apply.
+**路由 —— 挑对编辑工具：**
+- 对一个已存在文件做定点改动 → 本工具，不是 write（更安全，改动保持定点）
+- 按行号删一行 / 一段 → 省略 new_string
+- 行号新鲜 → `line` / `startLine` + `endLine`，不用拷内容
+- 行号可能漂了，或空白、编码有噪声 → `hashline_edit`（按内容哈希寻址，与位置无关）
+- 在一行已知行之后加一行 → insert_after
+- 同一个改动跨几个文件 → apply_patch
+- 整档重写 → write
+- 全项目改名一个符号 → 先用 `lsp` 或 `grep` 把每个调用方摸清，再一档一档 `edit` 的 `replace_all`，不走命令工具写回
 
-**Routing — pick the right edit tool:**
-- Delete a line/range by number → omit new_string (an empty string deletes too): edit with `line: N` / `startLine: N, endLine: M`
-- Line numbers fresh (just read) → `line`/`startLine`/`endLine` targeting — precise, no content copy needed
-- Line numbers may have drifted / content has whitespace-encoding noise → `hashline_edit` (content-hash addressing — position-independent)
-- Add a line/entry after a known line → insert_after
-- Same change across multiple files → apply_patch
-- Rewrite an entire file → write
-- Rename a symbol project-wide → `lsp` or `grep` first to map every caller
+**批量改动合成一次调用，走 `edits` 数组。** 每个条目按调用顺序拿到自己的回执块；失败的条目会被指名，其余仍然生效。
+一个文件的最终内容被写闸拒绝时，它什么都不写，它的所有条目一起失败；已经写成的文件绝不回滚。
+一次权限询问、一个轮次，而不是 N 次。逐条目的形状与定位方式在 schema 里。
 
-**Batch multiple changes into ONE call via the `edits` array** (preferred over N single edit calls) — same file or across files. Each entry gets its own block in the receipt, in call order: one that fails is named, and the rest still apply.
+写闸参数：
+- ledger：这次调用所服务的在途台账行 —— `"#N"` 或 `"N"`。
+- project：存放 `PROJECT-MANIFEST.json` 的项目根（绝对路径或相对于 cwd）。
 
-A file whose final content the write gate rejects writes nothing and all its entries fail; a file already written is never rolled back. One permission ask and one turn instead of N. Per-entry shape and targeting are in the schema.
+一个数组里的按行号条目不得重叠：重叠的一对两边都失败，各自指名对方的范围，批量里其余条目仍然生效。每条锚在你最后一次读到的行号上，回执保持调用顺序。
 
-Line-number entries in one `edits` array must not overlap (overlap ⇒ **those two entries fail**, each naming the other's range; the rest of the batch still applies); each is anchored on the numbers you read, and the receipt stays in call order.
-
-Notes:
-- Prefer this over write for targeted edits — it's safer and keeps changes targeted
-- If old_string matches zero times (even fuzzy): error. If it matches multiple times without replace_all: error — add more surrounding context to make it unique
-- Returns `Edited <path>: replaced N occurrence(s)` (delete-mode: `Deleted line N of <path>` / `Deleted lines N-M of <path>`) + git diff + syntax-check note + context block (L..-L..).
-- Batch form returns one block per entry in call order — `edits[i] — failed: <reason>` for a failure (the reason is verbatim, so it may run over several lines) — and a final count line: `edit batch: 2/3 entries applied, 1 failed — 2 file(s) written: a.md, b.md`.
-- Never fabricate the old_string — copy it verbatim from the actual file using read first
-- **Line-number anchoring**: a `line` / `startLine`+`endLine` target is judged against the last write to that file, so a target that drifted is refused — the refusal names the path, the drift (`L<startLine>`, `±shift`) and two ways on (re-read, or address the region without line numbers).
-- use the most recent read of the file as the source of old_string / line numbers / hashes — re-read after the file changed
+注意：
+- 一个 `line` / `startLine` + `endLine` 目标，是对该文件最后一次写入来判断的。漂了的目标被拒绝，指名路径并给两条出路：重读，或不用行号而按区域寻址。写入点与偏移（`L<startLine>`、`±shift`）只在记录过写入点、且漂移量可以量出来时才给出名字；用一次 write 整档重写过、自上次读取以来改过却没有记录过写入点、以及因为本次会话在记录的写入点之后又写过它而量不出漂移的文件，都拒绝且不给那些数字，拒绝里会说明它们为什么不可用。
+- old_string 零命中（哪怕模糊）是错误；没有 replace_all 却命中两次也是错误 —— 加上周边上下文让它唯一。
+- 绝不编造 old_string：从一次 read 里逐字拷来。不要从 grep 回执抄：特殊字符会显示成 `??`，按字节对不上。
+- 用最近一次 read 作为 old_string、行号与哈希的来源 —— 文件变了就重读。grep 只告诉你在哪一档哪一行。
+- 返回 `Edited <path>: replaced N occurrence(s)`（删除模式：`Deleted line N of <path>` / `Deleted lines N-M of <path>`），另加 git diff、语法检查提示与一个上下文块（L..-L..）。
+- 批量形式每个条目返回一个块 —— `edits[i] — failed: <reason>`，原因是原文，可能跨几行 —— 最后是 `edit batch: 2/3 entries applied, 1 failed — 2 file(s) written: a.md, b.md`。

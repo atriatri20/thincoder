@@ -1,14 +1,13 @@
 /**
- * batch-close-gate.test.mjs — 集成用例 7-1 / 7-2 / 7-3 / 7-4 / 7-5 / 7-6 / 7-7 / 7-8 / 7-9 / 7-11 / 7-13 / 7-19 / 7-20 / 7-21 / 7-22 / 7-24 / 7-25 / 7-26 / 7-33
+ * batch-close-gate.test.mjs — 集成用例 7-1 / 7-2 / 7-3 / 7-4 / 7-5 / 7-6 / 7-7 / 7-8 / 7-9 / 7-11 / 7-13 / 7-21 / 7-22 / 7-24 / 7-25 / 7-26 / 7-33
  * （RTM CLI 端故事 7「收口只判本批改过的档」；判据原文 = `test/rtm/guard.md` 第 7 节；
  * 7-1…7-3 的机制 = `docs/core/design/DOC-CHECK.md` §6（判域 = 本批变更区）∥ §9（两个时点）∥ §3（悬空指针），
  * 7-4 的机制 = `docs/core/design/TESTING.md` §3.5（零留存的收口门），
  * 7-6 / 7-8 的机制 = `docs/core/design/DOC-CHECK.md` §3 第二条例外（批档面整份不判悬空），
  * 7-7 / 7-21 / 7-22 / 7-23 的机制 = `docs/core/design/DOC-CHECK.md` §9（两个时点：判域跟着时点走），
  * 7-24 / 7-25 的机制 = `docs/core/design/DOC-CHECK.md` §6（区内照判、区外一个字都不出），
- * 7-19 / 7-20 的机制 = `docs/core/design/DOC-CHECK.md` §8（§2 那一列行读数与批起快照比），
  * 7-26 的机制 = `docs/core/design/DOC-CHECK.md` §10（排除面收窄判集：声明前缀下的档不进判域），
- * 7-33 的机制 = `docs/core/design/DOC-CHECK.md` §8.5（越线方案支：触发物 = 收口时盘上长度越过收口线）。
+ * 7-33 的机制 = `docs/core/design/DOC-CHECK.md` §8.3（越线方案支：触发物 = 收口时盘上长度越过收口线）。
  *
  * 业务入口 = 真 `batch` 工具（`agent-tools/batch.mjs`）的 depth-0 `close` 轨——不直调 `runBatchGate`：
  * 本档要的是「收口这件事」的业务可观察结果（放行 ∥ 拒绝、回执行、§1 状态行落没落盘）。
@@ -24,7 +23,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import { removeTempDirBestEffort } from "../teardown.mjs"
-import { countContentLines } from "../../thincoder-core/agent-tools/batch-tier-gate.mjs"
 import { docCheckTool } from "../../thincoder-core/agent-tools/doc-check.mjs"
 import { runDocCheck } from "../../thincoder-core/doc-check/index.mjs"
 import {
@@ -35,8 +33,6 @@ import {
 
 after(cleanupTemp)
 
-/** 该档在批起 sha 上那份内容的内容行数（读数支的取数面——`countContentLines` 一把尺，不手数）。 */
-const snapshotReadingOf = (root, sha, rel) => countContentLines(git(root, "show", `${sha}:${rel}`))
 test('CLI 7-1 正常 · 笔域集内各档零命中 ⇒ 收口放行、回执 DOC-CHECK GATE: PASS、范围行档数 = 判域档数（批档面移出）', async () => {
   const root = makeProject("r71")
   const sha = gitRepo(root)
@@ -235,7 +231,7 @@ test('CLI 7-8 正常 · 子代理 append §2：候选文本含一条带目录段
   assert.equal(after.slice(after.indexOf("## §3")), before.slice(before.indexOf("## §3")), "§3 之后逐字不变")
 })
 
-test('CLI 7-11 错误 · 批档 §1 写「> 不适用：§3」声明 ⇒ 收口被拒（声明机制已停用，逐字点名该行）；§3 无状态行 ⇒ 收口被拒（`§3 状态行 = （无状态行）`）——两半都成立才算过', async () => {
+test('CLI 7-11 错误 · 批档 §1 写「> 不适用：§3」声明 ⇒ 收口被拒（声明机制已停用，逐字点名该行）；§3 末轮轮次块不携 pass 裁定 ⇒ 收口被拒（`last §3 round block carries no pass verdict`）——两半都成立才算过', async () => {
   // 前半：存量声明档的形态（§1 段体带一行 `> 不适用：§3 —— …`）⇒ 链门前置扫描当场拒，不提「形不合」而是说「这条路没有了」
   const root = makeProject("r711")
   const sha = gitRepo(root, { sec1: "夹具讨论。\n\n> 不适用：§3 —— 本批纯措辞纠正、无设计变更。" })
@@ -255,20 +251,26 @@ test('CLI 7-11 错误 · 批档 §1 写「> 不适用：§3」声明 ⇒ 收口�
   assert.equal(readFileSync(join(root, BATCH_REL), "utf8"), before, "拒收口 ⇒ 档全文逐字不变（§1 状态行字节不变）")
   assert.match(statusLineOf(root), /进行中/, "§1 状态行仍「进行中」")
 
-  // 后半：§3 状态词臂无条件——§2/§3/§4/§6 各有内容但 §3 无状态行 ⇒ 仍拒（没有「声明不适用」那条旁路）
+  // 后半：改后拒面搬到 ② 末轮块裁定臂。夹具的 §3 携一块 pass 轮次块 ⇒ 从**自己那份副本**里删掉末轮块再 close，
+  // 拒文点末轮块裁定格：本批删的是 ① 状态词合取，不是「末块无 pass 照拒」这条判据。
   const root2 = makeProject("r711b")
-  writeFileSync(join(root2, BATCH_REL), record("0".repeat(40)).replace("**状态行**：评审通过\n\n", ""))
+  const whole = record("0".repeat(40))
+  const at = whole.indexOf("## §3")
+  const stone = whole.indexOf("### 轮次 1（评审子代理）")
+  assert.ok(at >= 0 && stone > at, "前置：夹具 §3 携末轮块——块不在，这份副本就造不出这道负形")
+  writeFileSync(join(root2, BATCH_REL), whole.slice(0, stone) + whole.slice(whole.indexOf("## §4")))
   await assert.rejects(
     () => depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root2, [])),
     (e) => {
-      assert.match(e.message, /§3 状态行 = （无状态行），须 = 评审通过/, `拒串点名 §3 状态行缺失：${e.message}`)
-      assert.match(e.message, /Missing: §3\. Nothing was written\./, `拒串只点名真正缺的那一段：${e.message}`)
+      assert.match(e.message, /last §3 round block carries no pass verdict/, `拒串点末轮块裁定格：${e.message}`)
+      assert.match(e.message, /块内裁定 = 无裁定行/, `拒串给出块内裁定值：${e.message}`)
+      assert.doesNotMatch(e.message, /Missing: §3/, `段身有内容——链门不提它：${e.message}`)
       assert.doesNotMatch(e.message, /声明不适用/, `拒串零声明路：${e.message}`)
       return true
     },
   )
   assert.match(statusLineOf(root2), /进行中/, "§1 状态行仍「进行中」")
-})
+});
 
 // 工具描述面（`thincoder-core/tool-docs/**`）与其余面同判（撤面豁免）——400 字符段在该面照判段判据、
 // 带目录段的悬空路径照判指针判据：两条同时点名；只修指针仍拒（段那条独立成立）；拆段后同一条门放行。
@@ -374,66 +376,6 @@ test("CLI 7-13 正常 · 列表块与表格块整体免段长、普通正文对�
     },
   )
   assert.match(statusLineOf(root2), /进行中/, "§1 状态行仍「进行中」")
-})
-
-// 7-19：§2 那一列**缺读数** ⇒ 收口拒（判据 = `docs/core/design/DOC-CHECK.md` §8 的读数支）。
-// 前半 = 机读清单那一行没有第三列（旧两格形）；后半 = 补上批起快照上的读数 ⇒ 同跑放行。
-test('CLI 7-19 错误 · 码档在改动面、§2 那行没有读数 ⇒ 收口被拒（首句 tier-reading gate、点名该档）；补上快照读数后同跑放行', async () => {
-  const root = makeProject("r719")
-  const sha = gitRepo(root, { reading: null }) // 那一行只有两格——本批起的形是三格，缺列即缺读数
-  assertBatchCommitted(root, sha)
-  const touched = [join(root, PROBE_REL)] // 码档进改动面（触达账；提交 diff 腿只带 `.md`）
-  const before = readFileSync(join(root, BATCH_REL), "utf8")
-
-  await assert.rejects(
-    () => depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root, touched)),
-    (e) => {
-      assert.match(e.message, /tier-reading gate/, `拒串点名本门：${e.message}`)
-      assert.ok(e.message.includes(PROBE_REL), `拒串点名该档：${e.message}`)
-      assert.match(e.message, /该列没有数/, `拒串说清缺的是读数：${e.message}`)
-      assert.match(e.message, /Nothing was written\./, `拒串收尾句：${e.message}`)
-      return true
-    },
-  )
-  assert.equal(readFileSync(join(root, BATCH_REL), "utf8"), before, "拒收口 ⇒ 档全文逐字不变（§1 状态行字节不变）")
-  assert.match(statusLineOf(root), /进行中/, "§1 状态行仍「进行中」")
-
-  // 补上**批起快照上**的读数（量法 = `countContentLines`，取数 = `git show <批起 sha>:<档>`）⇒ 同跑放行
-  const reading = snapshotReadingOf(root, sha, PROBE_REL)
-  writeFileSync(join(root, BATCH_REL), record(sha, { reading: String(reading) }))
-  const receipt = await depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root, touched))
-  assert.match(receipt, /^batch: §1 status line → 「已收口 \d{4}-\d{2}-\d{2}」/, `补上读数后收口放行且落盘：${receipt}`)
-  assert.match(statusLineOf(root), /已收口/, "§1 状态行已写「已收口」")
-})
-
-// 7-20：读数**写错了**（与快照不等）⇒ 拒文写出「写的是几、基线是几」。
-// 缺读数与抄错数是两件事：只核「有没有数」，写个 1 也过。
-test('CLI 7-20 错误 · 那格写一个与快照读数不等的数 ⇒ 收口被拒且拒文写出「写的是几、基线是几」；改成快照读数后放行', async () => {
-  const root = makeProject("r720")
-  const sha = gitRepo(root)
-  assertBatchCommitted(root, sha)
-  const touched = [join(root, PROBE_REL)]
-  const real = snapshotReadingOf(root, sha, PROBE_REL)
-  assert.notEqual(real, 99, `夹具前提：99 不是该档的快照读数（实读 ${real}）`)
-  writeFileSync(join(root, BATCH_REL), record(sha, { reading: "99" })) // 编出来的数
-  const before = readFileSync(join(root, BATCH_REL), "utf8")
-
-  await assert.rejects(
-    () => depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root, touched)),
-    (e) => {
-      assert.match(e.message, /tier-reading gate/, `拒串点名本门：${e.message}`)
-      assert.ok(e.message.includes(PROBE_REL), `拒串点名该档：${e.message}`)
-      assert.ok(e.message.includes(`写的是 99，基线是 ${real}`), `拒串写出「写的是几、基线是几」：${e.message}`)
-      return true
-    },
-  )
-  assert.equal(readFileSync(join(root, BATCH_REL), "utf8"), before, "拒收口 ⇒ 档全文逐字不变（§1 状态行字节不变）")
-  assert.match(statusLineOf(root), /进行中/, "§1 状态行仍「进行中」")
-
-  writeFileSync(join(root, BATCH_REL), record(sha, { reading: String(real) }))
-  const receipt = await depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root, touched))
-  assert.match(receipt, /^batch: §1 status line → 「已收口 \d{4}-\d{2}-\d{2}」/, `改成快照读数后收口放行且落盘：${receipt}`)
-  assert.match(statusLineOf(root), /已收口/, "§1 状态行已写「已收口」")
 })
 
 // 7-21：写时点零改——同一份批档上写 350 字正文段 ⇒ 拒（段判据）；写一条悬空档名 ⇒ 放行。
@@ -634,7 +576,7 @@ test('CLI 7-26 正常 · 声明前缀下的档不进判域 ∥ 撤声明照判 �
 })
 
 // 7-33：越线方案支的触发物 = **收口线**（基准 = 收口时盘上的内容行数）——设计时线不再由本支判
-// （判据 = `docs/core/design/DOC-CHECK.md` §8.5；两条线各归各时点 = `docs/core/standards/CODE-TIER.md` §2.1 ∥ §2.2）。
+// （判据 = `docs/core/design/DOC-CHECK.md` §8.3；两条线各归各时点 = `docs/core/standards/CODE-TIER.md` §2.1 ∥ §2.2）。
 // 同批两个码档：`big` 收口时越过收口线而第二列 `—` ⇒ 拒；`mid` 只越设计时线（510，未过 800）⇒ 这一半对它不启动。
 const BIG_REL = "src/big.mjs"
 const MID_REL = "src/mid.mjs"
@@ -644,12 +586,12 @@ const BIG_CLOSE = 860
 const MID_CLOSE = 510
 /** 恰好 `n` 行内容（末行换行 → `countContentLines` 数到 `n`）。 */
 const linesOf = (n, tag) => Array.from({ length: n }, (_, i) => `// ${tag} ${i + 1}`).join("\n") + "\n"
-/** §2 机读清单逐档给方案格与快照读数（夹具的 `record` 只写一条 `src/probe.mjs` 行；本例要两个码档各自一行）。 */
+/** §2 机读清单一档一行、只填方案格（夹具的 `record` 只写一条 `src/probe.mjs` 行；本例要两个码档各自一行）。 */
 const recordWithRows = (sha, rows) => {
   const base = record(sha)
-  const probeRow = `| \`${PROBE_REL}\` | — | 1 |`
+  const probeRow = `| \`${PROBE_REL}\` | — |`
   assert.ok(base.includes(probeRow), `夹具前提：record 的清单行须是 ${probeRow}`)
-  return base.replace(probeRow, rows.map(([p, plan, reading]) => `| \`${p}\` | ${plan} | ${reading} |`).join("\n"))
+  return base.replace(probeRow, rows.map(([p, plan]) => `| \`${p}\` | ${plan} |`).join("\n"))
 }
 test('CLI 7-33 错误 · 越过收口线而 §2 第二列无方案 ⇒ 拒（点名该档与 800）；补上正向形方案后放行；只越设计时线的 510 行档照放行', async () => {
   const root = makeProject("r733")
@@ -661,8 +603,8 @@ test('CLI 7-33 错误 · 越过收口线而 §2 第二列无方案 ⇒ 拒（点
   // 收口时点的盘上长度：big 越过收口线（860 > 800）∥ mid 只越过设计时线（510 > 500，未过 800）
   writeFileSync(join(root, BIG_REL), linesOf(BIG_CLOSE, "big"))
   writeFileSync(join(root, MID_REL), linesOf(MID_CLOSE, "mid"))
-  // 第三列 = 批起快照上的读数（359 ∥ 490）：读数那一半因此全绿，拒因只可能来自越线那一半
-  const withPlan = (bigPlan) => recordWithRows(sha, [[BIG_REL, bigPlan, BIG_START], [MID_REL, "—", MID_START]])
+  // 两列表：越线档的方案格初填 `—`——拒因只可能来自方案那一支（读数那一半已不在本门）
+  const withPlan = (bigPlan) => recordWithRows(sha, [[BIG_REL, bigPlan], [MID_REL, "—"]])
   writeFileSync(join(root, BATCH_REL), withPlan("—"))
   commit(root, "本批两个码档")
   const close = () => depth0.execute({ action: "close", path: BATCH_REL, completed: [], closeEvidence: "夹具收口证据" }, parentCtx(root, []))

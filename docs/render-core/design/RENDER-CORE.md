@@ -1,7 +1,7 @@
 # Render Core · 设计
 
 > 需求 = `docs/render-core/requirements/RENDER-CORE.md`。
-> 最近先例：`docs/server/design/gateway/API.md` 按对象、规则和验证组织契约；本档对齐字段、状态、异常与边界，只记录当前实现。
+> 相邻设计档：`docs/server/design/gateway/API.md` 按对象、规则和验证组织契约；本档对齐字段、状态、异常与边界，只记录当前实现。
 > 勘察证据：已读 `thincoder-render-core/package.json` 及全部运行模块的公开导出；外部公共文档未使用。
 
 ## 1. 模块职责
@@ -16,8 +16,8 @@
 
 | 模块与导出 | 参数 | 返回值与当前边界 |
 |---|---|---|
-| `md.mjs` `md(raw)` | 任意原始值 | Markdown HTML 字符串；空值返回 `""`。先抽块、转义再还原，支持围栏、表格、引用、列表、标题、行内构造和安全 URL。 |
-| `md.mjs` `mdInline(s)` | 单条不可信文本 | 转义后的行内 HTML，不生成段落。 |
+| `md.mjs` `md(raw)` | 任意原始值 | Markdown HTML 字符串；空值返回 `""`。先归一 `\r\n`、抽块（3+ 反引号/波浪线围栏含 `c++`/`shell-session` 等语言名、含转义与行内代码管道符与列对齐的 `.table-wrap` 表格、支持多段/列表/嵌套递归的引用块、嵌套与任务列表、`---`/`***`/`___` 分隔线）、全量转义再跑标题与行内构造（双反引号与 Windows 路径保真的代码段、反斜杠转义、括号平衡 URL 保护的链接/图片、`***`/`**`/`__`/`*`/`_`/`~~`）与安全 URL，并拆净块级标签外多余 `<p>`/`<br>`。 |
+| `md.mjs` `mdInline(s)` | 单条不可信文本 | 转义后的行内 HTML，不生成段落（同上行内构造与防误伤契约）。 |
 | `md.mjs` `esc(s)` | 任意值 | 转义 `& < > "` 后的字符串。 |
 | `highlight.mjs` `tokenize(code, lang)` | 代码串、规范化语言键 | `{type,value}[]`；普通字符为 `plain`。 |
 | `highlight.mjs` `highlight(code, lang)` | 代码串、语言键 | 转义并带 `tk-*` span 的 HTML；空代码返回 `""`，未知语言按 `js`。 |
@@ -42,13 +42,14 @@
 | 模块与导出 | 参数 | 返回值与当前边界 |
 |---|---|---|
 | `flow/block.mjs` `buildAdvisorBlock(roundLabel)` | 头文本 | 展开的 `details.advisor-block`，含 summary 与 `.advisor-content`。 |
-| `flow/block.mjs` `appendAdvisorChunk(block,kind,text,sub,meta)` | 块、内容类型、文本、嵌套标、面元数据 | 无返回值；冻结块和空文本不写。工具输出按同工具同 sub 合并，text/think 按同 kind 同 sub 合并。 |
+| `flow/block.mjs` `appendAdvisorChunk(block,kind,text,sub,meta)` | 块、内容类型、文本、嵌套标、面元数据 | 无返回值；冻结块和空文本不写。工具输出按同工具同 sub 合并，text/think 按同 kind 同 sub 合并。`text` 行正文按 Markdown 渲染（§4.5），`think` 与 `tool` 行写纯文本；行元素持 `_mdRaw`（本行 Markdown 原文）。 |
+| `flow/block.mjs` `flushAdvisorPaint()` / `configureAdvisorPaint({raf?,now?,minMs?}={})` | 无参数 / 帧调度注入 | 前者同步画出全部待绘行；后者替换帧调度，坏值回缺省。帧间不小于 `FRAME_MIN_MS`。 |
 | `flow/block.mjs` `buildUserMessage(text,timestamp,idx)` | 原文、可选时间戳、全局 idx | 用户消息元素；只有真实 timestamp 才显示时间，idx 存在才写 `data-idx`。 |
 | `flow/block.mjs` `buildAssistantRestore(msg)` | `{idx?,turnStart?,reasoning?,text?,tools?}` | 恢复助手帧；推理默认展开，工具卡嵌在帧内且不成为分页锚。 |
 | `flow/block.mjs` `renderBlock({idx,withLabel=false}={})` | 可选 idx、回合标签位 | 空助手消息元素。 |
 | `flow/block.mjs` `buildHistoryMessage(msg)` | 历史项 | user/assistant/tool 对应元素；其他 kind 或空输入返回 `null`。 |
 | `flow/block.mjs` `renderErrorBanner(text,techInfo,deps={})` | 主因、技术详情、`{t?,emit?}` | 错误横幅元素；重试经 `emit("retry",{})`。 |
-| `flow/reasoning.mjs` `renderReasoning(model={},deps={})` | `{text?}`、`{t?}` | `{el,content}`；`details` 默认展开，text 存在时经 `md` 渲染。 |
+| `flow/reasoning.mjs` `formatReasoningSecs(durationMs)` / `reasoningSummaryText(model={},deps={})` / `renderReasoning(model={},deps={})` | 毫秒耗时 / `{phase?,durationMs?}`、`{t?,ellipsis?}` / `{text?,phase?,durationMs?}`、`{t?,ellipsis?}` | 单源推导推理块摘要（普通推理 `thinking` vs Harness 独立规划步显式传入的 `planning`——`Planning next moves` / `Planned next moves · Ns`；live 态附 `…`、终态写入 `status.thoughtFor` / `status.plannedNextFor` 耗时并置 `data-settled="true"`）。`renderReasoning` 返回 `{el,content,summary}`；`details` 默认展开，text 存在时经 `md` 渲染。 |
 | `flow/tool-card.mjs` `linkifyPaths(bodyEl,links)` | 容器、`{raw,path,line?}[]` | 无返回值；每个文本节点最多包裹最早命中的一条链接。 |
 | `flow/tool-card.mjs` `renderToolCard({name,args,id,roundTag,t,now}={})` | 工具头字段、词函数、时钟 | `{el,ref}`；ref 为 `{h,b,name,id,startTime,done:false}`，参数显示前 80 字符。 |
 | `flow/tool-card.mjs` `finishToolCard(ref,name,text,links,truncated,deps={})` | 上行 ref、结果、链接、切片旗标、`{t?,now?}` | 无返回值；置 `done=true`，成功折叠、失败展开并显示耗时和摘要。 |
@@ -56,7 +57,7 @@
 | `flow/tool-card-restore.mjs` `buildFinishedToolCard(tc)` | `{id?,name?,args?,result?,resultTruncated?}` | 恢复卡元素；非对象返回 `null`，args 可解析时 pretty JSON 入 body。 |
 | `cards/permission.mjs` `renderApprovalCard(m={},deps={})` | `{tool,args?,diff?,owner?,promptId?}`、`{t?,emit?}` | 审批卡元素；回复为 `permissionResponse`，`approved` 为 `true`、`false` 或 `"approveAll"`。 |
 | `cards/permission.mjs` `renderBatchApprovalCard(m={},deps={})` | `{count?,tools?,promptId?}`、`{t?,emit?}` | 批审批卡元素；`choice` 闭集为 `approveAll`、`oneByOne`、`deny`。 |
-| `cards/question.mjs` `renderQuestionCard(model={},deps={})` | `{question,options?,promptId?}`、`{t?,emit?,onAnswered?}` | 提问卡元素；选项、自由文本和取消均发 `questionResponse`，取消 `answer=null`，核不自行摘卡。 |
+| `cards/question.mjs` `renderQuestionCard(model={},deps={})` | `{question,options?,questions?,promptId?}`、`{t?,emit?,onAnswered?}` | 提问卡元素；支持单题与多题表单（`questions[]`，每题均带可选预设按钮与常驻自由文本输入，且提交按钮文案恒定以保宿主签名稳定），作答与取消均发 `questionResponse`（`answer: string|null`），核不自行摘卡。 |
 | `cards/panel.mjs` `taskPanelVisible(progress,shown=false)` | `{items?}`、当前显示位 | 空 items 为 false；全 done 且未显示为 false，其余为 true。 |
 | `cards/panel.mjs` `goalPanelVisible(goal)` | goal 或空值 | goal 真值即 true。 |
 | `cards/panel.mjs` `renderTaskPanel(progress,deps={})` / `renderGoalPanel(goal,deps={})` | 面板模型、`{shown?,t?}` | `{el:DocumentFragment|null,visible}`；不可见时 `el=null`，宿主只隐藏、不清旧内容。 |
@@ -81,14 +82,27 @@
 
 | 导出 | 参数 | 返回值与数值契约 |
 |---|---|---|
-| `NEAR_BOTTOM_RATIO` / `NEAR_BOTTOM_MIN_PX` / `PIN_GRACE_MS` | — | `0.5`、`24px`、`600ms`。 |
-| `nearBottomThreshold(clientHeight)` | 视口高 | `max(24, clientHeight × 0.5)`；非有限输入按 0，返回值有限且至少 24。 |
+| `NEAR_BOTTOM_PX` / `PIN_GRACE_MS` | — | `100px`、`600ms`。 |
+| `nearBottomThreshold()` | 无参数 | 恒返回 `NEAR_BOTTOM_PX`，即 100px；不读视口高或其他几何输入。 |
 | `nearBottom(el)` | 含三滚动读数的元素 | `scrollHeight-scrollTop-clientHeight < 阈值`；非数读数按 0，恰等于阈值返回 false。 |
 | `applyPin(el,gate)` | 元素、pin 旗标 | gate 为 false 或元素无效返回 `null`；否则写 `scrollTop=Number.MAX_SAFE_INTEGER` 并返回该值。 |
 | `createUnreadCounter(el,{countKey}={})` | 计数宿主、字段名 | `{read,bump,clear}`；计数存于 `el[countKey]`，非整数按 0，缺元素时不抛。 |
 | `createPinWatch(el,opts,deps={})` | 元素；`{holder=el,flagKey,gestureGateMs=0,unpinOnUpScroll=false,onNearBottom,onGesture}`；可注入时钟 | `{read,set,attach,detach}`。attach/detach 幂等，detach 先取消宽限 timer。 |
 | `subblocks/block.mjs` `GESTURE_GATE_MS` | — | `PIN_GRACE_MS` 的再导出，值 600ms。 |
 | `initBlockFollow(block)` / `maybeScrollBlock(block)` | 子块元素 | 初始化无返回值；应用时折叠或离连块不写。让位期显示回底钮，点击回底并复跟。 |
+| `subblocks/block.mjs` `applyFrameFollow(blocks)` | 待跟滚的块数组 | 无返回值；先同步画出待绘正文，再逐块 `maybeScrollBlock`。折叠或离连块在其中同样零写。 |
+
+近底阈是固定 100 像素，与视口高无关，`nearBottomThreshold` 因此不收任何几何输入。按视口比例时阈随窗口变大而变大，同一手势在大窗口下要上滚很远才解锁跟随，停住阅读位置的难度随窗口尺寸变化；固定像素让「离底多远算还在底部」在每个载体上是同一个量，代价是阈与窗口尺寸脱钩，窗口再大也不会放宽。固定值自身就是下限，因此不另设下限常量。
+
+阈值只有一个，核不提供按载体覆写它的入口：跟随解钉与复钉、回底钮显隐、未读计数清账都读同一判据，随这一常量同变。
+
+块内容区的帧尾跟滚走 `applyFrameFollow`：先同步画出待绘正文，再逐块钉底。
+
+顺序的理由是 `applyPin` 写 `scrollTop` 超值且不读 `scrollHeight`：引擎按写入时刻的内容高度钳底。正文 DOM 由另一条帧合并换新；钉底早于换文就把视口钳在旧高度，内容随后变高而 `scrollTop` 不动，块底因此留出空白。
+
+追加后与挂载后两点仍用 `maybeScrollBlock` 即时钉底，它们的写入由同帧帧尾的 `applyFrameFollow` 覆盖，内容变高的正确性只由帧尾这一点承担。
+
+帧尾三处同走 `applyFrameFollow`：VSC 与 Server 的流式重渲器 `subScroll`、Desktop 池面帧尾扫。跟随旗标为假时只跳过钉底，待绘正文仍由正文帧合并自己画出。
 
 `createPinWatch` 在直写模式下由 wheel/touchmove/scroll 按几何更新；门控模式还登记 pointerdown，远离底时只在手势窗内解 pin。
 
@@ -145,7 +159,7 @@
 | 输入 token | 产出 |
 |---|---|
 | `⟦ev⟧async` | 只登记 pendingAsync，返回 null。 |
-| `[model]<model>` | `{status:"started",role,id,pool,model,startedAt,syncLive}`；pool 来自 pendingAsync，syncLive 仅在非池且宿主命中时 true。 |
+| `[model]<model>[\x1e<title>]` | `{status:"started",role,id,pool,model,title?,startedAt,syncLive}`；pool 来自 pendingAsync，syncLive 仅在非池且宿主命中时 true；可选 `\x1e<title>` 为 `step` 短标题（无则不带 `title` 键）。 |
 | `⟦ev⟧queued` | `{status:"queued",role,id,kind,position,waiting,reason}`；slot 无 waiting/reason，depc 为 dependency-cancelled，其余为 waiting-deps。 |
 | `⟦ev⟧turn` | `{status:"turn",role,id,turn,maxTurns}`，非法数值归 0。 |
 | `⟦ev⟧cancelled` | `{status:"cancelled",was:"queued",role,id}`。 |
@@ -185,6 +199,38 @@ effects 闭集为 `born`、`takeover`、`fold`、`awaiting`、`archive`、`remov
 | `refreshBlock(block)` | 无返回值；重建头与折叠 tail，单行 tail 超 200 字符时截为 199 字符加省略号。 |
 | `noteChunk(block,kind,text,m)` | 无返回值；工具调用写 `<sub>/<tool> — <cmd≤60>`，toolOutput 不写状态，advisor 输出例外只写 advisor 名，think 例外见需求 RC-A4。 |
 
+### 4.5 正文 Markdown 渲染
+
+`appendAdvisorChunk` 按 `kind` 分形：`text` 行正文按 Markdown 渲染，`think` 与 `tool` 行保持纯文本。判据取 `kind` 而不是容器形状——`think` 行与 `text` 行同住 `.advisor-text`，只有 `kind` 区分得开，`relaySubContentChunk` 的 face 闭集也按同一字段分面。
+
+`text` 行的 DOM 形为 `div.advisor-text[data-kind="text"]`，`data-sub` 只在子标在场时写；行内含可选 `span.advisor-sub` 与 `div.advisor-md.content`。重绘只换正文容器，子标与 `data-*` 不动。
+
+行元素持 `_mdRaw`，即该行已收到的 Markdown 原文，chunk 零分隔符续接（与主消息 `currentRaw` 同义）。`_mdRaw` 同时是该行原文的读面：需要原文的消费者读它，不必从渲染结果里把结构反推回来——重放要把结构再渲染出来，取渲染后的纯文本就只剩纯文本。
+
+正文重绘走帧合并，与单目标流式渲染同一最小帧间隔：每次追加把行元素交给模块级 `createFrameMerge({apply: paintDirtyRows})` 的 `mark`，帧内每行至多绘一次，帧间不小于 `FRAME_MIN_MS`（50ms）。
+
+理由与主消息路径同源：chunk 千级每秒到达，逐 chunk 一次 `md()` 加一次子树重建是 O(n²) 并堵塞主线程。
+
+`flushAdvisorPaint()` 是同步尾帧，折叠、冻结、帧尾跟滚与测试用它保证读到的正文已绘；`configureAdvisorPaint({raf,now,minMs})` 替换帧调度，坏值回缺省。帧尾跟滚的顺序单源 = §3「滚动与窗口」。
+
+正文沿用内容区既有度量：等宽字族、字号与行高来自 `.advisor-content`，不新增排版规则，子代理正文因此保持紧凑、小于主消息。
+
+未闭合构造按原文显示：`md()` 先转义再还原，只有闭合的 `**`、围栏、表格才转元素，未闭合的留在文本里，因此不产生半截标签。
+
+渲染异常时正文退回 `textContent = _mdRaw`，并留痕：控制台一条错误，正文容器 `data-md-error="1"`。整块不得静默退成纯文本。
+
+折叠摘要的 tail 取渲染后的文本：先同步尾帧，再把正文容器的块级子元素以单空格拼接，摘要里不出现 Markdown 标记，块级元素之间不丢字。
+
+样式由两个面各承一段。VSC 的 Markdown 构造规则挂在 `.content` 上，正文容器的 `content` 类即取得主消息同形的标题、加粗、行内码、列表与表格样式；正文沿用 `.advisor-content` 的 `white-space: pre-wrap`，与主消息 `.bubble` 同值，不新增复位规则——`md()` 返回前已把每个换行转成 `<br>`，它的输出里没有待折叠的块间换行。
+
+桌面的核 Markdown 产出映射归 `renderer/core-markdown.css`（`core.css` 头注写明该面出档）。该档带容器前缀的构造规则（标题、段落、列表、引用、行内码、代码体、表、链接、强调、图片、分隔线、任务清单）把 `.advisor-md` 加进作用域容器列，与 `.block-text`、`.reasoning-content` 取同一条规则的值——值只写一份，扩的是作用域。
+
+容器度量（`font-family`、`font-size`、`line-height`、`contain`）不扩，不带容器前缀的核类名（`.code-block`、`.code-lang`、`.tk-*`）本就按类名直落、无容器可扩；正文因此沿用 `.advisor-content` 的等宽度量。
+
+整行重绘只花 CPU，正确性上无分支：chunk 只追加不替换，重绘恒为前缀扩展，没有非前缀、失连或切点倒退分支。
+
+需求 RC-T2 的冻结前缀与热区增量渲染不适用于本路径，本路径按帧合并整行重绘。理由是正文形态不同：advisor 与子代理正文行是报告形态的单行正文，追加恒为前缀扩展，增量渲染的三条边界分支（非前缀扩展、热区失连、切点倒退）在此形态下走不到；50ms 帧节流已把整行 `md()` 重绘压在帧预算内。逐 chunk 同步整行重绘同样不采用——它违反 RC-T3 的 50ms 帧间隔，且与主消息路径同一个 O(n²) 缺陷。`paintLiveMd` 的增量实现保留给长流正文；本路径若将来采用它，替换点是正文重绘的 `apply`。
+
 ## 5. 发行、会话恢复与验证
 
 当前包元数据提供通配子路径导出与 public publish access；本档不据此宣称独立发布状态。VSC/Desktop 的随包和产物校验归各自发行文档。
@@ -192,5 +238,7 @@ effects 闭集为 `born`、`takeover`、`fold`、`awaiting`、`archive`、`remov
 核不持有宿主会话存储。live 子块只存在当前内存模型；归档后由宿主记录保存 meta/rows 并重建。增量 Markdown 的缓存只在目标元素 `_liveMd` 上，外部覆写或换文触发全绘，不跨会话复用。
 
 验证应覆盖每个公开模块的参数和返回形状，并包含以下负例：近底等阈、非法几何、pin=false、apply 抛错后续帧、非前缀换文、热区失连、满队与三类附件拒绝、缺 scope、冻结/墓碑迟到内容、非法终态身份、queued 取消不补桩。
+
+子代理正文渲染的负例另备三条：未闭合的 `**` 与围栏按原文显示且不产生半截标签；渲染异常后正文是原文且容器带错误标记；同一帧内重复追加只重绘一次。
 
 纯函数与状态机可直接在 Node 验证；DOM 构件在真 DOM 对拍增量与全量结果；VSC/Desktop/Server 的资源加载、分页、记录和协议验收由宿主真实入口承担。代码阅读只用于核对本契约，不等同于产品测试通过。

@@ -38,10 +38,11 @@ const SCENE_TIMEOUT_MS = 240_000
 // ---------- 场景骨架 ----------
 
 /** 一次集成场景的隔离现场：假家目录（config + sessions）、临时项目目录、假 Anthropic 端点。 */
-async function scene(t, { files = {}, calls = [] } = {}) {
+async function scene(t, { files = {}, ...script } = {}) {
   const home = mkdtempSync(join(tmpdir(), "tc-int-anthropic-home-"))
   const cwd = mkdtempSync(join(tmpdir(), "tc-int-anthropic-proj-"))
-  const endpoint = await fakeAnthropic({ calls })
+  // 脚本旋钮原样转给假端点：`calls`（首个对话请求派发）与 `callsAt`（按对话请求序号派发）都是场景的夹具面。
+  const endpoint = await fakeAnthropic(script)
   const children = []
   t.after(async () => {
     for (const cli of children) await cli.stop()
@@ -54,13 +55,19 @@ async function scene(t, { files = {}, calls = [] } = {}) {
     writeFileSync(join(cwd, rel), content)
   }
   mkdirSync(join(home, ".thincoder"), { recursive: true })
-  // `maxTokens: 4096` 是**本档夹具的前提**，不是被测行为：这题要的正是「128K 窗格下固定开销越过压缩线」
-  // 那一格（见下方 `assertFixedOverheadOverLine`），而 #2398 的发送前守卫要求 prompt + max_tokens ≤ 窗格——
-  // 默认 reserve（32K）会把 limit 压到 96000、落在本仓固定开销（≈110K）之下，于是守卫先抛错、场景跑不到。
-  // 显式调小 max_tokens 让 limit 回到窗口近旁，压缩线（76800）仍低于固定开销 ⇒ 原判据与可达性门一格不动。
+  // `maxTokens: 4096` 与 `modelContext: 128` 都是**本档夹具的前提**，不是被测行为：这题要的正是「窗口压到 128K、
+  // 固定开销越过压缩线（96K）」那一格（见下方 `assertFixedOverheadOverLine`），而 #2398 的发送前守卫要求
+  // prompt + max_tokens ≤ 窗格——默认 reserve（32K）会把 limit 压到 96K。
+  // 第 3 批系统提示词瘦身后，空项目默认固定开销降至 ≈83K（低于 96K 压缩线），因此在夹具临时项目放入一份
+  // 模拟大型项目的 `AGENTS.md`（约 +18K 估算）使固定开销稳定越过 96K 压缩线且低于 124K limit ⇒ 原判据与可达性门一格不动。
+  if (!Object.hasOwn(files, "AGENTS.md")) {
+    const padLine = "Project engineering note: verify interfaces, edge cases, and regression coverage.\n"
+    writeFileSync(join(cwd, "AGENTS.md"), "# Fixture Project Instructions\n\n" + padLine.repeat(900))
+  }
   writeFileSync(join(home, ".thincoder", "config.json"), JSON.stringify({
     defaultModel: "fake-anthropic:claude-fake-1",
-    providers: [{ name: "fake-anthropic", baseURL: `http://127.0.0.1:${endpoint.port}/v1`, format: "anthropic", apiKey: "test-key", maxTokens: 4096 }],
+    providers: [{ name: "fake-anthropic", baseURL: `http://127.0.0.1:${endpoint.port}/v1`, format: "anthropic", apiKey: "test-key", maxTokens: 4096, modelContext: { "claude-fake-1": 128 } }],
+    agent: { planningNextMoves: false },
   }, null, 2))
   const launch = () => {
     const cli = startCli({ home, cwd })
@@ -82,7 +89,7 @@ function assertFixedOverheadOverLine(endpoint) {
   const turn = endpoint.requests.find((r) => !r.summary)
   assert.ok(turn, "至少一发对话请求（本档的会话确实发过话）")
   const fixed = estimateText(String(turn.body.system ?? "")) + estimateText(JSON.stringify(turn.body.tools ?? []))
-  const threshold = requestBudget({ model: "claude-fake-1", format: "anthropic", maxTokens: 4096 }).threshold
+  const threshold = requestBudget({ model: "claude-fake-1", format: "anthropic", maxTokens: 4096, modelContext: { "claude-fake-1": 128 } }).threshold
   assert.ok(fixed > threshold, `夹具前提：固定开销估算 ${fixed} 应越过压缩线 ${threshold}`)
 }
 
@@ -136,18 +143,30 @@ test('CLI 1-2 边界：一轮两个工具调用后继续对话 —— 两个结�
   assertFixedOverheadOverLine(s.endpoint)
 })
 
-test('CLI 1-3 边界：关进程重开同一会话，历史从盘回放后继续 —— 回复接上新问题，无 400（跨轮机读投影：重开的请求带请求 ∥ 最近两轮的工具段 ∥ 回复 ∥ 任务状态）', { timeout: SCENE_TIMEOUT_MS }, async (t) => {
+test('CLI 1-3 边界：关进程重开同一会话，历史从盘回放后继续 —— 回复接上新问题，无 400（每轮的用户消息与助手文本 ∥ 最近两轮的工具过程；第 1 轮的调用与结果不在线上、线上没有任务状态行）', { timeout: SCENE_TIMEOUT_MS }, async (t) => {
   const s = await scene(t, {
     files: { "note.txt": "PINEAPPLE-42\n" },
-    calls: [{ id: "toolu_g3", name: "read", input: { path: "note.txt" } }],
+    // 三轮各一次工具调用：第 3 轮登记时第 1 轮离开保留窗，它的调用与结果下线
+    callsAt: {
+      1: [{ id: "toolu_g3a", name: "read", input: { path: "note.txt" } }],
+      3: [{ id: "toolu_g3b", name: "read", input: { path: "note.txt" } }],
+      5: [{ id: "toolu_g3c", name: "read", input: { path: "note.txt" } }],
+    },
   })
+  const QUESTIONS = [
+    "Read note.txt and tell me what it says.",
+    "Say it again, please.",
+    "One more time, for the record.",
+  ]
 
-  // 第一程：开会话、用一次工具、拿到回复
+  // 第一程：开会话、三轮各用一次工具、每轮都拿到回复
   const first = s.launch()
   const sessionId = await openSession(first, s.cwd)
-  const firstReply = await say(first, sessionId, "Read note.txt and tell me what it says.")
-  assert.match(firstReply, /PINEAPPLE-42/, `本程回复应引用工具结果，实际：${firstReply}`)
-  await first.stop() // 关掉 CLI 进程（会话已在本回合收尾时落盘）
+  for (const question of QUESTIONS) {
+    const reply = await say(first, sessionId, question)
+    assert.match(reply, /PINEAPPLE-42/, `本程回复应引用工具结果，实际：${reply}`)
+  }
+  await first.stop() // 关掉 CLI 进程（会话已在每回合收尾时落盘）
 
   const requestsBefore = s.endpoint.requests.length
   const rejectionsBefore = s.endpoint.rejections.length
@@ -164,16 +183,15 @@ test('CLI 1-3 边界：关进程重开同一会话，历史从盘回放后继续
   assert.equal(s.endpoint.rejections.length - rejectionsBefore, 0, `第二程无 role 类 400：${s.endpoint.rejections.slice(rejectionsBefore).join("｜")}`)
   assert.ok(s.endpoint.requests.length > requestsBefore, "第二程确实向模型发了请求（回放的历史 + 新问题）")
 
-  // 跨轮机读投影（CONTEXT-COMPACTION §1.1）：机读线带上一程的用户请求、工具段、最终回复与任务状态——
-  // 本场景只有一程，它就在保留窗内，工具段与结果成组跟回，且是原文（机读线不过 slim）。
+  // 跨轮成形（CONTEXT-COMPACTION §1.1）：每一轮的用户消息与助手文本原样在线上；更早那轮只删工具调用与配对结果
   const reopened = s.endpoint.requests.slice(requestsBefore).filter((r) => !r.summary)[0]
   const wire = JSON.stringify(reopened.body.messages)
-  assert.ok(wire.includes('"tool_result"'), `重开后的请求应带上保留窗内的工具结果：${wire.slice(0, 1500)}`)
-  assert.ok(wire.includes('"tool_use"'), "也应带上它的工具调用（成组保留，不留孤立配对）")
-  assert.ok(wire.includes("PINEAPPLE-42"), "工具结果正文原文在")
-  assert.ok(wire.includes("Read note.txt and tell me what it says."), "重开后的请求应带上一程的用户请求")
-  assert.ok(wire.includes("Answer to"), "重开后的请求应带上一程的最终回复")
-  assert.ok(wire.includes("[Task state]"), "重开后的请求应带任务状态")
+  for (const question of QUESTIONS) assert.ok(wire.includes(question), `重开后的请求应带上每一轮的用户消息：缺 ${question}`)
+  assert.ok((wire.match(/Answer to/g) ?? []).length >= 3, `重开后的请求应带上每一轮的助手文本：${wire.slice(0, 1500)}`)
+  assert.ok(wire.includes("toolu_g3b"), "第 2 轮的工具调用应在保留窗里")
+  assert.ok(wire.includes("toolu_g3c"), "第 3 轮的工具调用应在保留窗里")
+  assert.ok(wire.includes("PINEAPPLE-42"), "保留窗内工具结果正文原文在")
+  assert.equal(wire.includes("[Task state]"), false, "线上没有任务状态行（不出现机制合成的消息）")
   assert.equal(s.endpoint.requests.filter((r) => r.summary).length, 0, "两程零摘要请求——固定开销吃掉压缩线时不白付一次压缩（§6.17 可达性门）")
   assertFixedOverheadOverLine(s.endpoint)
 })

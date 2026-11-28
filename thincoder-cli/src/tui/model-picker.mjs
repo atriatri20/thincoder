@@ -20,7 +20,7 @@
  *      closePicker, renderPickerLines, confirmDelete }（后四者为 pickers.mjs 通用 picker 绑定——闭包入参，环安全）。
  */
 import { sliceByWidth } from "./render.mjs"
-import { providerSpec, specMatch, resolveCompactThreshold, resolveWorkMode, formatContextK, reloadProviders, configPath } from "@thincoder/core/config.mjs"
+import { providerSpec, specMatch, resolveCompactThreshold, formatContextK, reloadProviders, configPath, requestBudget } from "@thincoder/core/config.mjs"
 import { saveSession, loadSlotFile } from "@thincoder/core/session.mjs"
 import { carryoverDefaultModel } from "./config-helpers.mjs"
 import { getProviderModels, modelListFailureText, dedupeModels } from "./model-catalog.mjs"
@@ -56,7 +56,7 @@ export function createModelPicker(ctx) {
   }
 
   /** Level 1: provider list（/model 入口——session 复合两级面）。
-   *  打开即重读盘上渠道（`docs/core/design/PROVIDER.md` §6.30）：列表是盘上现况，不是启动时那份——
+   *  打开即重读盘上渠道（`docs/core/design/PROVIDER.md` §7 模型选择）：列表是盘上现况，不是启动时那份——
    *  盘上改完的渠道不必重启就能看见。读失败 ⇒ 出一行错误且**不打开列表**：拿旧表当现况正是
    *  「盘上改了不生效」的形状，开一张盘上不存在的表只是换了个错。 */
   async function openModelPicker() {
@@ -228,7 +228,7 @@ export function createModelPicker(ctx) {
     // §6.17：auto 派生线随模型跟手——只刷新显示面 compactThresholdResolved，显式键 agent.compactThreshold 永不被改写
     // （档位取本会话当前档：切模型不换模式，但阈值要按当前档的有效窗口算，否则显示面与实际压缩线分家）
     if (agent.config?.agent?.compactThresholdAuto) {
-      agent.config.agent.compactThresholdResolved = resolveCompactThreshold(null, agent.provider, resolveWorkMode(agent.config?.agent)).value
+      agent.config.agent.compactThresholdResolved = resolveCompactThreshold(null, agent.provider).value
     }
     // 写会话槽（saveSession——槽双字段恒非空）——写回单点在其后（槽先配置后）
     saveSession(agent)
@@ -239,10 +239,14 @@ export function createModelPicker(ctx) {
     // M6 切换回显：规格来源一行（DEFAULT 兜底 → 警示色 + /config 提示）
     const { matched } = specMatch(agent.provider.model)
     const spec = providerSpec(agent.provider)
+    // `out` 与 `budgetOf` 拿去算 limit 的那个数同源——**取封顶之后的出口，不是 `outputReserve` 的**：
+    // `reserve = min(outputReserve(...), window − compactLineOf(window))`，封顶生效时两个数差两倍以上（128K 窗：
+    // 131,072 对 35,072）。拿未封顶的数去展示「这次预留多少」，正是本批 §1 首行拆的那个坑。
+    const outReserve = requestBudget(agent.provider, spec).maxTokens
     pushLine(
       matched
-        ? `Model: ${item.provider}:${item.model} — spec found (ctx ${formatContextK(spec.context)} / out ${formatContextK(spec.maxOutput)})`
-        : `Model: ${item.provider}:${item.model} — spec not found in MODEL_SPECS — default 128K ctx / 32K out; set context in /config to override`,
+        ? `Model: ${item.provider}:${item.model} — spec found (ctx ${formatContextK(spec.context)} / out ${formatContextK(outReserve)})`
+        : `Model: ${item.provider}:${item.model} — spec not found in MODEL_SPECS — default ${formatContextK(spec.context)} ctx / ${formatContextK(outReserve)} out; set context in /config to override`,
       matched ? C.tool : C.error,
     )
     if (!agent.provider.apiKey) {

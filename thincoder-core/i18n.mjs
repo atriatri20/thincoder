@@ -74,6 +74,9 @@ export const CORE_MESSAGES = Object.freeze({
   // ── 思考 / 工具状态词 ──
   "status.stopped": { en: "[stopped]", zh: "[已停止]" },
   "status.thinking": { en: "Thinking", zh: "思考中" },
+  "status.planningNext": { en: "Planning next moves", zh: "规划下一步" },
+  "status.thoughtFor": { en: "Thought · ${sec}s", zh: "已思考 · ${sec}s" },
+  "status.plannedNextFor": { en: "Planned next moves · ${sec}s", zh: "已规划下一步 · ${sec}s" },
   "status.turn": { en: "turn ${n}/${m}", zh: "轮次 ${n}/${m}" },
   // ── 团队登录态（登录面补全批 · 2026-10-10 · 台账 #1231——TEAM.md §2.6：已失效段 ∥ 面板失效行；图形端经核字典投影直取）──
   "status.team.invalid": { en: "Session expired — log in again", zh: "已失效——重新登录" },
@@ -84,6 +87,7 @@ export const CORE_MESSAGES = Object.freeze({
   // ── SSH 会话（批 ssh-session · 台账 #1436 · TOOLS.md §6.22 ⑧——凭据窗词面单源；三端经本字典投影）──
   "ssh.credentialTitle": { en: "SSH credential", zh: "SSH 凭据" },
   "ssh.credentialPrompt": { en: "Enter the login credential for ${host}", zh: "输入 ${host} 的登录凭据" },
+  "ssh.credentialRetryPrompt": { en: "Authentication rejected for ${host} — check username/password and try again", zh: "${host} 认证失败——请核对用户名和密码后重试" },
   "ssh.secretTitle": { en: "SSH secret", zh: "SSH 密文" },
   "ssh.secretPrompt": { en: "Enter the secret for ${host}", zh: "输入 ${host} 的密文" },
   "ssh.field.user": { en: "Username", zh: "用户名" },

@@ -1,24 +1,12 @@
 /**
  * context-echo.mjs — 回声安全面（D-CC18 ∥ D-CC19 恢复面归并 · 自 `context.mjs` 迁出 · 2026-10-01 core 拆分批 #755 ∥ #786）。
- * 内容 = `COMPACTION_PLACEHOLDER` ∥ 前缀器族（`prefixContent` / `withPlaceholderPrefix`）∥ 回声对归并
- * （`isAssistantEchoPair` / `contentTextOf` / `absorbEchoContent` / `mergeAdjacentAssistantEchoes`）——迁出块逐字。
- * 原档 `context.mjs` 经 `export { … } from` 转口保名（消费面 / 单元测试档 import 面零改）；
- * 跨档被引的原私有面（`COMPACTION_PLACEHOLDER` ∥ `withPlaceholderPrefix`）补 `export` 关键字。
+ * 内容 = 前缀器 `prefixContent`（归并时把被吸收的那条文本接到下一条之前）∥ 回声对归并
+ * （`isAssistantEchoPair` / `contentTextOf` / `absorbEchoContent` / `mergeAdjacentAssistantEchoes`）。
+ * 原档 `context.mjs` 经 `export { … } from` 转口保名（消费面 / 单元测试档 import 面零改）。
+ *
+ * 压缩摘要不带任何固定文本（设计档 §6.1「压缩摘要的文本 = 摘要正文本身」）：成功路径的压缩摘要就是摘要正文本身，
+ * 本档因此没有一条前缀常量，只剩回声归并一族。
  */
-
-/** Placeholder assistant reply committed right after compaction (D9); D-CC18 merges it into an adjacent tail assistant instead of emitting it as a separate message */
-export const COMPACTION_PLACEHOLDER = "Understood. I'll continue from these notes, re-verifying anything transient."
-
-/**
- * 压缩注记的前缀（`context.mjs` 的 `applyCompression` 拼在摘要正文之前）。
- * 住在本档的理由：它是压缩产物那对固定文本之一，另一条就是上面的占位句；两条一起被
- * `token-window.mjs` 的 `NOTE_ESTIMATE` 量一次（§4 的减法链要扣注记与占位），分住两档就得让
- * `token-window.mjs` 反向 import `context.mjs`（成环）。
- */
-export const COMPACTION_PREFIX =
-  "[Context was automatically compacted. Below is a summary of earlier work. " +
-  "Treat it as notes, not proof — trust its conclusions (don't redo what it reports as done) " +
-  "but re-verify transient state with tools. Check memory search for any missing decisions.]\n\n"
 
 /**
  * Content-shape-safe prefixing (D-CC18, generalized for D-CC19 merge reuse):
@@ -29,14 +17,6 @@ function prefixContent(content, text) {
   if (typeof content === "string" && content.length > 0) return `${text}\n\n${content}`
   if (Array.isArray(content)) return [{ type: "text", text }, ...content]
   return text
-}
-
-/**
- * D-CC18 echo safety: prefix the placeholder onto an existing assistant message's content.
- * Thin wrapper over prefixContent (behavioral semantics unchanged).
- */
-export function withPlaceholderPrefix(content) {
-  return prefixContent(content, COMPACTION_PLACEHOLDER)
 }
 
 /**

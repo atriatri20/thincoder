@@ -1,14 +1,16 @@
 /**
  * agent/completion.mjs — handle model response with no tool calls
  *
- * Checks: pending tasks, verify guard, advisor guard.
+ * Checks: verify guard, advisor guard.
  * Returns { action: 'continue' | 'done', content?, guardPushbacks, honestReminderInjected, advisorPushbacks }
  * 子回合边界（#628）：六推回点各触 `callbacks.onSubTurnBreak?.()` —— 零参可选（缺省 no-op）；`onTurnEnd` 超集语义零改。
  */
 import { hasCodeMutations } from "../advisor/repos.mjs"
-import { pushReal, assistantRealFrame } from "../context.mjs"
+import { pushReal, pushInject } from "../context.mjs"
+import { specForModel, assistantTextMessage, isThinkingRequest } from "../config.mjs"
 import { advisorReviewPending, effectiveAdvisorRound } from "../agent-tools/advisor-async.mjs"
 import { poolLive } from "./suspension.mjs"
+import { shouldPushbackUnclosedTasks } from "./task-lifecycle.mjs"
 
 const MAX_VERIFY_PUSHBACKS = 2
 const MAX_VERIFY_RETRIES = 3
@@ -19,7 +21,7 @@ const MAX_ADVISOR_REMINDERS = 5
 const MAX_EMPTY_RETRIES = 2
 
 /**
- * 响应「有实质」判据（单源——判空面与清零面读同一份；AGENT-LOOP.md §6.5① · D-AL28）：有非空正文
+ * 响应「有实质」判据（单源——判空面与清零面读同一份；AGENT-LOOP.md §6 完成守卫 · D-AL28）：有非空正文
  * **或** 有工具调用 ⇒ 实质，两种形都证明「刚才那次空是瞬时的」。此处也是唯一判空式，不另写
  * `.trim() === ""`——两份一漂，判空与清零就不再是同一件事（判空加宽、清零面漏跟）。
  * 「或」不是「且」：带工具调用但正文为空（提供端常见形态）必须判为实质——写成「且」，工具轮就不清零，
@@ -31,7 +33,24 @@ export function isSubstantiveResponse(response) {
 }
 
 /**
- * Handle a model turn with zero tool calls. May push back (verify/advisor/pending tasks)
+ * 纯文本收尾入线（#2647 · 回声键的写面）：assistant 消息带上 `reasoning_content`——有原文写原文，
+ * 无原文在思考模式下写空串。旧写法只 push `content`，服务端给的原文与「没有原文」都进不了机读历史，
+ * 下一次以工具结果结尾的请求就缺键 400（真机读数：同一失败体补键 200、缺键 400）。
+ */
+function pushAssistantText(agent, response) {
+  const spec = specForModel(agent.provider?.model)
+  const msg = assistantTextMessage(response, spec, isThinkingRequest(agent.provider ?? null, spec), agent.provider ?? null)
+  // fork · 思考留档（桌面思考块跨会话重建 · 2026-10-04）：非 required 族上游消息不带思考 ⇒ 补 LOCAL-ONLY
+  // `reasoning` 字段（发送前 stripLocalMessageFields 剥离；上下文零污染）。required 族已带 reasoning_content
+  // （echo 语义）⇒ 零重复。恢复径 reasoningOf 读 `reasoning_content ?? reasoning`。
+  if (typeof response?.reasoning === "string" && response.reasoning.trim() !== "" && msg.reasoning_content === undefined) {
+    msg.reasoning = response.reasoning
+  }
+  pushReal(agent, msg)
+}
+
+/**
+ * Handle a model turn with zero tool calls. May push back (verify/advisor)
  * or accept the completion.
  *
  * @param {object} agent
@@ -53,7 +72,7 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     const retries = agent._emptyRetries ?? 0
     if (retries < MAX_EMPTY_RETRIES) {
       agent._emptyRetries = retries + 1
-      agent.history.push({
+      pushInject(agent, {
         role: "user",
         content: "[System reminder: your last response was empty — the provider returned no content (likely reasoning was exhausted or output was truncated). Respond again, continuing your work from where you left off.]",
       })
@@ -68,28 +87,6 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     )
   }
 
-  // Pending tasks: remind the model ONCE before it declares itself done.
-  // Deliberately capped at one pushback (reported pain: unbounded looping when a
-  // pending item can't be resolved). After the single reminder the model is free
-  // to finish — updating the task list (task tool) resets the budget, so a fresh
-  // list state earns one fresh reminder.
-  // F10（催更门连带）：工程模式下 task 工具机械停用（装配摘除 + execute 拒）⇒ 不再发指向被拒
-  // 工具的提醒（死胡同提醒防线）；列表本体与 `_taskPushbacks` 预算语义零改。
-  // TIMEOUT-DIGEST.md §2.3（#29）：后台池 live 时不推回——池在飞时回合本就还会被 settle 唤醒，
-  // 此时催 task 只会拖回合；判据复用 `poolLive`（与挂起尾巴同一口径，不立第二处）。
-  if (depth === 0 && !agent.config?.agent?.engineering && !poolLive(agent) && agent.tasks.some((t) => t.status === "pending") && (agent._taskPushbacks ?? 0) < 1) {
-    agent._taskPushbacks = (agent._taskPushbacks ?? 0) + 1
-    const pending = agent.tasks.filter((t) => t.status === "pending").map((t) => t.title).join(", ")
-    pushReal(agent, assistantRealFrame(response))
-    agent.history.push({
-      role: "user",
-      content: `[System reminder: you still have pending tasks: ${pending}. Update their status with the task tool before finishing — if they're done, mark them done; if they're not applicable, remove them. (This is your only reminder — if you choose not to, finish anyway.)]`,
-    })
-    callbacks.onSubTurnBreak?.()
-    callbacks.onTurnEnd?.(agent, turn)
-    return { action: "continue", guardPushbacks, honestReminderInjected, advisorPushbacks }
-  }
-
   // --- verify guard: push model to verify mutated files before completion ---
   // OPT-IN ONLY (verifyGuard: true). Engineering mode is excluded because it
   // uses flow-driven review, not per-turn mechanical pushback (ENGINEERING-MODE.md §2.3).
@@ -99,8 +96,8 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     // Not verified yet → pushback to run verify
     if (agent._mutatedThisRun && !agent._verifiedThisRun && hasCodeMutations(agent) && guardPushbacks < MAX_VERIFY_PUSHBACKS) {
       guardPushbacks++
-      pushReal(agent, assistantRealFrame(response))
-      agent.history.push({
+      pushAssistantText(agent, response)
+      pushInject(agent, {
         role: "user",
         content: "[System reminder: you modified files in this run but have not verified the changes. Before finishing: run the project's verification yourself (per its AGENTS.md test method), then call verify declaring the outcome via verification.status. verify mechanically gates on your declaration. If verification is genuinely impossible here, say so explicitly in your reply.]",
       })
@@ -113,8 +110,8 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     // reason, or not declared — not necessarily that a test failed.
     if (agent._verifiedThisRun && agent._verifyPassed === false && agent._verifyRetries < MAX_VERIFY_RETRIES) {
       agent._verifyRetries++
-      pushReal(agent, assistantRealFrame(response))
-      agent.history.push({
+      pushAssistantText(agent, response)
+      pushInject(agent, {
         role: "user",
         content: `[System reminder: (retry ${agent._verifyRetries}/${MAX_VERIFY_RETRIES}) verify was not passed — either your verification declared failed, was skipped without a reason, or was not declared. Fix or complete your verification, then call verify again declaring the outcome. If you cannot fix after ${MAX_VERIFY_RETRIES} attempts, explain honestly what's blocking you.]`,
       })
@@ -125,12 +122,12 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     // Exhausted retries — inject honesty reminder once
     if (agent._verifiedThisRun && agent._verifyPassed === false && agent._verifyRetries >= MAX_VERIFY_RETRIES) {
       if (honestReminderInjected) {
-        pushReal(agent, assistantRealFrame(response))
+        pushAssistantText(agent, response)
         return { action: "done", content: response.content, guardPushbacks, honestReminderInjected, advisorPushbacks }
       }
       honestReminderInjected = true
-      pushReal(agent, assistantRealFrame(response))
-      agent.history.push({
+      pushAssistantText(agent, response)
+      pushInject(agent, {
         role: "user",
         content: `[System reminder: ${MAX_VERIFY_RETRIES} verify attempts exhausted. You have not passed verification. Either state explicitly that your verification could not be completed, or run verify again once it is. If your verification could not be completed, say so explicitly in your reply to the user — state what you tried and what you believe is blocking you, and do not present the work as complete; the user needs to know it is unfinished.]`,
       })
@@ -164,8 +161,8 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     if (unreviewed && (agent._advisorReminders ?? 0) < MAX_ADVISOR_REMINDERS && advisorPushbacks < MAX_ADVISOR_PUSHBACKS) {
       agent._advisorReminders = (agent._advisorReminders ?? 0) + 1
       advisorPushbacks++
-      pushReal(agent, assistantRealFrame(response))
-      agent.history.push({
+      pushAssistantText(agent, response)
+      pushInject(agent, {
         role: "user",
         content: `[System reminder: you changed code in this run and MUST get an advisor review before finishing (round ${rounds + 1}). Call the \`advisor\` tool now. This is required, not optional — do not skip it even if you believe the changes are trivial — the review will be quick either way. After the review, produce a response table for every issue found (see discipline rules for format).${
           agent._advisorReminders >= MAX_ADVISOR_REMINDERS
@@ -196,8 +193,8 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
       && !agent._advisorHonestySent
     ) {
       agent._advisorHonestySent = true
-      pushReal(agent, { role: "assistant", content: response.content })
-      agent.history.push({
+      pushAssistantText(agent, response)
+      pushInject(agent, {
         role: "user",
         content: `[System reminder: ${agent._advisorReminders ?? 0} advisor reminders sent. You have not had this code reviewed. Either call the \`advisor\` tool now, or state explicitly in your reply that this code has not been reviewed — do not present the work as reviewed. The user needs to know it is unreviewed.]`,
       })
@@ -207,6 +204,23 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
     }
   }
 
-  pushReal(agent, assistantRealFrame(response))
+  // --- task closeout check: bounded 1-time reminder when stale/in_progress tasks remain ---
+  // 允许刻意刚记录 `pending` 后立即交接（`inProgress === 0 && _turnsSinceTaskUpdate === 0` 不触发）；
+  // 在途异步池或 `timer` 存在、工程模式、自动回合与子代理均跳过。
+  const taskCheck = shouldPushbackUnclosedTasks(agent, {
+    depth,
+    taskPushbacks: agent._taskClosePushbacks ?? 0,
+    poolActive: poolLive(agent),
+  })
+  if (taskCheck.pushback && taskCheck.reminder) {
+    agent._taskClosePushbacks = (agent._taskClosePushbacks ?? 0) + 1
+    pushAssistantText(agent, response)
+    pushInject(agent, { role: "user", content: taskCheck.reminder })
+    callbacks.onSubTurnBreak?.()
+    callbacks.onTurnEnd?.(agent, turn)
+    return { action: "continue", guardPushbacks, honestReminderInjected, advisorPushbacks }
+  }
+
+  pushAssistantText(agent, response)
   return { action: "done", content: response.content, guardPushbacks, honestReminderInjected, advisorPushbacks }
 }

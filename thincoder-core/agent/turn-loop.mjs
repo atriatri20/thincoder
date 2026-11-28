@@ -5,17 +5,38 @@
  * 接口 = runTurnLoop(agent, ctx)；控制流零转换（`continue` ∕ `return cr.content` ∕ `throw` 全留环内）。
  */
 import { resolve } from "node:path"
-import { pushReal, assistantRealFrame, summarizeRunExplorations } from "../context.mjs"
+import { pushReal, pushInject, pushRecord, flattenHistory, summarizeRunExplorations } from "../context.mjs"
 import { abortError, annotateAbort } from "../abort-provenance.mjs"
-import { specForModel, assistantToolCallMessage } from "../config.mjs"
+import { specForModel, assistantEchoMessage, assistantTextMessage, isThinkingRequest } from "../config.mjs"
 import { executeToolCalls } from "./dispatch.mjs"
 import { recordToolResults } from "./record-results.mjs"
+/** 正文收尾入线（#2647）：回声键在写历史那一刻落键——有原文写原文，无原文在思考模式下写空串。 */
+function pushAssistantText(agent, response) {
+  const spec = specForModel(agent.provider?.model)
+  const msg = assistantTextMessage(response, spec, isThinkingRequest(agent.provider ?? null, spec), agent.provider ?? null)
+  // fork · 思考留档（桌面思考块跨会话重建 · 2026-10-04）：非 required 族上游消息不带思考 ⇒ 补 LOCAL-ONLY
+  // `reasoning` 字段（发送前 stripLocalMessageFields 剥离——escape.mjs 并集；上下文零污染）。required 族
+  // 已带 reasoning_content（echo 语义）⇒ 零重复。恢复径 reasoningOf 读 `reasoning_content ?? reasoning`。
+  if (typeof response?.reasoning === "string" && response.reasoning.trim() !== "" && msg.reasoning_content === undefined) {
+    msg.reasoning = response.reasoning
+  }
+  pushReal(agent, msg)
+}
 // 归属表（收口取材的判据一）：中断分支的记账点与常路同笔——两处 `_touchedFiles.push` 都写归属。
 import { recordAttribution } from "./batch-attribution.mjs"
-import { injectPostTurn } from "./post-turn.mjs"
+import { injectPostTurn, createWebSearchNudgeState } from "./post-turn.mjs"
+import {
+  resolvePlanningConfig,
+  createPlanningState,
+  pickPlanningTrigger,
+  recordPlanningTurnOutcome,
+  runPlanningStep,
+} from "./planning-step.mjs"
+import { clearTurnDomainIfEmpty, clearUpstreamDomainIfEmpty } from "./turn-domain-text.mjs"
 import { handleCompletion, isSubstantiveResponse } from "./completion.mjs"
+import { clearCompletedTasks } from "./task-lifecycle.mjs"
 import { runCompactionCheck, enforceContextFit, preflightWindowFit, injectTurnReminders, injectResponseReminders } from "./run-stages.mjs"
-import { recordTokenSample } from "../token-window.mjs"
+import { recordTokenSample, faceEstimate } from "../token-window.mjs"
 import { callModelTurn } from "./chat-call.mjs"
 import {
   turnFrame, // 第 19 批（TURN-ACROSS-SEGMENTS）：跨段累计编号帧（设计 TURN-CAP-CONTINUE.md §4）
@@ -26,17 +47,9 @@ import {
 
 export async function runTurnLoop(agent, {
   maxTurns, threshold, toolSchemas, toolByName, systemPrompt,
-  depth, signal, autoTurn, suspDriven, streamOutput,
+  depth, signal, autoTurn, upstreamTurn, suspDriven, streamOutput,
   consumeInjected, consumeQueuedInput, callbacks, distillSignal,
 }) {
-  let guardPushbacks = 0
-  let advisorPushbacks = 0
-  let honestReminderInjected = false
-  const recentCallSigs = []
-  // "once" stream rules fire at most once per runAgent call; the set survives across
-  // chat() calls (rule abort-retry, tool loop) within the turn.
-  const streamRuleFired = new Set()
-
   // Compaction overhead for the pure-estimation path: system prompt + tools schema are
   // in every request but not in history — without them the first-turn/just-compacted
   // estimate under-counts and may never trigger. Measured path already includes both.
@@ -50,6 +63,52 @@ export async function runTurnLoop(agent, {
   // F-CC1（§6.16.4 阈值单源接线）：本回合压缩判定所用的阈值 + 固定开销面暂存——
   // `context` 工具的 stats 报**同一口径**（不自行重算第二口径；VSC checkAndCompact 同款暂存）。
   agent._ctxBasis = { threshold, overhead: compactionOverhead }
+
+  // `step` 分叉微步上下文快照（`STEP-FORK.md` §2.1）：在环运行期间暴露当轮字节级一致的
+  // `systemPrompt` / `toolSchemas` / `toolByName` / `threshold` 引用，环退出时无条件还原。
+  const prevStepCtx = agent._stepContext
+  agent._stepContext = { systemPrompt, toolSchemas, toolByName, threshold }
+  try {
+    return await runTurnLoopBody(agent, {
+      maxTurns, threshold, toolSchemas, toolByName, systemPrompt,
+      depth, signal, autoTurn, upstreamTurn, suspDriven, streamOutput,
+      consumeInjected, consumeQueuedInput, callbacks, distillSignal,
+      compactionOverhead,
+    })
+  } finally {
+    agent._stepContext = prevStepCtx
+  }
+}
+
+async function runTurnLoopBody(agent, {
+  maxTurns, threshold, toolSchemas, toolByName, systemPrompt,
+  depth, signal, autoTurn, upstreamTurn, suspDriven, streamOutput,
+  consumeInjected, consumeQueuedInput, callbacks, distillSignal,
+  compactionOverhead,
+}) {
+  let guardPushbacks = 0
+  let advisorPushbacks = 0
+  let honestReminderInjected = false
+  const recentCallSigs = []
+  const streamRuleFired = new Set()
+  const searchNudgeState = createWebSearchNudgeState()
+  const deliveredAdvisorTypes = Array.isArray(agent._deliveredAdvisorReviews)
+    ? agent._deliveredAdvisorReviews.map((r) => (r?.reviewType === "design" || r?.reviewType === "code" ? r.reviewType : "unknown"))
+    : []
+  agent._deliveredAdvisorReviews = []
+  const planningCfg = resolvePlanningConfig(agent, {
+    depth, autoTurn, upstreamTurn, mode: agent.config?.agent?.mode ?? "normal",
+    hasAdvisorDelivery: deliveredAdvisorTypes.length > 0,
+  })
+  const planningState = createPlanningState({ advisorReviewTypes: deliveredAdvisorTypes })
+  const lastInitial = flattenHistory(agent.history).at(-1)
+  const initialUserInput = lastInitial?.role === "user"
+    ? (typeof lastInitial.content === "string"
+      ? lastInitial.content
+      : Array.isArray(lastInitial.content)
+        ? lastInitial.content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n")
+        : "")
+    : ""
 
   // 切换预判（`CONTEXT-COMPACTION.md` §5.2）：run 装配之后、第一个回合之前——模型切换 ∥ `providers[].context`
   // 调小 ∥ `reasoningEffort` 变更这三条来路都让 `limit` 变小，而 `agent.history` 一条没少。预判点因此就是
@@ -94,7 +153,7 @@ export async function runTurnLoop(agent, {
   agent._mutSeqMark = agent._mutationSeq
 
   for (let turn = 0; turn < maxTurns; turn++) {
-    // #793（核面小修批——AGENT-LOOP.md §6.2 环边界中止前置 ∥ 需求 F5）：环头检查点——中止恒以
+    // #793（核面小修批——AGENT-LOOP.md §3 环边界中止前置 ∥ 需求 F5）：环头检查点——中止恒以
     // AbortError 收束、不开启新轮（环头注入族 / 压缩 / 模型调用零触）。
     if (signal?.aborted) throw abortError(signal, "agent", "turn-head")
     // 第 19 批（TURN-ACROSS-SEGMENTS——设计 TURN-CAP-CONTINUE.md §4）：编号帧——
@@ -141,27 +200,46 @@ export async function runTurnLoop(agent, {
     // 子代理在飞消息（子 → 父；§6.27）：空队列 no-op；非空 ⇒ 恰一条合并 user 消息注入。
     // 批 async-delivery-formalize（§6.34.2 行 2）：驱动面收窄「交付轮轮首」（`turn === 0` ∧ `autoTurn`——
     // 用户回合零 drain）；回退面（`!suspDriven`）逐字保持（每轮每步）。
-    if (!suspDriven || (turn === 0 && autoTurn === true)) drainChildUpstream(agent)
+    // 域文本那一格的存活期 = 它描述的那一次投递（`AGENT-LOOP-ASYNC-POOL.md` §8.6「自动回合域文本」）：
+    // 投递物进 B 段、第一个请求之后即离场；域文本进 A 段格、每个请求都在场。两条判据在同一个回合头
+    // 各判一件事，只清不写（写仍在起跑期一处）——输入不同的两条判据因此不成一条。
+    // 判据一（三族一律，只读 `turn`）：从第二个请求起清格，投递物那时已经不在了。
+    // 判据二（上行族独有，只读 `delivered`）：第一个请求 drain 投 0 条清格；投到的保留 run 起点那一份（端域文本 ∥ 核基座，
+    // 端 overlay 另住 `run-overlay` 格、不在本条射程内）——上行域文本与它描述的投递同寿（`AGENT-LOOP-UPSTREAM.md` §5.1）。
+    const delivered = (!suspDriven || (turn === 0 && autoTurn === true)) ? drainChildUpstream(agent) : 0
+    if (autoTurn) clearTurnDomainIfEmpty(agent, turn)
+    if (upstreamTurn) clearUpstreamDomainIfEmpty(agent, delivered)
     // ③ 用户 → 主会话投递（步边界 pickup——queue-visible 批 fix 轮 2026-09-24 · F16）：循环头
     // 回合边界缝（核只给缝、不给策略——取批 / pushReal / 呈现归端侧闭包）；缺省 null，系统轮不传
     // （`AGENT-LOOP-ASYNC-POOL.md` §6.8「步边界 pickup」· 适用面 = 用户回合）。
     consumeQueuedInput?.(agent)
 
-    const lastRole = agent.history.at(-1)?.role
+    const lastRole = flattenHistory(agent.history).at(-1)?.role
     if (lastRole === "user" || lastRole === "tool") {
       // 2026-09-05 实践轮：压缩检查/降级计数提为 runCompactionCheck（agent/run-stages.mjs——
       // CLI 对位 VS run-stages）——循环骨架此处只剩检查调用（recentCallSigs 对象引用回流）。
-      await runCompactionCheck(agent, { threshold, callbacks, compactionOverhead, signal, recentCallSigs })
+      const compacted = await runCompactionCheck(agent, { threshold, callbacks, compactionOverhead, signal, recentCallSigs })
+      if (compacted) planningState.justCompacted = true
     }
 
     // 2026-09-05 实践轮：plan cadence + eng 状态注入提为 injectTurnReminders（run-stages）
     await injectTurnReminders(agent, { depth })
 
+    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：按触发节点插入 1 轮受控规划，
+    // 默认复用前缀缓存 + 不设 toolChoice:"none"，输出流向三端 Planning next moves 块并经 B 段注入下轮执行。
+    const planTrigger = pickPlanningTrigger(planningState, planningCfg, { turn, input: initialUserInput })
+    if (planTrigger) {
+      await runPlanningStep(agent, {
+        trigger: planTrigger, cfg: planningCfg, state: planningState,
+        systemPrompt, toolSchemas, toolByName, callbacks, signal, depth, turn, input: initialUserInput,
+      })
+    }
+
     const response = await callTurn({
       systemPrompt, toolSchemas, streamOutput, callbacks, signal, streamRuleFired, autoTurn, depth, turn,
     })
 
-    // 空响应预算复位（AGENT-LOOP.md §6.5① · D-AL28）：本轮响应**有实质** ⇒ 计数清 0（实质 = 有正文
+    // 空响应预算复位（AGENT-LOOP.md §6 完成守卫 · D-AL28）：本轮响应**有实质** ⇒ 计数清 0（实质 = 有正文
     // 或带工具调用；判据单源 = completion.mjs `isSubstantiveResponse`）。落位 = 本轮响应存在的第一处、
     // 也是四支路（下方流规则 abort ∥ 用户中断 ∥ 工具批 ∥ 零工具）发散前的最后一处——落进任一分支都会漏其余三支。
     // 与下方工具批执行处的推回预算复位分工：那处复位 verify ∥ advisor 两面——verify 面看「有工具批」、
@@ -192,10 +270,10 @@ export async function runTurnLoop(agent, {
     // message as a reminder, retry from the same context.
     if (response.ruleTriggered) {
       if (response.content) {
-        pushReal(agent, assistantRealFrame(response))
+        pushAssistantText(agent, response)
       }
       const label = response.ruleName ? ` — stream rule "${response.ruleName}"` : ""
-      agent.history.push({
+      pushInject(agent, {
         role: "user",
         content: `[System reminder${label}: ${response.ruleMessage}]`,
       })
@@ -210,9 +288,13 @@ export async function runTurnLoop(agent, {
     // message, then signal the outer loop to recreate the controller and resume.
     if (response.interrupted) {
       if (response.content) {
-        pushReal(agent, assistantRealFrame(response))
+        pushAssistantText(agent, response)
       }
-      agent.history.push({
+      pushInject(agent, {
+        role: "user",
+        content: `[User interrupt: ${response.interruptMessage}]`,
+      })
+      pushRecord(agent, {
         role: "user",
         content: `[User interrupt: ${response.interruptMessage}]`,
       })
@@ -230,7 +312,19 @@ export async function runTurnLoop(agent, {
       agent._usageTurns = (agent._usageTurns ?? 0) + 1
       if (response.usage.prompt_tokens != null) {
         agent._lastPromptTokens = response.usage.prompt_tokens
-        agent._usageAtLen = agent.history.length
+        // 基线位置 = 真值覆盖到的**最后一个位置**，写成「最后一个轮元素 + 它此刻的内层长度」。
+        // 不能写 `{ turn: agent.history.length, msg: 0 }`：`flatIndexOf` 对 `turn === 轮元素数` 是拿
+        // 各轮内层之和现算的，而真值之后的消息恰恰追加进**最后一个轮元素的内层**（`pushReal` 追加到
+        // `agent.history.at(-1).messages`）——那个位置会跟着追加前移，后缀恒空，工具结果一条都补不上
+        // （§2.5「两轮调用之间追加的消息计进尾部估算」）。同形写法见 `agent/run-stages.mjs` 的 `endPositionOf`。
+        const lastTurn = Array.isArray(agent.history) ? agent.history.at(-1) : null
+        agent._usageAt = lastTurn
+          ? { turn: agent.history.length - 1, msg: Array.isArray(lastTurn.messages) ? lastTurn.messages.length : 0 }
+          : { turn: 0, msg: 0 }
+        // 真值那一刻的非对话面（§2.5）：与 `_lastPromptTokens` 同一个写点、同一个条件——两个字段
+        // 一起写、一起置 null。此刹 `_retained` ∥ `_inject` ∥ `_pendingInject` 仍是那条请求发出去时的样子
+        // （清待发队在回合结束时），所以这个基线就是真值里已含的非对话面，`fixed` 与它的差就是这段时间的增量。
+        agent._usageFixedBase = faceEstimate(agent, agent._ctxBasis?.overhead ?? compactionOverhead).fixed
       }
       // §6.17 估算自校准：服务端真值 ÷ 输入侧估算（`estimated` = 发送面净判同一个 estPrompt）
       recordTokenSample(agent, agent.provider, response.estimated, response.usage)
@@ -246,6 +340,8 @@ export async function runTurnLoop(agent, {
       advisorPushbacks = cr.advisorPushbacks
       if (cr.action === "continue") continue
       if (depth === 0) {
+        // §7.4（AGENT-LOOP.md）：正常收尾时全员 `done` 的任务清单自动清空并经 `_onTaskUpdate([])` 同步四端，不留陈旧面板。
+        clearCompletedTasks(agent)
         // End-of-run exploration distillation (CONTEXT-COMPACTION §5 + SEND-STALL-DISTILL
         // §2.1): async — the promise hangs on _pendingDistill, settling at the next run's
         // start or the TUI exit flush. Silent (N3): failure never blocks return/history.
@@ -262,7 +358,9 @@ export async function runTurnLoop(agent, {
     // abort after chat completes, before committing history: don't commit a half-finished turn
     if (signal?.aborted) throw abortError(signal, "agent", "post-chat")
 
-    pushReal(agent, assistantToolCallMessage(response, specForModel(agent.provider.model)))
+    // 回声键的写法归构造点，模式归 `isThinkingRequest`（单源 = think-off.mjs）：调用点只把两者交给它。
+    const echoSpec = specForModel(agent.provider.model)
+    pushReal(agent, assistantEchoMessage(response, echoSpec, isThinkingRequest(agent.provider, echoSpec), agent.provider ?? null))
 
     const results = await executeToolCalls(agent, toolByName, response.toolCalls, callbacks, depth, signal)
 
@@ -294,13 +392,13 @@ export async function runTurnLoop(agent, {
           recordAttribution(agent, touched, agent._batchDoc)
         } catch { /* 畸形 args 不影响记账（touchedFiles 尽力而为） */ }
       }
-      // The assistant tool_calls were committed above — synthesize placeholder tool
-      // results BEFORE the interrupt message (strict providers 400 on dangling
-      // tool_calls; consult P1, 2026-08-30).
-      for (const tc of response.toolCalls) {
-        agent.history.push({ role: "tool", tool_call_id: tc.id, content: "[Tool execution interrupted — results discarded]" })
-      }
-      agent.history.push({
+      // 中断占位 `tool` 结果不入线：它们是配对占位，由发送层 `normalizeToolPairing` 按结构补
+      // （§1.1 注入三段：机制合成的消息一条都不落 `agent.history`）。
+      pushInject(agent, {
+        role: "user",
+        content: `[User interrupt: ${signal.reason.message}]`,
+      })
+      pushRecord(agent, {
         role: "user",
         content: `[User interrupt: ${signal.reason.message}]`,
       })
@@ -329,13 +427,16 @@ export async function runTurnLoop(agent, {
     // Commit tool results (pairing, multimodal deferral, mutation accounting, reindex)
     await recordToolResults(agent, toolByName, results)
 
-    injectPostTurn(agent, results, recentCallSigs, callbacks, turn, { suspDriven })
+    if (planningCfg) recordPlanningTurnOutcome(planningState, { results, toolByName })
+    injectPostTurn(agent, results, recentCallSigs, callbacks, turn, {
+      suspDriven, depth, toolByName, searchNudgeState: planningCfg ? null : searchNudgeState,
+    })
   }
 
   // #417（撞帽载荷「本段零落盘轮数」）：收尾轮（撞帽轮）单结——与环内同一谓词（不另作 alert ∥ streak
   // 判定，链尾无下一轮可推报）；轮顶计数只覆盖到倒数第二轮（maxTurns ≤ 0 时环未跑，不虚计）。
   if (maxTurns > 0 && !wroteSince(agent, agent._mutSeqMark)) agent._zeroWriteTurns += 1
-  // #793（核面小修批——AGENT-LOOP.md §6.2 环边界中止前置 ∥ 需求 F5）：环尾检查点——中止恒以
+  // #793（核面小修批——AGENT-LOOP.md §3 环边界中止前置 ∥ 需求 F5）：环尾检查点——中止恒以
   // AbortError 收束（不落 ContinueError——用户 Stop 优先于继续提示；消费契约 = 外层按 reason 判定）。
   if (signal?.aborted) throw abortError(signal, "agent", "turn-tail")
   throw new ContinueError(maxTurns)

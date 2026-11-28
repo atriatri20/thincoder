@@ -14,8 +14,8 @@
  * D-5 取代者解得出在盘落点且不指回本档。
  *
  * 保留门（「从未实施」不是「环节全免」）：本批批内单测档门、文档机检门、完成清单预检（`requireAllInFlight=false`
- * 那一支）、设计凭证消费、写序与失败补偿、`[ledger consistency]` 回执行——全部保留，只跳过链门的内容门与
- * `§3` 状态词臂（`assertCloseoutGates({ mode: "supersede" })`）。
+ * 那一支）、设计凭证消费、写序与失败补偿、`[ledger consistency]` 回执行——全部保留，跳过 ① 链门、
+ * ② 末轮块裁定臂与 ⑤ 档位臂以外的臂不动；③④ 照跑（`assertCloseoutGates({ mode: "supersede" })`）。
  *
  * 依赖单向：`skeleton ← closeout ← ledger-view ← lifecycle ← 本档 ← batch.mjs`（本档 import lifecycle 的四个
  * 出口而不反向——lifecycle 不 import 本档，无环）。
@@ -209,7 +209,7 @@ export async function supersedeBatchRecord({ args, ctx, review, pickTarget, onWr
   if (sectionContentState(src, 5) !== "empty") throw new Error(implementedError())
   // D-5：取代者三形（解不到 ⇒ 拒；解析回本档 ⇒ 拒，走重开径）
   const successor = resolveSupersededBy(cwd, args?.supersededBy, abs)
-  // 保留门：只跳过链内容门与 §3 状态词臂（本批批内单测档门 ∥ 文档机检门照跑）
+  // 保留门：跳过 ① 链门、② 末轮块裁定臂与 ⑤ 档位臂以外的臂不动，③④ 照跑
   const gate = assertCloseoutGates({ abs, cwd, agent: ctx?.agent ?? {}, src, action: "close", mode: "supersede" })
   // 完成清单预检：本路传 false——未点名的在途行走退回边，故「漏列在途行」那一臂不触发；
   // closeEvidence 这一格不随结算行数放宽（同一判据在三条路上不能两套）。
@@ -222,7 +222,7 @@ export async function supersedeBatchRecord({ args, ctx, review, pickTarget, onWr
   const statusWritten = updateSectionStatusLine(src, 1, `已收口 ${date}（被取代）`)
   writeFileSync(abs, appendLineToSection(statusWritten, 1, supersedeTraceLine(date, successor.label, counts)))
   // 记账口径同 close 径（记「落过盘」，回档不回退）——见 `batch-lifecycle.mjs` 写盘处的注释。
-  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §6.6 `wrote` 判据（写盘成功才增）
+  if (ctx?.agent) ctx.agent._batchWrites = (ctx.agent._batchWrites ?? 0) + 1 // §7.1 `wrote` 判据（写盘成功才增）
   onWritten?.(ctx?.agent ?? {}, abs)
   // 写序：档先写、台账后写；台账失败 ⇒ 用写前全文回滚档并抛拒（与 close 同一单源）。
   const reanchor = await ledgerAfterRecordWrite({

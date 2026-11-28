@@ -16,7 +16,7 @@ import { appendToolOutput } from "../node_modules/@thincoder/render-core/flow/st
 import { setStrings, t } from "./i18n.js"
 import { applyI18nToDOM } from "./i18n-dom.js"
 import { composer } from "./input.js"
-import { onToken, onReasoning, onTurnBreak, finish, subagentChunk } from "./streaming.js"
+import { onToken, onReasoning, onTurnBreak, finish, subagentChunk, settleReasoning } from "./streaming.js"
 import { resetActivity, applySubagentApproval } from "./activity.js"
 import { renderStatusBar, handleUsageMessage } from "./status-bar.js"
 import { clearPanels, handleTaskProgress, handleSubagentMessage, handleGoalMessage, handleSuspensionMessage, handleTurnStateMessage } from "./panels.js"
@@ -67,7 +67,7 @@ export function initMessageLoop(deps) {
       case "i18n":           setStrings(m.strings); applyI18nToDOM(); composer.applyWords(); break
       case "userMessage":      addUser(ctx, m.text, m.timestamp, m.idx); break
       case "token":            markOutput(); clearStatusText(); onToken(m.text); break
-      case "reasoning":        markOutput(); clearStatusText(); onReasoning(m.text); break
+      case "reasoning":        markOutput(); clearStatusText(); onReasoning(m.text, m.phase); break
       case "turnBreak":        onTurnBreak(); break
       // X2（显示面消差批 §2.1）：advisor 卡头携轮次标签 + 状态行字面 = CLI `buildToolCallbacks`
       // 逐字（`advisor review (round N · model)`）；无 round 字段（非 advisor / 旧载荷）⇒ 逐字节同修前。
@@ -76,6 +76,7 @@ export function initMessageLoop(deps) {
       case "toolCall": {
         markOutput()
         clearStatusText()
+        settleReasoning()
         const roundTag = advisorRoundTag(m.round, m.model)
         S._currentTool = roundTag ? `advisor review ${roundTag}` : m.name
         addTool(ctx, m.name, m.args, m.id, roundTag)
@@ -195,7 +196,7 @@ export function initMessageLoop(deps) {
         updateProxyTestResult(m.result || {})
         break
       case "question":
-        showQuestion(ctx, m.question, m.options, m.promptId)
+        showQuestion(ctx, m.question, m.options, m.promptId, m.questions)
         break
       case "questionCancelled": {
         // C1（SESSION-FLOW-C F-C1d——修 H-D）：extension 侧中止未答 question（Stop/abort——

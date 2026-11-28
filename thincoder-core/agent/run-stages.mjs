@@ -8,13 +8,13 @@
  * agent.mjs 迁入，agent.mjs 内无其他引用）。verbatim 迁移 + 签名化，语义零变。
  */
 
-import { compressIfNeeded } from "../context.mjs"
+import { compressIfNeeded, pushInject } from "../context.mjs"
 // §6.17/D-CC32 溢出守卫（兜底，非主修）：预算面单源 `policyBudget`（有效窗口）∥ 再估面 contextUsage（与压缩判定同一函数）
-import { policyBudget, resolveWorkMode } from "../config.mjs"
+import { policyBudget } from "../config.mjs"
 import { contextUsage } from "../token-window.mjs"
 import { contextOverflowError, overheadOverflowError } from "../provider/errors.mjs"
 import { ensureAutoReminder, injectEngineeringReminder, ContinueError, snapshotGuard } from "./helpers.mjs"
-import { pushManifestStateReminder } from "./setup-reminders.mjs"
+import { pushTimeReminder } from "./setup-reminders.mjs"
 import { cleanupConsultSessions } from "../agent-tools/consult.mjs"
 import { logEvent, errText } from "../log.mjs"
 // ASYNC-RESULT-CONTAINER.md D1：池 accessor（absorb 双池——advisor 独立池无队列）
@@ -30,7 +30,7 @@ import { flushPeerDomains } from "../peer-domains.mjs"
 // 投递面名册（MULTI-INSTANCE-COLLAB §5.2 · D-MI28）：回合收尾刷新 `updatedAt`（与足迹 flush 同点；
 // 不在册 ⇒ 零动作——入册只发生在取件面装配处）
 import { refreshInstance } from "../instance-registry.mjs"
-// 第 30 批 D1（Stop 钩子——AGENT-LOOP.md §6.13）：主会话 run 终止事件（触发块见 finalizeAgentTurn）
+// 第 30 批 D1（Stop 钩子——AGENT-LOOP.md §8 Stop 钩子）：主会话 run 终止事件（触发块见 finalizeAgentTurn）
 import { runHooks } from "../hooks.mjs"
 
 /** 结束信号缺席提醒（§6.31.7 F-DA5——逐字 = 父侧定稿；与「非 stop 异常」同面）。 */
@@ -48,7 +48,7 @@ export function injectResponseReminders(agent, response) {
   // warnings so the model sees them before its next response.
   if (response._warnings?.length) {
     const deDuplicated = [...new Map(response._warnings.map(w => [w.name || w.pattern, w])).values()]
-    agent.history.push({
+    pushInject(agent, {
       role: "user",
       content: `[System reminder — stream rule warnings from your last response:\n${deDuplicated.map(w => `- ${w.name || w.pattern}: ${w.message}`).join("\n")}]`,
     })
@@ -58,7 +58,7 @@ export function injectResponseReminders(agent, response) {
   // ⇒ 不得静默当正常——同面异常提醒注入 + `ev:finish-missing` 留痕；partial / interrupted /
   // ruleTriggered 径零触（网络断流既有 `_warnings` 已覆盖；ruleTriggered 在调用点之前分流）。
   if (response.finishReason == null && !response.partial && !response.interrupted) {
-    agent.history.push({ role: "user", content: FINISH_MISSING_REMINDER })
+    pushInject(agent, { role: "user", content: FINISH_MISSING_REMINDER })
     logEvent("ev:finish-missing", { turn: agent._currentTurn ?? 0, auto: agent._inAutoTurn === true, child: agent._logId })
   }
 
@@ -70,7 +70,7 @@ export function injectResponseReminders(agent, response) {
       content_filter: "response blocked by provider content filtering",
     }
     const detail = reasonMap[response.finishReason] || `unknown reason "${response.finishReason}"`
-    agent.history.push({
+    pushInject(agent, {
       role: "user",
       content: `[System reminder: the previous turn ended abnormally — ${detail}. The assistant response that follows may be incomplete.]`,
     })
@@ -82,7 +82,10 @@ export function injectResponseReminders(agent, response) {
 /** 压缩成功记账：失败计数清零 / 计划提醒 cadence 复位 / 停滞检测计数复位 / 完成事件 / AUTO 提醒重注入。 */
 function bookkeepCompaction(agent, ctx) {
   agent._compressFailures = 0
-  agent._planReminderAtLen = 0 // After compression history shrinks, reset cadence so reminders resume
+  agent._planReminderAtLen = { turn: 0, msg: 0 } // After compression the line is cut, reset cadence so reminders resume
+  // 投递水位（`_advisorResponseAnchor` = 线尾位置）在砍过头部之后失去参照：
+  // 线上留下的每条都在那次投递之后 ⇒ 起点归线头（`{ turn: 0, msg: 0 }`），前向取首表（§1.1 读面）。
+  if (agent._advisorResponseAnchor !== undefined) agent._advisorResponseAnchor = { turn: 0, msg: 0 }
   ctx.recentCallSigs.length = 0 // After compression history is rebuilt, reset stall detection counter
   // Completion info (CONTEXT-COMPACTION §7 D-C2): { mode, tokensFreed, elapsedMs } —
   // the TUI panel renders it; callers that ignore the arg keep prior onCompress semantics.
@@ -115,8 +118,9 @@ export async function runCompactionCheck(agent, ctx) {
   // 其余全同（同 splitHistory / 同尾部预算 / 同摘要链 / 同回注 / 同基线失效）。
   const pending = agent._pendingCompact
   agent._pendingCompact = null
+  let compacted = false
   try {
-    let compacted = await compressIfNeeded(
+    compacted = await compressIfNeeded(
       agent, threshold, callbacks,
       pending ? { ...compactionOverhead, force: true, focus: pending.focus } : compactionOverhead,
       signal,
@@ -126,11 +130,12 @@ export async function runCompactionCheck(agent, ctx) {
       // 否则 = 短历史无中段。两种 no-op 的处置不同，回执不能同一句。
       const { compactNoopNote, compactOverheadNote } = await import("../agent-tools/context.mjs")
       const forced = contextUsage(agent, compactionOverhead)
-      const budget = policyBudget(agent.provider, undefined, resolveWorkMode(agent.config?.agent))
+      const budget = policyBudget(agent.provider)
+      // 非对话面越线时报「压不掉非对话面」（`CONTEXT-COMPACTION.md` §5）。
       const note = forced.fixedFloor > budget.limit
-        ? compactOverheadNote(forced.fixedFloor, budget.limit, budget.window)
+        ? compactOverheadNote(forced, budget.limit, budget.window)
         : compactNoopNote()
-      agent.history.push({ role: "user", content: note, transient: true })
+      pushInject(agent, { role: "user", content: note })
       compacted = await compressIfNeeded(agent, threshold, callbacks, compactionOverhead, signal)
     }
     if (compacted) bookkeepCompaction(agent, ctx)
@@ -139,13 +144,15 @@ export async function runCompactionCheck(agent, ctx) {
     if (pending) {
       // 失败注记（§6.16.2 回执面②）：模型面告知缺口——既有失败链 / 面板面零改，仅补一行机器注记
       const { compactFailureNote } = await import("../agent-tools/context.mjs")
-      agent.history.push({ role: "user", content: compactFailureNote(errText(compressError), agent._compressFailures), transient: true })
+      pushInject(agent, { role: "user", content: compactFailureNote(errText(compressError), agent._compressFailures) })
     }
+    compacted = false
   }
 
   // 溢出守卫（CONTEXT-COMPACTION.md §6.17 / D-CC32——兜底，非主修；本缝 = catch 闭合后、返回前）。
   // 判据 / 强压 / 再判 / 抛三实数 全住 `enforceContextFit`——与 §6.17.1 链三的自适应面**同一个原子**（零复制）。
   await enforceContextFit(agent, ctx)
+  return Boolean(compacted)
 }
 
 /**
@@ -160,14 +167,14 @@ export async function runCompactionCheck(agent, ctx) {
 export async function enforceContextFit(agent, ctx, { forceCompact = false } = {}) {
   const { threshold, callbacks, compactionOverhead, signal } = ctx
   // 判据 = prompt 估算 > `budget.limit`（**无档次门**——`limit = window − reserve`，恒为正数、恒可判；
-  // 派生不成立的配置在装载期已被拒，见 §2.4）。**判据不用 maxTokens**：未发时为 undefined ⇒ NaN ⇒ 守卫静默失效（§6.17）。
-  // 预算取**有效窗口**（`CONTEXT-COMPACTION.md` §2.2「stats、守卫和压缩使用同一预算对象」）：tiny 档下
-  // 守卫与压缩线同一把尺，否则只降阈值不动 limit = 「早压缩但仍放行到模型窗口」，与上界相反。
-  const budget = policyBudget(agent.provider, undefined, resolveWorkMode(agent.config?.agent))
+  // 派生链没有无解格（`reserve` 已封顶）。**判据不用 maxTokens**：未发时为 undefined ⇒ NaN ⇒ 守卫静默失效（§6.17）。
+  // 预算取**有效窗口**（`CONTEXT-COMPACTION.md` §2.2「stats、守卫和压缩使用同一预算对象」）：有效窗口恒等于
+  // 模型窗口，守卫与压缩线同一把尺，否则只降阈值不动 limit = 「早压缩但仍放行到模型窗口」，与上界相反。
+  const budget = policyBudget(agent.provider)
   let usage = contextUsage(agent, compactionOverhead)
-  // 固定开销单独越线（#2398 · `CONTEXT-COMPACTION.md` §5）：history 归零后 `total` 仍等于固定开销 ⇒ 压缩无解，
-  // 在强压**之前**抛 typed error（`forceCompact` 同样拦：强制压缩跳得过阈值，跳不过这条）。
-  if (usage.fixedFloor > budget.limit) throw overheadOverflowError(agent.provider, budget, usage.fixedFloor)
+  // 非对话面单独越线（#2398 · `CONTEXT-COMPACTION.md` §5）：history 归零后 `total` 仍等于那六项 ⇒ 压缩无解，
+  // 在强压**之前**抛 typed error（`forceCompact` 同样拦：强制压缩跳得过阈值，跳不过这条）；报文取六项分段（§5.2）。
+  if (usage.fixedFloor > budget.limit) throw overheadOverflowError(agent.provider, budget, usage)
   if (!forceCompact && !(usage.total > budget.limit)) return false
   // 强压一次：失败走与阈值面同一条记账链（不把摘要错误当回合错误直抛——
   // 记账后仍按「压后仍超」判：⑥ 的丢弃可能已把上下文压到线下）。
@@ -203,10 +210,10 @@ export async function enforceContextFit(agent, ctx, { forceCompact = false } = {
  */
 export async function preflightWindowFit(agent, ctx) {
   const { threshold, callbacks, compactionOverhead, signal } = ctx
-  const budget = policyBudget(agent.provider, undefined, resolveWorkMode(agent.config?.agent))
+  const budget = policyBudget(agent.provider)
   let usage = contextUsage(agent, compactionOverhead)
   if (!(usage.total > budget.limit)) return false
-  if (usage.fixedFloor > budget.limit) throw overheadOverflowError(agent.provider, budget, usage.fixedFloor)
+  if (usage.fixedFloor > budget.limit) throw overheadOverflowError(agent.provider, budget, usage)
   try {
     const compacted = await compressIfNeeded(
       agent, threshold, callbacks, { ...compactionOverhead, force: true }, signal,
@@ -232,29 +239,24 @@ export async function preflightWindowFit(agent, ctx) {
  */
 export async function injectTurnReminders(agent, ctx) {
   const { depth } = ctx
-  // Plan-mode reminder cadence: re-inject constraint reminders while plan mode is active
-  // (sparse every 2 turns, full every 5 / on new user message) so the restriction never fades.
-  if (agent.planMode) {
-    const lastMsg = agent.history.at(-1)
-    const realUserMsg = lastMsg?.role === "user"
-      && typeof lastMsg.content === "string"
-      && !lastMsg.content.startsWith("[System reminder:")
-      && !lastMsg.content.startsWith("[User interrupt:")
-    const newUserSince = realUserMsg && agent.history.length > (agent._planReminderAtLen ?? 0)
-    const { planReminderForTurn } = await import("../agent-tools/plan.mjs")
-    const reminder = planReminderForTurn(agent, newUserSince)
-    if (reminder) {
-      agent._planReminderAtLen = agent.history.length + 1
-      agent.history.push({ role: "user", content: reminder, transient: true })
-    }
+  // 稳态 `plan` 槽同步（单源 = `agent-tools/plan.mjs` `syncPlanSlot`）：开启时写入 `PLAN_MODE_POLICY`
+  // （幂等，不再每 2/5 轮往消息流刷 reminder 击穿前缀缓存），关闭时清槽；分叉 `step` 维持冻结。
+  if (!agent._forkedStep) {
+    const { syncPlanSlot } = await import("../agent-tools/plan.mjs")
+    syncPlanSlot(agent)
   }
 
   // Engineering-mode status injection on every new user message (design-before-code
-  // vs standard discipline) — see injectEngineeringReminder.
-  if (depth === 0) {
-    injectEngineeringReminder(agent)
-    pushManifestStateReminder(agent, { depth }) // M1 情境行（MANIFEST.md §2.6——同序组，eng 之后）
-  }
+  // vs standard discipline) — see injectEngineeringReminder。
+  // 项目相位 ∥ 报明行不在这里：它随会话头块走（`CONTEXT-COMPACTION.md` §1.1「会话头块」），是会话内恒定的项，
+  // 在 run 起点与压缩后刷新，不再每回合重写。
+  if (depth === 0) injectEngineeringReminder(agent)
+
+  // `time` 格节拍（`CONTEXT-COMPACTION.md` §1.1 格位表）：`prepareRun` 在每次新用户 run 起点
+  // 已写入当前时间；同一次 run 内第 2..N 轮工具调用时，末尾 user 消息位于本轮全部工具轨迹之前，
+  // 原地改写 `time` 会每轮击穿 KV Prefix Cache，故此处仅在格为空时补齐（`ifMissing: true`）。
+  // `step` 分叉（`_forkedStep === true`，`STEP-FORK.md` §2.4）维持完全冻结。
+  if (!agent._forkedStep) pushTimeReminder(agent, { ifMissing: true })
 }
 
 /**
@@ -267,6 +269,11 @@ export async function injectTurnReminders(agent, ctx) {
  */
 export async function finalizeAgentTurn(agent, ctx) {
   const { signal, autoTurn, upstreamTurn, timerTurn, suspDriven, thrownError, depth } = ctx
+  // B 段清场（CONTEXT-COMPACTION §1.1「注入的三段」）：一次性事件只活一个回合——清的是**投递副本**
+  // （`_pendingInject` 里那条消息），不动待处理账本 `agent._pendingAsyncResults`，也不动投递账
+  // （`_daDelivered` 维持真——内容已经给模型看过；清副本不触发任何再投递，与「投递恒一次」及
+  // 用例 18-1 ∥ 18-2 的条数相抵）。不在入队处清：整回合内每一次请求都要带它。
+  agent._pendingInject = []
   // R10 L3（MULTI-INSTANCE-COLLAB §2a.5 D-L3a）：回合末登记 flush——本回合写足迹整写
   // 一次（首行执行：收尾链后续任何异常都不吞登记）；无写入 → 跳过（hot 窗口自然衰减）。
   flushPeerDomains(agent)
@@ -332,14 +339,14 @@ export async function finalizeAgentTurn(agent, ctx) {
     // keep _asyncSubagents/_asyncAdvisors/_consultSessions — the resumed run continues them
   } else {
     const injectedAdvisor = await collectSettledAsync(agent, { suspDriven })
-    // AGENT-LOOP-ASYNC-POOL.md §6.10 D-24b: a normally-ended USER run with no review/child activity closes
+    // AGENT-LOOP-ASYNC-POOL.md §5「后台评审」 D-24b: a normally-ended run with no review/child activity closes
     // the OPEN code instances — the converged/abandoned thread must not burn the
     // 5-round cap of a later task (the next code review starts a fresh round 1).
-    // Digest auto-turns are exempt (their disposition precedes the fix round).
+    // 收口判据只看「本轮有没有新注入评审报告」，不含轮型（AGENT-LOOP-ASYNC-POOL.md §8.8）。
     // A run whose turn-end collection just INJECTED a settled review report
     // (headless, suspDriven=false) must NOT close: the model has not digested
     // the findings yet — the fix round that follows still continues the thread.
-    if (!autoTurn && !injectedAdvisor) {
+    if (!injectedAdvisor) {
       const { closeOpenCodeAdvisorRuns } = await import("../agent-tools/advisor-async.mjs")
       closeOpenCodeAdvisorRuns(agent)
     }
@@ -391,7 +398,7 @@ async function collectSettledAsync(agent, { suspDriven = false } = {}) {
       if (!e.done) continue // still running — stays in the pool (D-S1)
       await injectAsyncResult(agent, e)
       if (e.role === "advisor") injectedAdvisor = true
-      // TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §6.15 消费点①——回合尾收集）：注入完成 → 释放条目持有
+      // TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §9 消费点①——回合尾收集）：注入完成 → 释放条目持有
       releaseSettledEntry(e)
       map.delete(String(e.id))
     }

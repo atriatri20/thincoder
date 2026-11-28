@@ -8,6 +8,7 @@
  */
 
 import { listedContextTokens, manualContextK, warnContextOnce } from "./model-context.mjs"
+import { logEvent } from "./log.mjs"
 
 /**
  * Known model capability spec table (prefix match within the model's last "/"-segment, longer first).
@@ -111,13 +112,20 @@ const MODEL_SPECS = [
   // (6 levels), 3.8-flash adds it (7); enum order = the server's literal order, first member "none"
   // (D-5) — never re-sort by strength. context = doc/web statement (1M class, not API-measured);
   // partialMode / thinkApi / tempRange = same-family carry-over (not independently
-  // measured on these rows); reasoningEcho stays undeclared (cross-turn echo unverified — R-4).
+  // measured on these rows); reasoningEcho stays undeclared（qwen3.8-max / qwen3.7-flash / qwen4-max 真机实测：带 tools 的续跑请求里，历史工具轮缺 `reasoning_content` 键照样 200——DashScope 不强制跨轮回声，故不声明 required）。
   ["qwen3.7-flash",     { context: 1_000_000, maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh"], tempRange: [0, 2] }],
   // qwen3.7-plus（2026-09-24 bench 名单批）：context = **官方口径（网络转述）**（2026-09-20 qwen-flash-specs 批 AC-6 已裁允许入表——「100 万长文档」族点名）；
   // maxOutput / partialMode / thinkApi / tempRange / thinking = **族沿用 qwen3.7-flash 行**；枚举 / 视觉面 = **未探**（不声明）。
   ["qwen3.7-plus",      { context: 1_000_000, maxOutput: 131_072, thinking: true, partialMode: true,  thinkApi: "effort", tempRange: [0, 2] }],
   ["qwen3.8-flash",     { context: 1_000_000, maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], tempRange: [0, 2] }],
   ["qwen3.8-max",       { context: 1_000_000, maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["xhigh", "medium", "low"], tempRange: [0, 2] }],
+  // qwen4-max（2026-11-19 批）——行注即标级（`MODEL-SPECS.md` §1「逐字段记录当前一手来源或实测证据；不能从名字猜能力」）：
+  // context 1_000_000 = **官方口径**（`https://help.aliyun.com/zh/model-studio/qwen4-max-preview` 原文「Context length,
+  // 1M tokens」）；maxOutput 393_216 = **官方口径**（同页原文「Maximum output, 393,216 tokens, shared by thinking and
+  // the final answer」）；thinking = 同句（thinking 与最终答案共享输出上限 ⇒ 该模型走 thinking）。
+  // partialMode ∥ multimodal ∥ thinkApi ∥ reasoningEffortEnum ∥ tempRange = **未探**（不声明——不拿邻行猜值）；
+  // thinkApi 不声明 ⇒ 无 off 路径，UI 不给假 off（`MODEL-SPECS.md` §4）。
+  ["qwen4-max",         { context: 1_000_000, maxOutput: 393_216, thinking: true }],
   // qwen3.8-omni-flash / qwen3.8-27b — parent 80-token probe (batch §1.8-①): reasoning_content
   // present, reasoning_tokens 49, `effort:"none"` removes it ⇒ thinking MEASURED; enum / maxOutput
   // / image intake measured the same way. omni-flash: context = doc/web statement (1M class, not
@@ -130,7 +138,7 @@ const MODEL_SPECS = [
   // undeclared (cross-turn echo unverified — R-4).
   ["qwen3.8-27b",       { context: 262_144,   maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], tempRange: [0, 2] }],
   // No generic "qwen" fallback row: unlisted qwen names deliberately resolve to DEFAULT_SPEC
-  // (128K / 32K, no vision) — per-name disposition in docs/core/design/MODEL-SPECS.md §2.4.
+  // (256K / 32K, no vision) — per-name disposition in docs/core/design/MODEL-SPECS.md §3.
   // Do not re-add a blanket prefix row (silent inheritance is how missing rows stayed invisible).
 
   // qwen3.6 系五行（批 2026-09-20-qwen36-family-rows · 五名同形，取证叙述落此一处全量）：
@@ -246,7 +254,10 @@ const MODEL_SPECS = [
   // 生效值同值）；行键 = 裸名（渠道名录形 stepfun/step-3.7-flash——命名空间剥离同命中）。
   ["step-3.7-flash",    { context: 262_144, maxOutput: 32_000 }],
 ]
-const DEFAULT_SPEC = { context: 128_000, maxOutput: 32_000 }
+// 回落规格（`MODEL-SPECS.md` §3）：窗口 262_144 / 输出 32_000。窗口取 256K 不取 128K 的理由不对称——
+// 常见输出预留 131,072 落在 128K 窗上算出负的输入窗口（128,000 − 131,072 < 0），回落因此连一条请求都发不出；
+// 256K 让同一份预留仍留出输入窗口。
+const DEFAULT_SPEC = { context: 262_144, maxOutput: 32_000 }
 
 /** 查表规则（单源 = PROVIDER.md §6.9 · 用户 2026-10-23 17:34 裁定「匹配 / 拆分以后的最后一段」）：
  *
@@ -263,14 +274,14 @@ const SORTED_SPECS = [...MODEL_SPECS].sort((a, b) => b[0].length - a[0].length)
 /** Single table lookup shared by specForModel / specMatch — prefix match (case-insensitive) on the
  *  model's LAST "/"-segment only (末段唯一 · PROVIDER.md §6.9). The full name is NOT scanned first:
  *  `glm-5.3/zzz` takes `zzz` and misses (the old full-name-first scan mis-hit `glm-5.3`).
- * 模型名匹配 = **末段唯一** ∪ **冒号边界**（fork 并集 · 2026-10-24）：末段切分的边界集 = "/" ∪ ":"——
- * realm 前缀（`cn:` ∕ `global:` ∕ `workbuddy:`）是命名空间非模型名段（`cn:deepseek-v4-flash` ⇒ `deepseek-v4-flash`
- * 命中内置行）；上游「末段唯一」的误命中守卫（`glm-5.3/zzz` ⇒ `zzz` 未命中）语义保持。
+ *  Returns null on a miss (DEFAULT_SPEC is the caller-side fallback and is deliberately NOT
+ *  returned here — `matched` needs the miss itself).
+ *  非串 model（外端脏载 / 手工档）归一等价空串 ⇒ 未命中 ⇒ 调用侧 DEFAULT_SPEC（#638 查表全性：
  *  下游无类型门——`.toLowerCase` 只认串，非串归一后本函数恒 total，同 providerSpec 文档句）。 */
 function lookupSpec(model) {
   const m = (typeof model === "string" ? model : "").toLowerCase()
-  const cut = Math.max(m.lastIndexOf("/"), m.lastIndexOf(":"))
-  const bare = cut >= 0 ? m.slice(cut + 1) : m   // 末段唯一；单段名 = 自身
+  const slash = m.lastIndexOf("/")
+  const bare = slash >= 0 ? m.slice(slash + 1) : m   // 末段唯一；单段名 = 自身
   if (!bare) return null                             // 末段为空 ⇒ 未命中（空串不做前缀匹配）
   for (const [prefix, spec] of SORTED_SPECS) {
     if (bare.startsWith(prefix.toLowerCase())) return spec
@@ -278,7 +289,6 @@ function lookupSpec(model) {
   return null
 }
 
-/** Unknown model: warn ONCE (not per request) so a typo'd ID or a missing alias surfaces
 
 /** 命名空间前缀剥离的**边界候选**（2026-10-10 泛化——原「剥第一个 `/` 一次」）。
  *
@@ -409,7 +419,7 @@ function warnUnknownModel(model) {
   const m = (typeof model === "string" ? model : "").toLowerCase()
   if (m && !warnedModels.has(m)) {
     warnedModels.add(m)
-    console.warn(`[config] model "${model}" not found in MODEL_SPECS — using default spec (128K context, 32K output). Add a "modelOverrides" entry to ~/.thincoder/config.json (desktop: 设置 → 模型参数; CLI: /model → Model parameters) to set the real context window and reasoning levels.`)
+    console.warn(`[config] model "${model}" not found in MODEL_SPECS — using default spec (256K context, 32K output). Add a "modelOverrides" entry to ~/.thincoder/config.json (desktop: 设置 → 模型参数; CLI: /model → Model parameters) to set the real context window and reasoning levels.`)
   }
 }
 
@@ -430,6 +440,7 @@ export function specMatch(model) {
   warnUnknownModel(model)
   return { spec: DEFAULT_SPEC, matched: false, source: "default" }
 }
+
 
 export function formatContextK(tokens) {
   if (tokens >= 1_000_000) return `${Math.round(tokens / 1_048_576)}M`
@@ -525,13 +536,13 @@ export function effortDefaultFor(model) {
  *   L2 `providers[].context`（旧键，K；仅未被 L1 点名的模型） → ×1024（同一乘点）
  *   L3 `/models` 自报（三字段任一，token）                   → 不乘
  *   L4 `MODEL_SPECS` 静态表（token）                          → 不乘
- *   L5 `DEFAULT_SPEC`（128K，token）                          → 不乘
+ *   L5 `DEFAULT_SPEC`（256K，token）                          → 不乘
  *
  * L2 位于 L3 之上：旧键也是人工声明（2026-10-23 17:30 裁定「人工声明 > 列表」），只是粒度不对、
  * 单位事故出过两次；`modelContext` 点名的模型一律走 L1，L2 不参与。L2 实际被用到时告警一次
  * （provider 名去重——装载期告警会在 L1 已完全覆盖时误报）。
  *
- * 量级守卫（R32）：L1 ∥ L2 的 K 值换算后 > 静态表 ×4（表无行时 = 4 × 128K）⇒ 照用 + 告警一次，
+ * 量级守卫（R32）：L1 ∥ L2 的 K 值换算后 > 静态表 ×4（表无行时 = 4 × 256K）⇒ 照用 + 告警一次，
  * 不截断、不拒写——与 L3 的 4× 守卫对称。守卫住在核里：值可能来自手改 JSON（不经任何界面），
  * 端上守不到；手改 ∥ CLI ∥ VSC ∥ 桌面四条来源在这里同判。
  *
@@ -541,10 +552,13 @@ export function effortDefaultFor(model) {
  * Returns a COPY ({ ...spec, context }) when L1 / L2 / L3 supplies the window — the shared spec
  * object from SORTED_SPECS ∥ DEFAULT_SPEC must never be mutated, or the override would leak across
  * providers (T-C1). No L1-L3 value ⇒ the shared spec object itself (zero-copy hot path). `maxOutput`
- * 与其余能力位仍取静态表 ∥ DEFAULT_SPEC（需求边界：不改 maxOutput 来源）。
+ * 与其余能力位仍取静态表 ∥ DEFAULT_SPEC：本表是 `maxOutput` 的**兜底本体**，自报值不覆盖它。
+ * **输出上限另有自报面**：`/models` 的 `max_output_tokens ∥ max_completion_tokens` 经 `listedOutputTokens`
+ * 进 `outputReserve` 的 reported 档，排在本表 `maxOutput` 之前（`PROVIDER.md` §6.15）。两条链不互相覆盖：
+ * 一条给「模型族的能力上限」，一条给「这个端能接受多少」。
  *
  * `source` 闭集五值（`windowSource` 的唯一来源，不并类）：`modelContext` ∥ `provider-override` ∥
- * `list` ∥ `spec` ∥ `default` ∥ `override`（fork 模型级覆写）。`warnUnknownModel` 只在链落到 L4/L5 时触发（L1-L3 供值时 128K 告警为假）。
+ * `list` ∥ `spec` ∥ `default` ∥ `override`（fork 模型级覆写）。`warnUnknownModel` 只在链落到 L4/L5 时触发（L1-L3 供值时 256K 告警为假）。
  */
 export function providerSpecResolution(provider) {
   const model = provider?.model ?? ""
@@ -576,9 +590,8 @@ export function providerSpecResolution(provider) {
     }
     return { spec: { ...base, context: declaredTokens }, source: manualK !== null ? "modelContext" : "provider-override" }
   }
-  // L1.5 — fork 模型级覆写（全局 modelOverrides · 2026-10-24 重植）：context 叶在场 ⇒ 用之（源 = "override"）。
-  // 层序 = L1（provider+model 最具体）> L2（渠道级旧键）> 本层（model 全局）。composeSpec 的浅合并管 spec 其余叶，
-  // context 的层级仲裁在此（谁更具体谁赢——与 L1 ∕ L2 的合流判据同式）。
+  // L1.5 — fork 模型级覆写（全局 modelOverrides · 2026-10-24 重植 · 0.11.4 重锚）：context 叶在场 ⇒ 用之（源 = "override"）。
+  // 层序 = L1（modelContext）> L2（渠道旧键）> 本层（model 全局）> L3（list）> spec ∕ default。
   const ovEntry = overrideFor(model)
   if (ovEntry && Number.isInteger(ovEntry.context) && ovEntry.context > 0) {
     const declaredTokens = ovEntry.context
@@ -614,34 +627,89 @@ export function providerSpec(provider) {
 }
 
 /**
- * assistantToolCallMessage(response, spec) — the tool-round assistant message pushed onto the
+ * assistantEchoMessage(response, spec, thinkingMode) — the tool-round assistant message pushed onto the
  * machine line (D-CC22, #109 — live-push face of the echo-safety family; single construction
- * point, CONTEXT-COMPACTION.md §6.10 #9).
+ * point, CONTEXT-COMPACTION.md §6.10 #9). 机制正文 = `docs/core/design/AGENT-LOOP.md` §5.4。
  *
- * `reasoningEcho:"required"` families (deepseek / kimi / mimo) MUST carry the reasoning echo on
- * every tool-call assistant message: the field is NEVER omitted — an absent/non-string
- * `response.reasoning` is echoed as `""` (2026-09-22 re-probe: value / missing field / empty
- * string all 200 — the 2026-09-20 "must be passed back" 400 was NOT reproduced). `optional` /
- * undeclared families (incl. DEFAULT_SPEC) never get the field (behavior byte-identical).
+ * 取值次序固定，第三参只参与「手里没有原文」那一支：
+ *  - `reasoningEcho:"required"` 族（deepseek / kimi / mimo）握着非空 `response.reasoning` ⇒ 逐字带上
+ *    `reasoning_content`，其值就是那串原文，不改写——**不因 `thinkingMode === false` 省键**（关闭标记不保证
+ *    服务端没有思考，丢掉手里已有的原文会让带 `tools` 的下一轮缺回声）；
+ *  - 同族没有非空原文且 `thinkingMode === true` ⇒ **写空串**并写 `echo:missing` 留痕事件（provider、model、
+ *    toolCount），不抛错（#2645 降级、#2647 改正写法）。服务端拒的是缺键，空串是合法的「没有原文」编码：
+ *    真机读数——同一具 39 条失败请求体只把缺失的键补成空串即 200，键缺失则 400；
+ *  - 同族没有非空原文且 `thinkingMode === false` ⇒ 不带该键、不抛错——需求 §7「非思考模式下服务端不返回该字段，
+ *    此时不带它，不算缺陷」；
+ *  - `optional` ∥ 未声明的族（含 `spec` 为 `null` 与 DEFAULT_SPEC）⇒ 不带该键。
+ *
+ * 边界（无默认值）：`response` 未传 ⇒ 点名报错；`spec` 未传（`undefined`）⇒ 点名报错；`thinkingMode`
+ * 未传 ∥ 非布尔 ⇒ 各自点名报错。`spec` 传 `null` 是合法的「未声明族」值——服务端 live 工具轮在名字不可解
+ * ∥ 缺核时回落的正是它，不带该键、不抛错。`thinkingMode` 由 `isThinkingRequest(provider, spec)` 算出
+ * （`thincoder-core/think-off.mjs`，经 `config.mjs` 转口）；本函数不重算模式。
+ * `response.toolCalls` 为空 ⇒ 入口报错并点名 `toolCalls`：工具轮消息必须带工具调用，不写成 `tool_calls: []`。
+ * 纯文本轮走同档的 `assistantTextMessage`，回声键的取值次序与边界与之逐条相同。
  *
  * 思考签名（PROVIDER.md §6.24）：`tool_calls[].extra_content` 在场才带（缺 ⇒ 键不存在——无签名上游键集逐字不变）。
  *
- * Callers (as-of 2026-10-10): thincoder-core/agent/turn-loop.mjs (main loop) · thincoder-core/advisor/loop.mjs
- * (review mirror) · bench/lib/client.mjs (bench client) — each passes its own spec face; VSC 转口
- * (`thincoder-vscode/src/specs.mjs` 的 `providerSpec` ∕ `assistantToolCallMessage` 再导出) 零调用点（父侧收口机械笔 · 可 revert）。
+ * 调用点：`thincoder-core/agent/turn-loop.mjs`（主循环）· `thincoder-core/advisor/loop.mjs`（评审镜像）·
+ * `bench/lib/client.mjs`（bench 客户端）——各自解析自己的 spec 面、
+ * 各自算好自己的模式；服务端 live 工具轮 = `thincoder-server/src/agent/chat-compact.mjs` 的 `assistantTurnOf`
+ * （动载后调用）；VSC 转口 `thincoder-vscode/src/specs.mjs` 的 `providerSpec` ∕ `assistantEchoMessage` 再导出
+ * （本仓零调用点）。
  */
-export function assistantToolCallMessage(response, spec) {
+export function assistantEchoMessage(response, spec, thinkingMode, provider = null) {
+  if (response === undefined || response === null) throw new Error("assistantEchoMessage: response is required — 工具轮消息由调用方手里那次响应构造，本函数不替调用方补默认")
+  if (spec === undefined) throw new Error("assistantEchoMessage: spec is required — 传该族的规格（未声明的族传 null），本函数不替调用方补默认")
+  if (thinkingMode === undefined) throw new Error("assistantEchoMessage: thinkingMode is required — 传 isThinkingRequest(provider, spec) 的结果，本函数不替调用方补默认")
+  if (typeof thinkingMode !== "boolean") throw new Error(`assistantEchoMessage: thinkingMode must be a boolean — 收到 ${typeof thinkingMode}`)
+  const toolCalls = Array.isArray(response.toolCalls) ? response.toolCalls : []
+  if (toolCalls.length === 0) throw new Error("assistantEchoMessage: toolCalls is empty — 工具轮消息必须带工具调用；纯文本轮不经本函数构造，也不写 tool_calls: []")
   const msg = {
     role: "assistant",
     content: response.content || null,
-    tool_calls: response.toolCalls.map((tc) => ({
+    tool_calls: toolCalls.map((tc) => ({
       id: tc.id, type: "function",
       function: { name: tc.name, arguments: tc.arguments },
       ...(tc.extra_content ? { extra_content: tc.extra_content } : {}),
     })),
   }
   if (spec?.reasoningEcho === "required") {
-    msg.reasoning_content = typeof response.reasoning === "string" ? response.reasoning : ""
+    const echo = response.reasoning
+    if (typeof echo === "string" && echo !== "") {
+      msg.reasoning_content = echo
+    } else if (thinkingMode) {
+      // 思考模式下服务端没给回声：写空串 + 留痕，不抛错（#2645 降级、#2647 把省键改成空串）。
+      // 服务端拒的是缺键；空串是合法的「没有原文」编码（真机：补键 200、缺键 400）。
+      msg.reasoning_content = ""
+      logEvent("echo:missing", { provider: provider?.name ?? undefined, model: provider?.model ?? undefined, toolCount: toolCalls.length, thinkingMode })
+    }
+  }
+  return msg
+}
+
+/**
+ * assistantTextMessage(response, spec, thinkingMode, provider) — 纯文本轮的 assistant 消息（无工具调用）。
+ *
+ * 与 `assistantEchoMessage` 同住一个取值次序：有非空 `response.reasoning` 就逐字带上；`required` 族、
+ * `thinkingMode` 为真而无原文时写空串并留痕；其余情形不带该键。差别只有一条——不带 `tool_calls`。
+ * 机制正文 = `docs/core/design/AGENT-LOOP.md` §5.4（写面是回声键的源头）。
+ *
+ * 边界同档：`response` ∥ `spec` ∥ `thinkingMode` 缺一在入口点名报错；`spec` 传 `null` 是合法的「未声明族」。
+ */
+export function assistantTextMessage(response, spec, thinkingMode, provider = null) {
+  if (response === undefined || response === null) throw new Error("assistantTextMessage: response is required — 消息由调用方手里那次响应构造，本函数不替调用方补默认")
+  if (spec === undefined) throw new Error("assistantTextMessage: spec is required — 传该族的规格（未声明的族传 null），本函数不替调用方补默认")
+  if (thinkingMode === undefined) throw new Error("assistantTextMessage: thinkingMode is required — 传 isThinkingRequest(provider, spec) 的结果，本函数不替调用方补默认")
+  if (typeof thinkingMode !== "boolean") throw new Error(`assistantTextMessage: thinkingMode must be a boolean — 收到 ${typeof thinkingMode}`)
+  const msg = { role: "assistant", content: response.content || null }
+  if (spec?.reasoningEcho === "required") {
+    const echo = response.reasoning
+    if (typeof echo === "string" && echo !== "") {
+      msg.reasoning_content = echo
+    } else if (thinkingMode) {
+      msg.reasoning_content = ""
+      logEvent("echo:missing", { provider: provider?.name ?? undefined, model: provider?.model ?? undefined, toolCount: 0, thinkingMode })
+    }
   }
   return msg
 }

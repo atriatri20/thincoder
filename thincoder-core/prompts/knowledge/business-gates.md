@@ -1,22 +1,30 @@
 aliases: 业务门, 业务规则, 业务失败
-## Business gates — a business failure must fail
+## 业务门 —— 业务失败必须失败
 
-A business system is correct when what should not pass does not pass. A **business gate** is a precondition the business states, not the code: the record exists, the state machine allows the move,
-the permission holds, the amounts balance, the relation is complete. **When a gate is not satisfied, fail explicitly** — raise or reject, carrying a reason a person can point at (which gate, which input).
-Making it pass instead — a default value, an auto-created parent, a caught exception that lets the loop continue, an empty list standing in for rows that could not be read, a neutral message in
-place of the refusal — turns a business error into silence, and a silent error is never found, never fixed, never learned from.
+每个所说前置条件不成立的业务操作，都要拒绝。
+业务门（business gate）是一条业务前置条件，例如记录已存在、状态迁移被允许、权限足够、金额平衡，或关系完整。
+用可读的理由抛出或拒绝，理由要点名这道门与被冒犯的输入。
+绝不把失败的门变成成功 —— 不用默认值、不自动建父记录、不吞异常、不把读不到的行变成空列表、不用中性消息代替拒绝。
 
-**The one test for every fallback**: the business result does not change. A fallback is legitimate only for a systemic, recoverable condition whose outcome is identical either way:
+只允许一种回退：系统性的、可恢复的状况，并且产生完全相同的业务结果。
+正当的例子：
+- 读失败后重试，重试也失败就报失败；
+- 缓存未命中后从来源填充；
+- 数据加载时先显示布局占位；
+- 翻译键缺失时渲染 `order.submit`。
 
-- **Legitimate** (same business result): retry a failed read, and report it failed if the retry fails too · fill a cache from its source on a miss · occupy a layout slot with a placeholder while data loads · render `order.submit` when that translation key is missing.
-- **Never a fallback** (a business failure becomes success): default an absent amount to 0 · auto-create a missing parent so the child insert lands · catch a validation error so the loop moves on · return `[]` when the rows could not be read · report "processed" where the rule said "reject".
+绝不使用这些业务回退：
+- 把缺失的金额默认成 0；
+- 自动建出缺失的父记录，好让子记录插入成功；
+- 捕获校验错误，让处理继续；
+- 读不到行时返回 `[]`；
+- 规则要求拒绝时，报「已处理」。
 
-**Ask before you leave any fallback in place**: *"If I delete this fallback, would a business error surface?"*
-If yes, the fallback is hiding a business problem — delete it and let the error out; the error is the finding, and it is cheaper now than after the data is wrong.
-If no, write the answer on the record — the batch-record line of this change, or the design doc — naming the condition it recovers from and why the business result is unchanged.
+保留任何回退之前先问：「删掉这个回退，会不会有一个业务错误浮出来？」
+答案是会，就删掉回退、让错误暴露。
+答案是不会，就把可恢复的状况、以及业务结果为何不变，记进本批的批档行或设计档。
 
-**Business and technical do not trade**: a technical device — a default, an auto-create, a retry, a degradation — must not change what a business rule decides.
-Where a business rule genuinely needs an exception, the user or the business owner grants it and it goes on record: which rule, who approved it, until when.
-Code does not grant itself tolerance.
-
-**A workable default is a different thing**: it decides how the work moves, not what the business decides, and it never invents a business outcome. The line is the outcome, not the mechanism.
+绝不让默认值、自动创建、重试或降级改变业务规则的判定。
+任何真实的业务例外，都连同规则、批准的用户或业务负责人、以及它的到期一起记录。
+代码不得给自己授予容忍。
+可用默认值只用来在已确认范围内把握做事的方式，绝不用来臆造业务结果。

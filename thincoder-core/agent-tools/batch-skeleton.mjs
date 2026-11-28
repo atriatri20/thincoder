@@ -26,7 +26,7 @@ import {
   STATUS_LINE_RE, STATUS_WORDS, sectionHeaderRe, sectionBodyLines, readSectionStatusWord, zoneStatusCount,
 } from "./batch-segment-vocab.mjs"
 
-// 搬去 batch-segment-vocab.mjs 的导出名原样再出口（二十三个经新档 re-export 的名字之一族）——
+// 搬去 batch-segment-vocab.mjs 的导出名原样再出口（名字逐个列出，不记数——计数会随下一次新增漂移）——
 // 既有 import 面（batch.mjs / batch-lifecycle.mjs / batch-read.mjs / batch-reopen.mjs / batch-gate.mjs /
 // batch-closeout.mjs / design-token.mjs / advisor.mjs / batch-ledger-bind.mjs / ledger-close-proof.mjs）零改。
 export {
@@ -36,6 +36,8 @@ export {
   readBatchStatusLine, updateSectionStatusLine, readSectionStatusWord,
   zoneStatusLines, zoneStatusCount, firstZoneStatusLineRange,
   reviewWritableSegment, sectionThreeDesignTrackError,
+  // §1 授权行读法与回执面（§4.24 的单源；`create` ∥ `append` ∥ `edit` ∥ `status` ∥ `close` 五个消费面经本档取用）。
+  readGoAheadState, goAheadReceiptLine, goAheadEndLine, GO_AHEAD_REASON_CLOSE, GO_AHEAD_END_COMPLETE,
 } from "./batch-segment-vocab.mjs"
 
 /**
@@ -344,6 +346,10 @@ export function batchSkeleton({ date, topic, source, prev, baseSha, ledger = nul
     // ——`§2`/`§5` 的占位句会被 §4.12 的被动写覆盖，`§1` 的括注没有任何机制会清，留在每一本新档上就是
     // 一句陪着整批跑完的假话。
     `**状态行**：${STATUS_WORDS[1].open}`,
+    // §1 授权行（`BATCH-RECORD.md` §4.24 · 设计 `E8`「授权行的双态与结束标记」）：建批即写一条 `未授权`——
+    // 新批从「没有覆盖它的授权」这一态起读，读者不必从缺行去猜默认态。它是**段体行**，不是状态行：不参与
+    // `readBatchStatusLine` 的「段头区恰一条才可读」判据。括注之外的字面由主 agent 补（范围 / 时间 / 原话）。
+    `- **自动推进**：未授权 · 本批尚无批级授权`,
     `批起 sha = ${baseSha}`,
     "<§1 模板占位：本批条目 / 关键判据 / 授权口径>",
     `## §2 批次任务与设计（${designerSeat}）`,
@@ -352,27 +358,25 @@ export function batchSkeleton({ date, topic, source, prev, baseSha, ledger = nul
     // ——工具建出的每一本批档都会在自己的收口门里因 §2 占位而拒。占位行各自成段；
     // 单行自身也须留在 300 字以内（同一阈值）——往这句里加话之前先量一遍。
     "",
+    "<§2 模板占位：目的与代价链（解决谁的什么问题 / 不做会怎样 / 为什么不选更便宜的做法）>",
+    "",
     "<§2 模板占位：本批条目（覆盖） / 设计档落点 / 机制设计 / 受影响文件与测试覆盖 / 验收对照 / 关键决策 / 上抛项>",
     "",
     // 机读清单的**形单源**：写在这里、不落成真表——模板一旦落成真表，§2 在建档时就已算「有内容」，
     // ① 链门的「§2 真跑过」那一支就对工具建出的档永久失效（改前 §2 只有状态行与占位行，两者都在排除类里）。
-    // 门 = `batch-tier-gate.mjs` 的 `assertTierPlan`：改动面里有**在盘码档**时就逐档核第三列读数
-    // （缺行 ∥ 缺数 ∥ 与批起快照不符 ⇒ 拒）；有越线档时另核第二列方案。**缺这一块不算拒因**——
-    // 拒的是「每个码档都缺它那一行读数」。
-    // 一行一档、只列**代码档（源 ∥ 单测）**——`.md` 零行数义务不列（`docs/core/standards/CODE-TIER.md` §1）；
+    // 门 = `batch-tier-gate.mjs` 的 `assertTierPlan`：改动面里有**在盘码档**时先判表形，再核越线档的第二列
+    // 方案（越了收口线而没有可用方案 ⇒ 拒）。**缺这一块不算拒因**——拒的是「越线档在 §2 没有可用方案」。
+    // 一行一档、只列**代码档（源 ∥ 单测）**——`.md` 不承担分拆义务，不列（`docs/core/standards/CODE-TIER.md` §1）；
     // 本批自己的单测档（收口第 ③ 臂要求删净，到档位臂已不在盘）也不列。
     // 示例档用**在盘**的档：写一个不存在的档名，下一批照抄就必被自己的收口门拒。
-    // 第三列**只示形不示值**：写 `新` 对一个在盘档会被收口门当场拒（`batch-tier-gate.mjs` 的 `readingGapOf`
-    // 「写的是 `新`，而批起快照里这一档有 N 行」）；写具体数又是读数、档一改就漂——哪种档写哪一种，交给第二行说。
+    // 表只两列、示例行第二列写 `—`：第三列已无判据读它（存量批档里的三列表仍是记录，照旧解得开）。
     // 阈值语义不在本档复述（娘家 = `docs/core/standards/CODE-TIER.md` §2 ①；落步闭集 = `batch-tier-gate.mjs` 的 `STEP_WORDS`）。
-    // 这一块占位**分两行、行间留一个空行**：两行各 183 ∥ 155 字（当轮实测，改字须重量），并成一段就是 338 字，越过 doc_check 的 300 字一段长线
-    // （段法 = `docs/core/design/DOC-CHECK.md` §2「一段 = 相邻的非空正文行」）——合并成一行或删掉行间那个空行，
-    // 都让工具建出的每一本新档在建档时被自己的写门拒。行序也是约束：示例行留在第一行——集成夹具 `CLI 7-10`
-    // 先整行剔掉「本批条目」那条占位、再按非全局首匹配剔一条，留下的正是第二行；第二行不含带目录段的档
-    // token，所以留着也不产生 `档缺`。倒过来放示例行，夹具就留下一个真档指针。
-    "<§2 模板占位：机读清单 = 标题行「**受影响文件（机读清单）**」+ 围栏内三列表（表头 | 档 | 分拆方案 | 行数 |、分隔行 |---|---|---|、一行一档，只列代码档（源 ∥ 单测））；示例行 = | thincoder-core/agent-tools/batch-tier-gate.mjs | — | <该档在批起快照上的内容行数> |>",
+    // 这一块占位**分两行、行间留一个空行**：相邻非空正文行会被段长判据并成一段，两行相连就有越过 300 字的风险
+    // （与上面占位之间的空行同一条理由）。行序不是约束——集成夹具 `CLI 7-10` 先把「本批条目」占位换成自己的 §2 正文，
+    // 再整行全剔其余「§2 模板占位」行，故哪一行排在前都不影响夹具档里是否留下真档指针。
+    "<§2 模板占位：机读清单 = 标题行「**受影响文件（机读清单）**」+ 围栏内两列表（表头 | 档 | 分拆方案 |、分隔行 |---|---|、一行一档，只列代码档（源 ∥ 单测））；示例行 = | thincoder-core/agent-tools/batch-tier-gate.mjs | — |>",
     "",
-    "<§2 模板占位：第二列两件事——越设计时线的档写处置（分拆方案，或写明不拆的理由）；越过收口线的档写正向形方案（点名带目录段的档 + 本批落步 `实施轮` ∥ `§5`）；两条线都不越写 —。第三列：该档在批起快照上的内容行数（量法 = `countContentLines`），快照里没有这一档写 `新`>",
+    "<§2 模板占位：第二列两件事——越设计时线的档写处置（分拆方案，或写明不拆的理由）；越过收口线的档写正向形方案（点名带目录段的档 + 本批落步 `实施轮` ∥ `§5`）；两条线都不越写 —。>",
     "",
     "## §3 设计评审（评审子代理）",
     "## §4 用户批准（主 agent）",

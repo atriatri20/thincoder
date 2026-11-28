@@ -1,6 +1,6 @@
 /**
  * sse-first-chunk-window.test.mjs — 集成用例 19-1 ∥ 19-2（`test/RTM.md` CLI 端故事 19
- * 「首 token 慢的长上下文请求不再被当断流」；判据 = `docs/core/design/TIMEOUT-DIGEST.md` §2.4（A11 ∥ A13））。
+ * 「首 token 慢的长上下文请求不再被当断流」；判据 = `docs/core/design/TIMEOUT-DIGEST.md` §1.2）。
  *
  * 业务可观察结果（用户看到什么）：
  *  - 19-1：上游 3s 才吐首帧，而用户把 `agent.bodyIdleTimeoutMs` 设成了 800 ⇒ 用户照常拿到正文答复。
@@ -110,7 +110,7 @@ async function session(t, { mode, delayMs = 0 }) {
   writeFileSync(cfgPath, JSON.stringify({
     defaultModel: `stub:${MODEL}`,
     providers: [{ name: "stub", baseURL: `http://127.0.0.1:${stub.port}`, apiKey: "sk-test" }],
-    agent: { bodyIdleTimeoutMs: BODY_IDLE_MS, maxTurns: 2 },
+    agent: { bodyIdleTimeoutMs: BODY_IDLE_MS, maxTurns: 2, planningNextMoves: false },
     traces: { enabled: false },
   }, null, 2))
   const config = loadConfig()

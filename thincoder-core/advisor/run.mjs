@@ -7,11 +7,12 @@
 import { findProvider } from "../config.mjs"
 import { stripProviderPrefix } from "../model-ref.mjs"
 import { prepareAdvisorMessages } from "../advisor.mjs"
-import { buildObjectDeclarationBlock, buildDesignApprovalBlock } from "./messages.mjs"
+import { buildObjectDeclarationBlock, buildDesignApprovalBlock, reviewHoldsBatchWrite } from "./messages.mjs"
 import { appendCitationReport } from "./citations.mjs"
 import { runAdvisorToolLoop } from "./loop.mjs"
 import { estimateTokens } from "./compaction.mjs"
 import { batchDocForReview } from "../agent-tools/batch.mjs"
+import { buildBatchBrief } from "../agent-tools/batch-read.mjs"
 
 // 拆分后 import 面（既有导出名逐一保面——re-export；谓词为本批新增）。
 export { ADVISOR_THINKING_PLACEHOLDER, MAX_RESULT_CHARS, renderTimeline as _renderTimeline } from "./compaction.mjs"
@@ -76,19 +77,22 @@ export function looksLikeReviewOutput(text) {
 
 /**
  * 压缩定锚简报（F13/`ADVISOR-GUARDS.md §2` #3）——**由评审参数构建**（非模型输出）：对象声明 / 文档清单 /
- * Approval Signal 三锚；重内容（项目指南 / 方法论 / 文档地图）不入 pin（压缩的意义所在）。
+ * 批档简报（§2.5——与用户消息同一段文本）/ Approval Signal 三锚；重内容（项目指南 / 方法论 / 文档地图）不入 pin
+ * （压缩的意义所在）。
  * 形态逐字见 `ADVISOR-GUARDS.md §2` #3（首行为机械化重挂说明）。
+ * `batchBrief` 不给默认值：它与用户消息那一段必须逐字同值（同一次发起、一处算），默认值就是第二处。
  */
-function buildPinnedBrief(reviewType, documents, object, designToken, designId) {
+function buildPinnedBrief(reviewType, documents, batchBrief, object, designToken, designId, writesSection3) {
   const docList = Array.isArray(documents) ? documents.filter((d) => typeof d === "string" && d.trim()) : []
   const parts = ["[review brief — re-attached after context compaction; the original review request is no longer in the context]"]
   const declaration = buildObjectDeclarationBlock(object)
   if (declaration) parts.push(declaration.trimEnd())
+  if (batchBrief) parts.push(batchBrief.trimEnd())
   if (docList.length > 0) {
     parts.push("## Documents to Review")
     parts.push(docList.map((d) => `- ${d} — Read this file in full`).join("\n"))
   }
-  if (reviewType === "design" && designToken) parts.push(buildDesignApprovalBlock(designToken, designId))
+  if (reviewType === "design" && designToken) parts.push(buildDesignApprovalBlock(designToken, designId, writesSection3))
   return parts.join("\n\n")
 }
 
@@ -117,7 +121,20 @@ export async function runAdvisorReview(agent, reviewType, callbacks, designToken
   // Advisor always works in the agent's cwd — scope is defined by paths/documents.
   const advisorCwd = agent.cwd
 
-  const messages = prepareAdvisorMessages(agent, reviewType, designToken, documents, paths, null, object, designId)
+  // BATCH-RECORD.md §4.3 批次档写通道的绑定——**与评审轨无关**：携了可读 `batchDoc` 即绑定
+  // （判据单源 = `docs/core/design/BATCH-LEDGER-REVIEW-UNIFY.md` §2.15）。同步路径 = 调用方（advisor
+  // 工具）传入的 callbacks.batchDoc（本笔发起时点的绑定值）；异步路径 = 池条目 `entry.start()` 传入的
+  // 同一逐笔快照（条目字段 `batchDoc`，不读活的实例字段）。
+  // 工具面批走代码轨，评审员靠这一绑定才拿得到写 §3 的手；按轨截断 ⇒ 那一轨永远没有写通道，
+  // `§3` 只能编或永远挂着（用户 2026-11-01 11:43 否掉的那件事）。
+  // 绑定先于消息构建算一次：用户消息与定锚简报喂的是同一个判轨值，不是各算一次。
+  const boundBatchDoc = batchDocForReview(agent, documents, callbacks)
+  const writesSection3 = reviewHoldsBatchWrite(agent, reviewType, boundBatchDoc)
+  // 批档简报（`ADVISOR-GUARDS.md` §2.5）：**一次算、两处消费**（与 `boundBatchDoc` ∥ `writesSection3` 同款）——
+  // 用户消息与压缩定锚简报喂同一个值；未绑定 ⇒ 空串（块不出现，这是调用方算出来的结果，不是签名替他选的默认）。
+  const batchBrief = buildBatchBrief(boundBatchDoc, agent.cwd)
+
+  const messages = prepareAdvisorMessages(agent, reviewType, designToken, documents, batchBrief, paths, null, object, designId, writesSection3)
 
   // B 启动断言（fail-closed——`ADVISOR-GUARDS.md §2` #2）：设计评审请求内**必须**携带与本次签发 token 精确
   // 对应的 Approval Signal——构建面补不上就拒绝启动（不发"请回显一个不存在的 token"的请求）。
@@ -135,15 +152,9 @@ export async function runAdvisorReview(agent, reviewType, callbacks, designToken
     }
   }
 
-  // BATCH-RECORD.md §4.3 批次档写通道的绑定——**与评审轨无关**：携了可读 `batchDoc` 即绑定
-  // （判据单源 = `docs/core/design/BATCH-LEDGER-REVIEW-UNIFY.md` §2.15）。同步路径 = 调用方（advisor
-  // 工具）传入的 callbacks.batchDoc（本笔发起时点的绑定值）；异步路径 = 池条目 `entry.start()` 传入的
-  // 同一逐笔快照（条目字段 `batchDoc`，不读活的实例字段）。
-  // 工具面批走代码轨，评审员靠这一绑定才拿得到写 §3 的手；按轨截断 ⇒ 那一轨永远没有写通道，
-  // `§3` 只能编或永远挂着（用户 2026-11-01 11:43 否掉的那件事）。
-  const boundBatchDoc = batchDocForReview(agent, documents, callbacks)
+  // BATCH-RECORD.md §4.3 批次档写通道（上方的 `boundBatchDoc` ∥ `writesSection3`——本条与用户消息同值）。
   // F13/`ADVISOR-GUARDS.md §2` #3：压缩定锚简报（评审参数构建——压缩触发时由 compaction 重挂）。
-  const pinned = buildPinnedBrief(reviewType, documents, object, designToken, designId)
+  const pinned = buildPinnedBrief(reviewType, documents, batchBrief, object, designToken, designId, writesSection3)
 
   try {
     // #934（零落笔看门狗——§6.32.6 触发接线②）：评审族闸位钩子转发（callbacks 不供 `onStall` ⇒

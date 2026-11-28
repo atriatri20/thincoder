@@ -1,8 +1,9 @@
 # 台账机制（LEDGER）· 设计
 
 > 需求 = `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-LEDGER.md`。
-> 最近先例：`docs/core/design/MANIFEST.md` 的项目归属和 `BATCH-RECORD.md` 的批次生命周期。对齐 = 同一项目根、同一批次指针；偏离 = 本档负责 SQLite 状态与工作项证据。
-> 勘察证据：已读当前 LEDGER 需求、设计和 ledger 工具契约。相关 = 六态、指针、证据、批级结算和查询读数。
+> 相邻设计档：`docs/core/design/MANIFEST.md` 的项目归属和 `BATCH-RECORD.md` 的批次生命周期。对齐 = 同一项目根、同一批次指针；偏离 = 本档负责 SQLite 状态与工作项证据。
+>
+> 勘察证据：六态、指针、证据、批级结算与查询读数在 `ledger-db.mjs`（DDL、迁移表与库键）、`ledger-write-ops.mjs`（逐行写核与两个批级写点）、`ledger-tools.mjs`（声明与参数守卫）、`ledger-close.mjs`（收口重锚）与 `ledger-close-proof.mjs`（锚批结算门）各有落明的实现；需求侧口径见 `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-LEDGER.md`。
 
 ## 1. 机制目标与范围
 
@@ -12,9 +13,11 @@
 
 ### 1.1 发现入账范围
 
-只有当前任务范围内的已验证问题才入账。发现必须带可复现路径或实际读数。
+入账的是这轮做不了的事，且由用户决定是否新增行。做的过程中发现、这轮能改或能派的，当场改，不入账。
+发现必须带可复现路径或实际读数。主代理不自行开行。
+开批同笔带出的行不属于自决——开批本身是用户发的要求，那一行是这次授权的必然结果。
 
-范围外观察不进入报告或台账；若它阻断当前任务，则按当前任务受阻上报。
+**为什么**：当场能改的却记成债，用户还得再开一批。自行开行等于把「这件事现在不做」写成既成事实，而做不做、什么时候做由用户定。
 
 ## 2. 存储与 schema
 
@@ -25,11 +28,15 @@
 | `ledger-db.mjs` | DDL、项目根、库键、开库与迁移 |
 | `ledger-write-ops.mjs` | 逐行更新、关闭和写门 |
 | `ledger-cmd.mjs` | 查询、批级操作和结算 |
+| `ledger-close.mjs` | 批次收口重锚与收口预检（`ledgerReanchorBatch`、`assertLedgerCloseDisposition`） |
+| `ledger-migrate.mjs` | 变体迁移、只读审计与 `DATA_COLUMNS` 列集单源 |
 | `ledger-tools.mjs` | 工具 schema、参数守卫和动作分派 |
 | `ledger.mjs` | 共享导出、扫描与展示 helper |
 | `ledger-surface.mjs` | 共享展示机制 |
 
 items 保存以下持久字段：id、kind、status、title、board、req_doc、task_book、evidence、trigger、executor、resume_when、created_at、updated_at、closed_at。
+
+同库另有 `doc_edges` 表，与 items 同一文件、同一 `db.exec` 建表。它的字段、scope 与台账四列投影归 `docs/core/design/DOC-GRAPH.md` §3「存储」与 §4「台账投影」，本档不重述。
 
 数据库约束覆盖 kind、status、trigger 和活跃行 task_book 非空。工具层另负责指针在本笔写入时的解析与存在性。
 
@@ -47,11 +54,16 @@ sha1(normalizeCwd(root)).slice(0, 16)
 
 工具面以上下文规定的会话锚为边界；其他读导出可使用自己的目标边界。多项目工作区无根时报告候选，不猜。
 
+
 ### 2.2 变体迁移与审计
 
 `thincoder ledger migrate --dry-run` 只读报告。`--confirm` 先备份，再在事务中迁移、读回核验，并将源库移入回收目录。
 
-`thincoder ledger audit` 只读分类，不删除残档。数据列以当前 DATA_COLUMNS 为准；id 可重发，映射写入报告。缺列、WAL 伴生、不可读和占用必须按当前 fail-closed 规则处理。
+`thincoder ledger audit` 只读分类，不删除残档。数据列以 `DATA_COLUMNS`（单源 = `ledger-migrate.mjs`）为准；id 可重发，映射写入报告。
+
+四类情形一律拒绝迁移，不降级为成功：缺数据列且缺的列落在容忍集外、源库带 `-wal` / `-shm` 伴生档、源库或目标库不可读、目标库被另一实例持写锁。
+
+容忍集是两列 `TOLERATED_MISSING = executor ∥ resume_when`（单源 = `thincoder-core/ledger-migrate.mjs`）：缺的列全落在集内 ⇒ 按 NULL 映射照迁；任一缺列在集外 ⇒ 拒，报文点名缺的列。两列各对应一代旧 DDL：`executor` 早于 F-LX1，`resume_when` 早于 P5 落地。
 
 ## 3. 状态机
 
@@ -68,7 +80,7 @@ sha1(normalizeCwd(root)).slice(0, 16)
 
 ### 3.1 executor
 
-进入待设计或在途时，executor 使用显式值、当前会话或既有值的当前优先规则。待核销→在途始终写当前会话。
+进入待设计或在途时，executor 取本笔显式值，缺则本会话 sessionId，再缺则行现值，最后为 NULL。待核销→在途恒写本会话，显式值不覆盖这条机器语义。
 
 离开在途、退回待讨论和撤回时清 executor。核销不因此改写。executor 是可见归属，不是锁；判活失败不得误报死亡。
 
@@ -76,7 +88,7 @@ sha1(normalizeCwd(root)).slice(0, 16)
 
 add/update/close/query/count 使用各自 schema 声明进行校验。校验先于数据库动作。
 
-守卫覆盖：对象形态、未知键、必填、类型、枚举、空标题、id/batch 恰一、close 的动作形态和 cursor 形态。字段级 null 按当前“省略或清除”语义处理。
+守卫覆盖：对象形态、未知键、必填、类型、枚举、空标题、id/batch 恰一、close 的动作形态和 cursor 形态。可空字段显式传 null 与略去同判——该字段不改；必填字段传 null 按缺失拒；入参整体 null 或缺省视作空对象，再逐条判必填。
 
 ### 3.3 批级操作
 
@@ -91,7 +103,7 @@ update/close 可携带 batch。通过 task_book 文件部分解析同一批次�
 
 resume_when 是可空自由文本。空串或全空白拒绝。
 
-日期锚可参与 resume_due；事件锚不由机器判断发生。退回或重锚保留既有非空条件句，并按当前收口规则追加过程证据。
+日期锚可参与 resume_due；事件锚不由机器判断发生。退回与重锚保留既有非空条件句：条件句已非空则原样留着，空的才落续启句，续启句按「旧｜新」（「｜」两侧零空格）追加进 evidence，旧 evidence 为空则直写。收口结清时证据前置 `收口 <YYYY-MM-DD>：`。
 
 ## 4. 核心接口
 
@@ -112,7 +124,7 @@ resume_when 是可空自由文本。空串或全空白拒绝。
 
 | 读数 | 含义 |
 |---|---|
-| `aged` | 未决行且行龄超过当前常量 |
+| `aged` | 未决四态且行龄超过 `AGING_DAYS` 天；行龄源 = `updated_at`（缺则 `created_at`），时间戳缺失或不可解析时不算老化 |
 | `overdue` | resume_due、dangling、unlabeled、aged 的首中结果 |
 | `evidenceTooLong` | evidence 超过可读性读数阈值 |
 | `taskBookOnDisk` | 当前 task_book 文件部分可解析且在盘 |
@@ -136,7 +148,7 @@ batch close 与 status→已收口共用：
 
 未点名的在途行阻止收口。已完成行在同一事务中从在途经待核销到已核销；既有待核销行一并结算。closeEvidence 追加到各行 evidence。
 
-待讨论/待设计等待行按当前规则重锚为条件或保持认账不排期。失败不得被写成成功。
+非活跃行（待讨论 / 待设计）按 trigger 分流：`认账不排期` 零触；已是 `条件` 的记录不改（alreadyAnchored）；其余改挂 `trigger=条件`，resume_when 为空则落续启句「原批 <批档名> 已收口，须另起批次接手」，非空则保留现值并把该句追加进 evidence。任一行拒即 ROLLBACK，台账零改，回执点名 failed，不写成成功。
 
 ### 6.3 开批同面
 
@@ -149,17 +161,27 @@ batch close 与 status→已收口共用：
 
 ### 6.4 预定指针
 
-预定值以当前预定标记结尾，文件部分必须是项目相对的批次路径。批次尚不存在时 taskBookOnDisk=false，但不当作 stale。
+预定值以标记 `（预定）`（`RESERVED_POINTER_MARKER`）结尾。文件部分以调用方传入的 `cwd` 所属项目根为解析基准，解析结果须落在本项目的批档根之内：判据 = `docRootPaths(docRoot.batches, root)` 的前缀包含（恰等，或后随 `/` —— 与 `isBatchFace` 同一谓词），依赖的 manifest 字段只有 `docRoot.batches` 一个。该字段显式为 `null` ⇒ 本项目没有批档面，预定指针写入即拒。
 
-batch create 遇到同一路径唯一预定行时认领它，并将指针改为普通形式。多个预定行指向同一路径时拒绝。
+落在批档根之外的指针不是预定：那不是「档还没建」的合法态，而是一条永远认领不到的死指针，写入时即拒并点名该指针与合法形。
+
+批次尚不存在时 taskBookOnDisk=false，但不当作 stale。
+
+认领只面向未开工行：待讨论与待设计是可认领对象，在途行的归属由 `ledger:"#N"` 接手径处理——两条径各管一类行，合成一条会让本批已开工的行被另一本批夺走。batch create 遇到同一路径唯一预定行时认领它，并将指针改为普通形式。多个预定行指向同一路径时拒绝。
+
+认领与接手的同址比较只看指针的解析结果，不要求在盘：建档先写指针、后落档，接手判据若要求此时在盘，会把一条合法接手判成「另一批持有」。
+
+在途行被接手时，若其指针仍带预定标记，同笔改写成普通形式。接手意味着该档已由本批建立，标记的「档未建」语义当场失效；带标记的行还会被一致性检查当作预定行整条豁免，留着的指针从此不再受检。
 
 ## 7. 查询与展示
 
 ### 7.1 查询字段与过滤
 
-query/count 支持 status、kind、board、trigger、task_book 等当前等值过滤。query 返回当前持久字段与计算读数。
+query 按 status、kind、board、trigger、task_book 等值过滤；count 只按 task_book 过滤，其余不接。query 返回 items 持久字段加 §5 的计算读数。
 
-count 返回未决数量、overdue 和 evidenceTooLong 等当前汇总。归档行不进入未决计数。
+**状态过滤**：`status` 接受单值，也接受状态集合（集合按 `IN` 取）。工具层在 `status` 缺席时注入未决四态（`LIVE_STATUSES`）；不给 `status` 时，query 只回未决四态（待讨论 · 待设计 · 在途 · 待核销）。归档两态（已核销 · 已废弃）要 `includeArchived: true` 才回。显式 `status` 恒胜——`includeArchived` 在 `status` 在场时无效。
+
+这个默认与 count 同口径：count 只在未决态行上计数，返回 `count`、`overdue` 与 `evidenceTooLong` 三项。归档行不进入未决计数。
 
 ### 7.2 分页
 
@@ -179,16 +201,19 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 - schema 与六态迁移。
 - 参数失败零数据库副作用。
-- 指针新写、旧指针和预定指针。
-- evidence 追加、覆盖、退回理由和核销证据。
+- 指针新写、旧指针和预定指针（批次根约束、认领与接手）。
+- evidence 默认追加，与 `evidenceReplace: true` 同传才整段覆盖，旗独传被拒；退回理由与核销证据按各自入口追加。
 - 单行、批级、批次结算和锚批门。
 - executor 与判活三态。
 - 查询过滤、分页、读数和工作区展示。
 - 迁移备份、事务核验、回收和只读审计。
+- 入账决定权：新增行的动作由用户决定，装配档与工具描述里没有自行开行的出口；开批同笔带出的行属于那次授权。
 
 ## 9. 边界
 
-不做团队服务端台账、项目内镜像、子代理写权、标题相似度匹配、自动接手、心跳写库或读数自动升级写门。
+子代理不写本地台账：depth>0 的装配只给 `query` / `count` 两个只读动作，写动作只在 depth-0 出现。
+
+不做团队服务端台账、项目内镜像、标题相似度匹配、自动接手、心跳写库或读数自动升级写门。
 
 不为历史批档执行全库自动修复。清理由明确维护动作执行。
 
@@ -213,7 +238,7 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 核销与放弃都检查锚批状态。档 open 或状态不可判时，活跃行不能单独归档。
 
-无 task_book、非批档、档不在盘和 retro-close 按当前 notices 放行或留痕。notice 不是工作证据。
+四种情形不阻塞，以 notice 随返回形回传：无 task_book（no-task-book）、指针解析后在盘不到（record-not-on-disk）、目标不是批档（pointer-not-a-record）、起点是待讨论或待设计（retro-close）。notice 不是工作证据。锚批已 closed 直接放行；open ⇒ 拒并点名指针；状态不可判 ⇒ 拒。
 
 ### 11.3 补关
 
@@ -223,4 +248,4 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 ### 11.4 取代与重开
 
-被取代批次按当前 supersede 规则结算已完成行、退回未完成行。重开只回收允许回收的行，归档终态不因此复活。
+被取代批次的收口以 `requireAllInFlight = false` 结算：完成清单点名的在途行照常两跳核销，未点名的在途行退回待讨论并改挂条件。重开只回收允许回收的行，归档终态不因此复活。

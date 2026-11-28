@@ -8,7 +8,7 @@ import { C } from "./ansi.mjs"
 
 /** Windows clipboard-read command: force UTF-8 console output so Get-Clipboard's bytes
  *  are decoded by Node's default UTF-8 (not the OEM codepage / GBK) — IK9UWM. Exported
- *  for unit tests (TUI.md §9.2D). */
+ *  for unit tests (TUI-INPUT-BOX.md §2 键面). */
 export function buildWindowsClipboardCommand() {
   return ["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard"]
 }
@@ -21,7 +21,7 @@ export async function readClipboardText() {
     const isMac = process.platform === "darwin"
     if (isWin) {
       // Strip a leading \uFEFF — PowerShell may prepend a UTF-8 BOM once OutputEncoding
-      // flips to UTF-8 (TUI.md §9.2D BOM defense).
+      // flips to UTF-8 (TUI-INPUT-BOX.md §2 键面 BOM defense).
       return await new Promise((resolve) => execFile("powershell", buildWindowsClipboardCommand(), { timeout: 5000 }, (err, stdout) => resolve(err ? "" : String(stdout).replace(/^\uFEFF/, ""))))
     } else if (isMac) {
       return await new Promise((resolve) => execFile("pbpaste", [], { timeout: 5000 }, (err, stdout) => resolve(err ? "" : stdout)))
@@ -91,7 +91,7 @@ export function insertPastedText(state, rawText, activeQuestion = null) {
   const q = state.question
   if (q) {
     if (q.options.length > 0) return
-    // 自由文本态（TUI-INPUT-BOX.md §7.2 round2 #1/#2/#9）：answer 是 codepoint 数组——
+    // 自由文本态（TUI-INPUT-BOX.md §1 状态，round2 #1/#2/#9）：answer 是 codepoint 数组——
     // 粘贴落 cursor 位置；\r\n/\r 折叠为空格、\t → 2 空格（单行不变式硬守卫：不劈行、
     // 不吞文本——粘贴文本保字）。options 态无文本字段——不落输入框。
     if (!Array.isArray(q.answer)) q.answer = q.answer ? [...q.answer] : []
@@ -103,7 +103,7 @@ export function insertPastedText(state, rawText, activeQuestion = null) {
   }
   // IKBU3J (2026-08-28)：Ctrl+I 注入框激活时，粘贴进注入文本（与按键路径同语义：去换行保单行），
   // 不得落入主输入框——此前缺失该分支导致粘贴进 state.input、Esc 后残留主输入框。
-  // 第 31 批：注入框 = { chars, cursor } codepoint 模型——粘贴落 cursor 位置（§8.1 键表）。
+  // 第 31 批：注入框 = { chars, cursor } codepoint 模型——粘贴落 cursor 位置（§2 键面）。
   if (state.interruptPrompt) {
     const p = state.interruptPrompt
     if (!Array.isArray(p.chars)) p.chars = p.chars ? [...p.chars] : [] // 形态防御（同 question 面——保文本不丢）
@@ -119,24 +119,7 @@ export function insertPastedText(state, rawText, activeQuestion = null) {
   state.cursor += chars.length
 }
 
-/** Translate Shift+Enter sequences from keyboard-enhanced terminals into the Alt+Enter path.
- *  kitty/CSI-u: \x1b[13;2u; xterm modifyOtherKeys: \x1b[27;2;13~. Both become \x1b\r,
- *  which readline parses reliably as meta+return (the multiline branch in key-handler).
- *  Terminals without enhancement send a bare \r for Shift+Enter — nothing to translate
- *  (degrades to a normal submit; Alt+Enter remains the fallback). */
-export function translateShiftEnter(text) {
-  // 有意为之：控制字符协议/转义序列剥离正则（ANSI/⟦ev⟧/SGR/history 双线分隔）
-  return text.replace(/\x1b\[13;2u/g, "\x1b\r").replace(/\x1b\[27;2;13~/g, "\x1b\r")
-}
-
-/** Strip keyboard protocol CSI sequences that readline in raw mode does not recognize.
- *  Kitty CSI u:     \x1b[key;modu     — regular keys (e.g. Ctrl+C → \x1b[99;5u)
- *  modifyOtherKeys: \x1b[27;mod;key~  — function keys
- *  Call AFTER translateShiftEnter (which already handles Shift+Enter). */
-export function stripKeyboardProtocol(text) {
-  // 有意为之：控制字符协议/转义序列剥离正则（ANSI/⟦ev⟧/SGR/history 双线分隔）
-  return text.replace(/\x1b\[\d+;\d+u/g, "").replace(/\x1b\[27;\d+;\d+~/g, "")
-}
+export { translateShiftEnter, translateKeyboardProtocol, stripKeyboardProtocol } from "./keyboard-protocol.mjs"
 
 /** 平台剪贴板图像捕获（缺省实现——写 staging ∥ 无图抛）：Windows = PowerShell
  *  System.Windows.Forms（无图 ⇒ exit 1 ⇒ 抛）；macOS = osascript PNGf；其余 = xclip → wl-paste 回退。

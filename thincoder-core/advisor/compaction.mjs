@@ -4,13 +4,14 @@
  * limits + the terminal-state guards + the review-text assembler.
  *
  * estimateTokens / compactMessages moved VERBATIM (the only edit is the `pinned`
- * re-attach — F13/`ADVISOR-GUARDS.md §2` #3); renderTimeline moved verbatim too, so the tail
- * GENERATOR and the tail CLASSIFIER stay in one file with the assembler they
+ * re-attach — F13/`ADVISOR-GUARDS.md §2` #3); renderTimeline lives here too — it assembles the
+ * timeline and shapes the report through `stripProcessNarration` (`ADVISOR-CONVERGENCE.md` §4.4),
+ * so the tail GENERATOR and the tail CLASSIFIER stay in one file with the assembler they
  * feed (`ADVISOR-GUARDS.md §1` 谓词 ↔ §4 结构化尾——同族单源)。拆分线 = 行数硬帽实测（见批次档 §5）。
  * advisor-loop-split 批：loop 的压缩检查点归位本档（`compactContextIfNeeded`——`context_limit` 尾串生成点同迁；时间线面 ⇒ `advisor/timeline.mjs`）。
  */
 
-import { providerSpec, outputReserve, usableWindow } from "../config.mjs" // 第 25 批：预算派生（与 loop.mjs 的 providerSpec 同源导入）；`outputReserve`/`usableWindow` = 2026-10-06 预留裁定（#975）
+import { requestBudget } from "../config.mjs" // 预算派生单源（`providerSpec` ∥ `outputReserve` ∥ `usableWindow` 都经 `budgetOf` 这一处合流）；`requestBudget` = 模型窗口出口，含 §2.4 的夹点
 // B4（群 B 批，ADVISOR-GUARDS.md §9——F32）：CJK 加权单源（provider/rate.mjs 叶子向无环）
 import { estimateText } from "../provider/rate.mjs"
 
@@ -30,11 +31,12 @@ const COMPACT_TRIGGER_RATIO = 0.8       // 压缩触发 = 判死线 × 0.8（既
 
 /** 评审上下文预算（纯函数——两档阈值可机测；provider 为 null 时退化默认规格）。
  *  基数 = **可用窗口 = 窗口 − 完成预留**（#975／用户 2026-10-06 裁定——预留坐在窗口里 ⇒
- *  先压缩、不许 provider 先拒：provider 口径 = 输入 + max_tokens ≤ 窗口；预留 = `outputReserve`）。 */
+ *  先压缩、不许 provider 先拒：provider 口径 = 输入 + max_tokens ≤ 窗口；预留 = `outputReserve`）。
+ *  派生走 `requestBudget`（模型窗口出口的同一次算式、同一处判据，`CONTEXT-COMPACTION.md` §2.2）：
+ *  并立第二套处置会让这条线在配置变化时与主链分叉。派生链没有无解格（`reserve` 已封顶在 `window − threshold` 以下），
+ *  `limit` 恒为正，评审面按正常预算判。 */
 export function advisorContextBudget(provider) {
-  const spec = providerSpec(provider)
-  const usable = usableWindow(spec.context, outputReserve(provider, spec))
-  const limit = Math.floor(usable * CONTEXT_LIMIT_RATIO)
+  const limit = Math.floor(requestBudget(provider).limit * CONTEXT_LIMIT_RATIO)
   return { limit, compactAt: Math.floor(limit * COMPACT_TRIGGER_RATIO) }
 }
 
@@ -176,24 +178,47 @@ export function timeoutTail(timeoutMs, rounds, toolCalls, producedText) {
 // them in lockstep.
 export const ADVISOR_THINKING_PLACEHOLDER = "\n[thinking…]\n"
 
+/** 结论锚点（闭集——`ADVISOR-CONVERGENCE.md` §4.4）：行首 `|`（结论表头行）· 行首 `VERDICT:`（判词行）·
+ *  宿主尾族前缀。宿主尾前缀表复用 `ADVISOR_INCOMPLETE_PREFIXES`（不另立第二份）。 */
+function isConclusionAnchor(line) {
+  if (line.startsWith("|")) return true
+  if (line.startsWith("VERDICT:")) return true
+  return ADVISOR_INCOMPLETE_PREFIXES.some(([, prefix]) => line.startsWith(prefix))
+}
+
 /**
- * Tool-call progress line summary delegates to the single source describeToolArgs
- * (../tool-args.mjs — B7 1a 上提核件单源；CLI `tui/tool-args.mjs` = 核件同名转口) — the same
- * function main-agent tool blocks and subagent blocks use. 2026-08-31: replaced the local
- * picker (action/path/pattern/command-only) so advisor progress lines show the quoted-path
- * forms everywhere else.
+ * 报告定形（`ADVISOR-CONVERGENCE.md` §4.4）：剥掉首个结论锚点之前的过程流水，报告自锚点起原文返回
+ * （去尾空白）；锚点就在首行或整篇无锚点 ⇒ 原样返回——没有可锚的结论就不猜切口。
+ * 锚点按行扫描、围栏内的行不参与、且只在块首行成立（首行或上一行为空行）。纯函数、零状态；
+ * 宿主在定形之后追加的文案不过这一关（只剥一次）。
+ * @param {string} report — 装配器合流后的报告正文
+ * @returns {string} 定形后的报告正文
  */
+export function stripProcessNarration(report) {
+  const text = String(report ?? "")
+  const lines = text.split("\n")
+  let fenced = false
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim().startsWith("```")) { fenced = !fenced; continue }
+    if (fenced || (i > 0 && lines[i - 1].trim() !== "")) continue
+    if (!isConclusionAnchor(lines[i])) continue
+    return i === 0 ? text : lines.slice(i).join("\n").trimEnd()
+  }
+  return text
+}
+
 /**
- * Render the ordered review timeline — thinking / tool progress / final text
- * interleaved EXACTLY as emitted, so the persisted record shows the review
- * process at its real positions. A summary appended at the end would lose the
- * order (the user-visible "no tool calls in the advisor record" gap). The
- * live "[thinking…]" placeholder is stripped (wait indicator, not content).
+ * Render the ordered review timeline and define the report: thinking / tool
+ * progress / final text are assembled in emission order, then
+ * `stripProcessNarration` drops everything before the first conclusion anchor,
+ * so the report handed to the digest and the tool receipt carries the
+ * conclusion face only (`ADVISOR-CONVERGENCE.md` §4.4). The live "[thinking…]"
+ * placeholder is stripped (wait indicator, not content).
  */
 export function renderTimeline(timeline, tail = "") {
   const body = timeline
     .map((b) => b.text.replaceAll(ADVISOR_THINKING_PLACEHOLDER, "").trim())
     .filter(Boolean)
     .join("\n\n")
-  return [body, tail].filter(Boolean).join("\n\n")
+  return stripProcessNarration([body, tail].filter(Boolean).join("\n\n"))
 }

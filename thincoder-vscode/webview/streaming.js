@@ -14,12 +14,12 @@ import { t } from "./i18n.js"
 import { newBlock, maybeScrollDown, maybeScrollActivity, escHtml } from "./ui.js"
 import { setLoading } from "./loading.js"
 import { renderStatusBar } from "./status-bar.js"
-import { ensureBlock, resetActivity, maybeScrollBlock } from "./activity.js"
+import { ensureBlock, resetActivity } from "./activity.js"
 import { traceSubOnce } from "./activity-diag.js"
 import { md } from "../node_modules/@thincoder/render-core/md.mjs"
 import { createStreamRenderer, attachCopyButtons } from "../node_modules/@thincoder/render-core/flow/stream.mjs"
-import { renderReasoning } from "../node_modules/@thincoder/render-core/flow/reasoning.mjs"
-import { renderSubagentChunk } from "../node_modules/@thincoder/render-core/subblocks/block.mjs"
+import { renderReasoning, reasoningSummaryText } from "../node_modules/@thincoder/render-core/flow/reasoning.mjs"
+import { renderSubagentChunk, applyFrameFollow } from "../node_modules/@thincoder/render-core/subblocks/block.mjs"
 
 export { attachCopyButtons }
 
@@ -28,34 +28,57 @@ export { attachCopyButtons }
 const renderer = createStreamRenderer({
   reasoning: () => (ctx.currentReasoning ? { el: ctx.currentReasoning, raw: ctx.currentReasoningRaw } : null),
   token: () => (ctx.currentBubble ? { el: ctx.currentBubble, raw: ctx.currentRaw } : null),
-  // #875：块级跟滚随自动跟随门（循环前门——`maybeScrollBlock` 全数随门；false ⇒ 零写）。
-  subScroll: (blocks) => { if (ctx._autoFollow === false) return; for (const block of blocks) maybeScrollBlock(block) },
+  // #875：块级跟滚随自动跟随门（循环前门——子块跟滚全数随门；false ⇒ 零写）。
+  // 帧尾复核 = 核 `applyFrameFollow`（先同步画出待绘正文、再逐块钉底）：正文由块侧帧合并换新，
+  // 钉底早于换文会把视口钳在旧高度（#2631）——单源 = docs/render-core/design/RENDER-CORE.md §3。
+  subScroll: (blocks) => { if (ctx._autoFollow === false) return; applyFrameFollow(blocks) },
   frameEnd: () => { maybeScrollDown(ctx); maybeScrollActivity(ctx) },
 })
 
-export function onReasoning(text) {
+/** 收束当前活动推理块摘要为「已思考 / 已规划下一步 · Ns」（幂等；无活推理块 ⇒ 空操作）。 */
+export function settleReasoning() {
+  const meta = ctx._reasoningMeta
+  if (!meta) return
+  ctx._reasoningMeta = null
+  if (meta.summary) {
+    const durationMs = Math.max(0, Date.now() - meta.startedAt)
+    meta.summary.textContent = reasoningSummaryText({ phase: meta.phase, durationMs }, { t })
+    meta.summary.dataset.settled = "true"
+  }
+  if (S._phase === "planning") {
+    S._phase = "thinking"
+    renderStatusBar()
+  }
+}
+
+export function onReasoning(text, rawPhase) {
   // Start a new block if tool results arrived, if there are tools in the current
-  // block, OR if content has already streamed into the current bubble. The last
-  // case closes the sub-turn boundary for machine-only pushbacks (advisor/verify
-  // guard `[System reminder]` + continue): the webview never sees that boundary,
-  // so "reasoning arriving after content" is the only reliable signal of a new
-  // provider turn. Within one stream reasoning ALWAYS precedes content, so a
-  // reasoning chunk after a content bubble can only be a fresh sub-turn.
-  if (ctx.hadToolResult || ctx.currentTools.length > 0 || ctx.currentBubble) {
+  // block, if content has already streamed into the current bubble, OR if the
+  // phase switched between Harness planning step ("planning") and normal thinking ("thinking").
+  const phase = rawPhase === "planning" ? "planning" : "thinking"
+  const phaseChanged = Boolean(ctx._reasoningMeta && ctx._reasoningMeta.phase !== phase)
+  if (ctx.hadToolResult || ctx.currentTools.length > 0 || ctx.currentBubble || phaseChanged) {
+    settleReasoning()
     ctx.currentBubble = null; ctx.currentBlock = null; ctx.currentReasoning = null; ctx.currentReasoningRaw = ""; ctx.hadToolResult = false
   }
   if (!ctx.currentBlock) newBlock(ctx)
   if (!ctx.currentReasoning) {
-    const { el, content } = renderReasoning()
+    const { el, content, summary } = renderReasoning({ phase }, { t })
     ctx.currentBlock.appendChild(el)
     ctx.currentReasoning = content
     ctx.currentReasoningRaw = ""
+    ctx._reasoningMeta = { summary, phase, startedAt: Date.now() }
+    if (phase === "planning" && S._phase !== "planning") {
+      S._phase = "planning"
+      renderStatusBar()
+    }
   }
   ctx.currentReasoningRaw += text
   renderer.markReasoning()
 }
 
 export function onToken(text) {
+  settleReasoning()
   // Start a new block if tool results arrived or if there are tools in the current block
   if (ctx.hadToolResult || ctx.currentTools.length > 0) { ctx.currentBubble = null; ctx.currentBlock = null; ctx.currentRaw = ""; ctx.hadToolResult = false }
   if (!ctx.currentBlock) newBlock(ctx)
@@ -71,7 +94,7 @@ export function onToken(text) {
 
 export function onTurnBreak() {
   // Explicit sub-turn boundary sent by the host when the agent loop pushes a
-  // machine-only reminder and `continue`s (advisor/verify/pending-task guards).
+  // machine-only reminder and `continue`s (advisor/verify guards).
   // The webview otherwise cannot see that boundary — no toolCall/toolResult
   // fires — so the onReasoning heuristic (reasoning-after-content) is the only
   // backup. This explicit reset covers BOTH thinking and non-thinking models.
@@ -79,6 +102,7 @@ export function onTurnBreak() {
   // bubble pointers with unrendered tail would silently drop the last rendered
   // chunk (same guard as finish()).
   renderer.flush()
+  settleReasoning()
   ctx.currentBubble = null
   ctx.currentBlock = null
   ctx.currentReasoning = null
@@ -143,6 +167,7 @@ export function finish(aborted) {
     try { ctx.currentBubble.innerHTML = md(ctx.currentRaw) + indicator } catch { ctx.currentBubble.textContent = ctx.currentRaw + " " + t("status.stopped") }
   }
   if (ctx.currentBubble) attachCopyButtons(ctx.currentBubble)
+  settleReasoning()
   ctx.currentBubble = null; ctx.currentBlock = null; ctx.currentTools = []; ctx.currentRaw = ""; ctx.currentReasoning = null; ctx.currentReasoningRaw = ""; ctx.hadToolResult = false
   ctx._toolRefs = {}
   S._currentTool = null

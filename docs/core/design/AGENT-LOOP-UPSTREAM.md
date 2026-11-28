@@ -1,12 +1,12 @@
 # 子代理上行通道（AGENT-LOOP-UPSTREAM）· 设计
 
 > 需求 = `docs/core/requirements/AGENT-LOOP.md`。
-> 最近先例：`AGENT-LOOP-SUBAGENT.md` 的 send 边界与 `AGENT-LOOP-ASYNC-POOL.md` 的交付轮。对齐 = 非阻塞、复用队列与回复通道。
+> 相邻设计档：`AGENT-LOOP-SUBAGENT.md` 的 send 边界与 `AGENT-LOOP-ASYNC-POOL.md` 的交付轮。对齐 = 非阻塞、复用队列与回复通道。
 > 勘察证据：已读 notify_parent、唤醒、零产出提醒和标识章节。相关 = ask/note、队列门和投递时点。
 
 ## 1. 通道
 
-notify_parent 是 depth>0 的子到父在飞通道。consult 和 depth-0 不装配。
+notify_parent 是 depth>0 异步子代理（`sync !== true`）的子到父在飞通道。depth-0、consult 及同步阻塞子代理（`sync === true`，含 `async: false` 与嵌套 spawn）不装配。
 
 子调用立即返回，继续不受影响的工作。父在交付窗读取；答复复用 subagent send。
 
@@ -30,11 +30,13 @@ spawn/escalate 的子代理在创建时写 _upstream = `{parent, label, sync}`�
 
 无答复到终态时，受影响部分不做并报告。已 settle/cancel 子代理的队列消息仍投递，并附真实状态注脚。
 
-同步子代理只能单向通知；父被阻塞时 send 不可达，后续用新任务书重派。
+同步子代理期间父侧阻塞在调用上，`send` 不可达，因此不装配 `notify_parent` 且执行器对 `sync === true` fail-closed 拒绝入队（不写 `_childUpstream`、不唤醒）；待裁/知会项直接以 `[上抛·待裁]` / `[上抛·知会]` 写入最终报告同步交回父侧，父侧裁决后按需重派。
 
 ## 4. 射程与门
 
 只有答案改变下一步且材料中查不到时才 ask。前提失效、要求冲突、授权边界和会作废既有工作的选择可问；命名、事实查询和求安心不可问。
+
+提示词面：父侧接到 ask 就要裁。不写「父侧不能批准行动」——那是把裁决权说没了。求安心仍不可问，那是通道射程，不是父侧没有裁决权。
 
 机械门：
 
@@ -42,7 +44,7 @@ spawn/escalate 的子代理在创建时写 _upstream = `{parent, label, sync}`�
 - message 非空且不超过 UPSTREAM_MSG_MAX。
 - 同一子代理未 drain 的 ask 至多一条。
 - 父队列不超过 UPSTREAM_QUEUE_MAX。
-- depth-0 或无上游明确报错。
+- depth-0、无上游或 `sync === true` 明确报错且不入队不唤醒。
 
 未 drain 是队列窗口，不声称能机判“已答复”。
 
@@ -53,6 +55,18 @@ spawn/escalate 的子代理在创建时写 _upstream = `{parent, label, sync}`�
 驱动面只在空闲交付轮轮首 drain；用户回合步边界不投子上行。回退面按当前不丢件路径处理。
 
 note 不唤醒，留到下一 settle/ask/timer 交付轮。
+
+投递物只在那一轮：drain 注入进 B 段，回合收尾即离场。域文本因此也只对投递到的那一个请求成立——存活期规则的单一来源是 `docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6「自动回合域文本」，本节只说它在 drain 上的落点。
+
+清格动作 = `clearUpstreamDomainIfEmpty(agent, delivered)`（`thincoder-core/agent/turn-domain-text.mjs`）：`delivered === 0` ⇒ 该格写 `null`，否则一格不动。
+
+三族共有的 `turn ≥ 1` 判据由同档 `clearTurnDomainIfEmpty(agent, turn)` 在同一个回合头先走（`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6）。
+
+只清不写，run 起点写的域文本因此两条写入路径不重叠；端 overlay 住另一格 `run-overlay`，不在本条射程内（`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」）。
+
+同一个模块也是消化与 timer 两族的清格面：三族共用 `turn ≥ 1` 那一条判据，上行族另有第一个请求的 drain 判据——一格的生死跟着投递物走，不按族各判一次。按族复制三份就会各修各的，而它们判的是同一件事。
+
+`delivered` 在 drain 这一侧是真投到的条数（回合头 `drainChildUpstream` 的返回值）。第一个请求上的域文本由起跑期写入，drain 只在它投 0 条时把那一格清掉；从第二个请求起它恒为 0，于是三族在同一个位置上同时收口（`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6）。
 
 ### 5.2 ask 唤醒
 

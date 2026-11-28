@@ -7,7 +7,7 @@
  * 贴图指引 ∕ 记忆句柄）。归核（同批 —— 核 `runAgent` → `prepareRun`）= 上下文注入组 ∕ 提示词装配 ∕
  * skills 清单 ∕ 输入推入 ∕ env ∕ peer ∕ time ∕ editor 注入 ∕ 主循环本体。
  * 核增补消费键（§2.5 A ∕ B + 裁定①）由调用方把本档写回的 `opts`（或摘取键）传核 `runAgent`：
- * `opts.injections` ∕ `opts.turnDomainText` ∕ `opts.distillSignal` ∕ `opts.toolDecorate`
+ * `opts.injections` ∕ `opts.turnDomainText` ∕ `opts.turnOverlayText` ∕ `opts.distillSignal` ∕ `opts.toolDecorate`
  * （B7 3b：规则尾块键已退役——尾块由核 `prepareRun` 自持）。
  */
 import { builtinTools } from "../tools.mjs"
@@ -25,6 +25,11 @@ import { setSlotEngDesignTokens, setSlotPlanMode } from "../extension/session-sl
 import { appendImagePointer, detectRestoredSession, applyMcpWarnings } from "./setup-reminders.mjs"
 import { memoryFor } from "../embed-config.mjs" // §2.6 表注处置（裁定①）：记忆 ∕ 索引句柄（W8 经动态 import——静态闭包零 sqlite）
 import { mergeFileRules } from "@thincoder/core/rules.mjs" // B7 3a：规则面全档核单源（端壳判据档退役）
+// 机读线两形态归一（CONTEXT-COMPACTION §1.1「槽与迁移」）：核 `applySession` 与本档共用同一实现。
+// 生效面如实：首轮 `agent.history` 还是普通字段（这一行给的是新数组），随后 `bindCarrierFace` 把访问器
+// 挂到面板载体上、载体内容来自上游 `activeLines`（已交出外层轮数组）；此后每次装配这一行经 setter
+// 就地回收，归一在载体上生效。装配面 `flattenHistory` 只认嵌套轮——不平就当场抛，不静默降级。
+import { normalizeMachineLine } from "@thincoder/core/context-push.mjs"
 import { composeTurnDomain } from "./turn-domains.mjs" // §2.5-A3：回合域文本组合单点（端 overlay）
 export { vscSubagentFace } from "./setup-tooltable.mjs" // 既有导出名零改（批 7 VSC-DEBT §3.3 缝）
 
@@ -52,17 +57,20 @@ export function buildTopLevelAgent() {
     // C — 会话级状态（单例收益本体——hydrate 槽 reconcile / destroy 重建回填）
     _tasks: [], _goal: null,
     _engDesignTokens: null, // 惰性建 Map（spawn-gate/advisor.mjs ??= 既有）
-     _pendingReminders: [], // A 复位 + restore 槽回填（resetRunState / applySlotSessionState——agent-state.mjs）
-     // 轮记录（#2395）：会话级、跨 run 存活，restore 槽回填（applySlotSessionState）；
-     // 与核 createAgent 同形——活动轮载体不跨进程恢复（异常轮不折叠）。
-     _turns: [], _turnLedger: null, _turnPending: null, _turnStartLen: null, _turnResponseEnd: null,
+     _pendingInject: [], // A 复位 + restore 槽回填（resetRunState / applySlotSessionState——agent-state.mjs）
+    // 注入三段（CONTEXT-COMPACTION §1.1）：A 固定格位 ∥ B 待发队 ∥ C 累积内容——三段都不落 `agent.history`。
+    _inject: [], _retained: [],
+    // 轮记录（#2395）：会话级、跨 run 存活，restore 槽回填（applySlotSessionState）；
+    // 与核 createAgent 同形——活动轮载体不跨进程恢复（异常轮不做跨轮清理）。
+    _turns: [], _turnLedger: null,
     // A — 回合级预算/守卫/计数器（resetRunState 每 runAgent 调用清零）
     _touchedFiles: [], _verifiedThisRun: false, _verifyPassed: undefined, _verifyRetries: 0,
     _honestReminderInjected: false, _pendingTimers: [], // _pendingTimers 例外：跨 run 存活（D-TW3——不再随 resetRunState 清）
-    _lastPromptTokens: null, _usageAtLen: null, _compressFailures: 0, _emptyRetries: 0,
-    _taskPushbacks: 0, _advisorRound: 0, _advisorSession: null, _lastAdvisorOutput: null,
+    _lastPromptTokens: null, _usageAt: null, _usageFixedBase: null, _compressFailures: 0, _emptyRetries: 0,
+    _turnsSinceTaskUpdate: 0, _taskStaleNudgeSent: false, _taskClosePushbacks: 0,
+    _advisorRound: 0, _advisorSession: null, _lastAdvisorOutput: null,
     _calledAdvisorThisRun: false, _mutatedThisRun: false,
-    _inAutoTurn: false, _sessionSignal: null, _runStartHistoryLen: 0, _lastCompressInfo: null,
+    _inAutoTurn: false, _sessionSignal: null, _runStartAt: { turn: 0, msg: 0 }, _lastCompressInfo: null,
     _lastEngState: false, // seeded false: a resumed engineering session re-notifies on turn 1 (CLI parity)
     // B — run 绑定（hydrateRun 每轮覆盖）
     _role: null, _provider: null, _planMode: false,
@@ -261,8 +269,14 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
 
   // 双线历史（SESSION.md §6.9）：顶层 = 持久双线（opts 传入）；子代理 = 丢即弃本地线（escalate 续跑回传）；老会话/首轮：机读线由人读线播种。
   const fullHistory = depth === 0 ? (opts.fullHistory ?? (opts.fullHistory = [])) : []
+  // 机读线按轮嵌套（CONTEXT-COMPACTION §1.1）：外层每个元素是一轮 `{ messages }`，共享的仍是同一个数组对象
+  // （端侧 `bindCarrierFace` 的别名与访问器挂它）。老会话/首轮：机读线由人读线播种——包成一个轮元素。
+  // 两形态归一（嵌套 ∥ 扁平）走核的单点：上游（`extension/panel-session.mjs` 的 `activeLines`）已交出
+  // 外层轮数组，这一道仍留住——其他调用面可能直接传扁平消息数组；装配面 `flattenHistory` 只认嵌套轮，
+  // 不平就当场抛。
+  if (depth === 0) opts.history = normalizeMachineLine(opts.history ?? [{ messages: [...fullHistory] }])
   const history = depth === 0
-    ? (opts.history ?? (opts.history = [...fullHistory]))
+    ? opts.history
     // Subagents default to throwaway local history, but a caller that wants to
     // CONTINUE a turn-cap-limited child (escalate resume) passes the previous run's
     // history back in — the conversation survives across runAgent calls.
@@ -300,15 +314,22 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
   }
 
   // ── 端 adapter 键（写回调用方 opts——先例 = opts.agent ∕ opts.history 写回）──────────────
-  // SESSION.md §6.11：resumed 载体 = 核字段 `agent._envResumed`（同条件——restore + 载入历史非空；
-  // 读即清 = 核 `pushEnvStateReminder`）；槽绑定 = 核字段 `agent._slot`（env 行 slot ∕ `read_history` 解析读点）。
-  if (restore && fullHistory.length > 0) agent._envResumed = true
+  // 槽绑定 = 核字段 `agent._slot`（`read_history` 解析读点）；会话头块（端名 · 模式 · 槽 · OS 与
+  // 工作目录 · 执行器身份 · 网页搜索面 · 相位 · 大纲）由核 `pushSessionHeadBlock` 在 `prepareRun` 里统一写，端侧不再各写一行。
   agent._slot = bind?.slot ?? null
   // R5 重启闸（端独有——extension-host 重载语义）：判真 ⇒ 置核消费位 `agent._processRestartPending`
-  // ——核 `prepareRun`（!resume 段）发句（句文本与序位 git → OS → restarted → outline 随核零变）。
+  // ——核 `prepareRun`（!resume 段）发句（一次性事件，走核 B 段待发队）。
   if (detectRestoredSession({ depth, resume, autoTurn, fullHistory })) agent._processRestartPending = true
-  // §2.5-A3：回合域文本 = 核基座 + 端 overlay（组合单点 = `./turn-domains.mjs`）——核推送点消费。
-  opts.turnDomainText = composeTurnDomain(opts.upstreamTurn === true, agent.config?.agent?.engineering === true, opts.timerTurn === true)
+  // §2.5-A3：回合域文本与端 overlay 分两键交给核（组合单点 = `./turn-domains.mjs`）：`turnDomainText` 与
+  // `turnOverlayText` 各写一格（两格机制 = 设计 `AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」）。
+  // 模式不进这个选择：域文本按批准档分版，不按工作模式分版。
+  // 写在调用方同一道门内：与核侧取基座的判据同一个谓词，用户回合两键都不写——
+  // 端不留一个算了却没人要的值，也不靠核侧丢弃来纠正。
+  if (opts.autoTurn === true || opts.upstreamTurn === true) {
+    const { domainText, overlayText } = composeTurnDomain(opts.upstreamTurn === true, opts.timerTurn === true)
+    opts.turnDomainText = domainText
+    opts.turnOverlayText = overlayText
+  }
   // 贴图指引（§2.3 件 1「贴图指针」行——adapter：核 `runAgent` 调用前对 input 串施用；非多模态 + 带图 ⇒ 抛错）。
   if (!resume && !autoTurn && Array.isArray(opts.images) && opts.images.length > 0) {
     const userMsg = { role: "user", content: input }

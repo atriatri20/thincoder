@@ -19,11 +19,11 @@ import {
 } from "../agent.mjs"
 import { runWithContinue, TURN_CAP_MARK } from "../agent/spawn-child.mjs"
 import { stripProviderPrefix } from "../model-ref.mjs"
-import { pushReal } from "../context.mjs"
+import { pushInject, pushRecord } from "../context.mjs"
 import { offloadToolResult } from "../agent/helpers.mjs"
 import { logEvent } from "../log.mjs"
 import { digestBudgetOver, persistOverflowReport, _digestOffloadDirForTest } from "./digest-budget.mjs"
-// 群 B 批 B5（AGENT-LOOP.md §6.14 D-DG4）：预算单源迁出（digest-budget.mjs）——原处 re-export 保测试
+// 群 B 批 B5（AGENT-LOOP.md §9 D-DG4）：预算单源迁出（digest-budget.mjs）——原处 re-export 保测试
 // 导入面零改（DIGEST_INJECT_BUDGET / _setDigestOffloadDirForTest）。
 export { DIGEST_INJECT_BUDGET, _setDigestOffloadDirForTest } from "./digest-budget.mjs"
 import {
@@ -366,7 +366,7 @@ export async function runChildPipeline(child, input, childOpts, childRunOpts, { 
 }
 
 // ─── BATCH-3-STRUCTURE F-2：digest 注入批量预算（2026-09-09）───
-// AGENT-LOOP.md §6.14 D-DG1（群 B 批 B5）：常量 / 判超 / 记账 / 落盘四处合一入 digest-budget.mjs 叶子模块
+// AGENT-LOOP.md §9 D-DG1（群 B 批 B5）：常量 / 判超 / 记账 / 落盘四处合一入 digest-budget.mjs 叶子模块
 // （四族共享单源——D2）；本文件保留 re-export（顶部）与经本入口的三族注入器接线。
 
 /**
@@ -384,12 +384,12 @@ export async function injectAsyncResult(agent, entry) {
   // 批 browser-async-fix：后台浏览器动作族（role="browser"）同式单列（摘要文法 = ack 族同源）。
   if (entry.role === "browser") return injectBrowserResult(agent, entry)
   const body = entry.error ?? entry.report ?? "(no report)"
-  // F-2（BATCH-3-STRUCTURE）+ AGENT-LOOP.md §6.14 D-DG2（群 B 批 B5）：注入前查轮累计（单源）——超限条目不
+  // F-2（BATCH-3-STRUCTURE）+ AGENT-LOOP.md §9 D-DG2（群 B 批 B5）：注入前查轮累计（单源）——超限条目不
   // inline 全文，改清单行（全文经 persistOverflowReport 落盘——path 随行）。首条豁免
   // （used===0 不判超）。
   const raw = String(body)
   const over = digestBudgetOver(agent, raw.length)
-  // TIMEOUT-DIGEST.md §2.2：轮累计超预算 ⇒ 清单行（正文不进请求体）；否则无条件落盘——`force` 跳过
+  // TIMEOUT-DIGEST.md §2：轮累计超预算 ⇒ 清单行（正文不进请求体）；否则无条件落盘——`force` 跳过
   // 长度门（≤64K 的报告也上盘，父回合丢了还能按路径回读）；渲染二分全在 offloadToolResult。
   const preview = (over && await persistOverflowReport(raw, { tag: `async-subagent-${entry.id}` }))
     || await offloadToolResult(raw, `async-subagent-${entry.id}`, _digestOffloadDirForTest(), { force: true })
@@ -410,11 +410,14 @@ export async function injectAsyncResult(agent, entry) {
   } else {
     label = `[System reminder: async subagent #${entry.id} (${entry.role}) finished]\n${escapeXml(preview)}`
   }
-  pushReal(agent, {
+  const msg = {
     role: "user",
     content: label,
-  })
-  // #949：评审族投递水印落点（响应表取件下界 = 投递刻下标；非评审族零写）。
+  }
+  // B 段：一次性投递走待发队，持久写入只落人读线（机读线零触）。
+  pushInject(agent, msg)
+  pushRecord(agent, msg)
+  // #949：评审族投递水印落点（响应表取件下界 = 投递刻线尾位置；非评审族零写）。
   if (entry.role === "advisor") noteReviewDelivered(agent, entry.run)
   // §6.9 D-SD5 终态墓碑：本函数是全部自动注入路径的共享形态（回合尾 collect + 挂起
   // digest 首行注入）——注入即消费（墓碑落注入时点——依赖满足判据不随销账后移）——容器侧：

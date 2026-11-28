@@ -39,17 +39,34 @@ export function clearCursor(state) {
   return hit ? { ...state, blocks: next } : state
 }
 
-/** `ev:reasoning`——推理块增量（R3c · D19 · `docs/desktop/design/IPC.md` §1 该行）：续写判据 = **尾块 `kind === "reasoning"`**（与正文同形）；
- *  否则起新推理块；键门同 `onToken`（非活动会话零落）。
- *  **思考耗时统计（美化形大改批 · 2026-10-04）**：新块携 `startedAt`（`reduce` 帧时刻）——视图耗时 =
- *  下一块 `startedAt` − 本块（`views/chat-tree.mjs` 投影；尾块在途 ⇒ 无值 ⇒ 摘要恒「思考中」口径不变）。 */
+/** 推理块收束：将尚未定格耗时的 live 推理块写入 `durationMs`；无命中 ⇒ 原引用（零通知）。 */
+export function settleReasoning(state, now = Date.now()) {
+  const list = Array.isArray(state.blocks) ? state.blocks : []
+  let hit = false
+  const next = list.map((block) => {
+    if (block?.kind !== "reasoning" || typeof block.startedAt !== "number" || typeof block.durationMs === "number") return block
+    hit = true
+    return { ...block, durationMs: Math.max(0, now - block.startedAt) }
+  })
+  return hit ? { ...state, blocks: next } : state
+}
+
+/** `ev:reasoning`——推理块增量（R3c · D19 · `docs/desktop/design/IPC.md` §1 该行）：续写判据 = **尾块 `kind === "reasoning"` 且 `phase` 相同**；
+ *  `phase` 只来自核显式标记（`"planning"` = Harness 独立规划步，其余一律 `"thinking"`）；相位切换时先收束旧块再起新块；
+ *  键门同 `onToken`（非活动会话零落）。**思考耗时统计（fork · 2026-10-04）**：新块携 `startedAt`——视图耗时 =
+ *  下一块 `startedAt` − 本块；`settleReasoning` 冻结 `durationMs`（上游 0.11.3 同刻度——两读数并存零冲突）。 */
 export function onReasoning(state, ev, now = Date.now()) {
   if (!forActive(state, ev)) return state
   const text = typeof ev.text === "string" ? ev.text : ""
   if (text === "") return state
+  const phase = ev.phase === "planning" ? "planning" : "thinking"
   const blocks = state.blocks ?? []
   const tail = blocks[blocks.length - 1]
-  if (!tail || tail.kind !== "reasoning") return appendBlock(state, { kind: "reasoning", id: `${LIVE_ID}${blocks.length}`, text, startedAt: now })
+  if (!tail || tail.kind !== "reasoning" || (tail.phase ?? "thinking") !== phase) {
+    const settled = settleReasoning(state, now)
+    const nextBlocks = settled.blocks ?? []
+    return appendBlock(settled, { kind: "reasoning", id: `${LIVE_ID}${nextBlocks.length}`, text, phase, startedAt: now })
+  }
   const head = typeof tail.text === "string" ? tail.text : ""
   return { ...state, blocks: [...blocks.slice(0, -1), { ...tail, text: head + text }] }
 }
@@ -60,13 +77,13 @@ export function onToken(state, ev, now = Date.now()) {
   if (!forActive(state, ev)) return state
   const text = typeof ev.text === "string" ? ev.text : ""
   if (text === "") return state
-  const blocks = state.blocks ?? []
+  const settled = settleReasoning(state, now)
+  const blocks = settled.blocks ?? []
   const tail = blocks[blocks.length - 1]
   if (tail && tail.kind === "assistant" && tail.streaming === true) {
-    return { ...state, blocks: [...blocks.slice(0, -1), { ...tail, text: tail.text + text }] }
+    return { ...settled, blocks: [...blocks.slice(0, -1), { ...tail, text: tail.text + text }] }
   }
-  // `startedAt` 同 `onReasoning`（思考耗时统计 · 2026-10-04）：助手首块时刻 = 前序推理块耗时的右端点。
-  return appendBlock(state, { kind: "assistant", id: `${LIVE_ID}${blocks.length}`, text, streaming: true, startedAt: now })
+  return appendBlock(settled, { kind: "assistant", id: `${LIVE_ID}${blocks.length}`, text, streaming: true, startedAt: now }) // fork · 思考耗时端点
 }
 
 /** `ev:tool-call`——工具块入（活块形：`{kind,id,name,argsSummary,status,startedAt}`）；**段界游标清点**（#459 ② 族：入场 ⇒ 前序
@@ -78,7 +95,7 @@ export function onToolCall(state, ev, now) {
   const block = { kind: "tool", id: ev.id, name: ev.name, argsSummary: ev.argsSummary, status: "running", startedAt: now }
   if (typeof ev.round === "number" && Number.isFinite(ev.round) && ev.round > 0) block.round = ev.round
   if (typeof ev.model === "string" && ev.model !== "") block.model = ev.model
-  return appendBlock(clearCursor(state), block)
+  return appendBlock(clearCursor(settleReasoning(state, now)), block)
 }
 
 /** `ev:tool-output`——结果文本累积入该工具块 `result`（无匹配块 ⇒ 零写）。

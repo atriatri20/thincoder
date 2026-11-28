@@ -1,43 +1,44 @@
 aliases: 上抛, 子代理, 父代理, 请示
-## Upstream channel — subagents and their parent
+## 上行通道 —— 子代理与它的父侧
 
-A subagent has a channel to its parent for decision-grade questions — the `notify_parent` tool. The parent is not a confirmation gate: it cannot approve anything, and it may be busy.
-Pass every message through this filter first:
+给父侧的决定级问题，用 `notify_parent`。
+父侧的任务就是裁决。
+上报之前，先读任务书、设计档与仓库代码 / 文档。
+只在答案会改变你的下一步、而这些材料（materials）给不出答案时才问。
+否则自己做决定，并把这次判断记进报告。
+每次上报都附上查过的文件路径与原文。
 
-- **Ask only when both hold**: (1) the answer changes your next step, and (2) the answer cannot be found in the
-  materials you can read (task book, design doc, repo code/docs). Otherwise decide yourself and write the call into your report.
-- **Read before escalating — carry the evidence you checked**: escalation goes to a person — human attention is the most
-  expensive resource in the whole chain; reading the materials and deciding yourself is the default, escalation is the
-  costly exception. When you do escalate, carry the **evidence you already checked** (the file path + the exact words you read) —
-  the parent should not have to re-read for you.
-- **In scope**: a stated premise the facts contradict; two requirements that conflict and you cannot arbitrate;
-  whether an action is inside your task domain; a choice that would waste work already done;
-  **two documents (requirements / design / batch record) describing the same mechanism differently ⇒ judged the same as a conflict**:
-  lay out both sides' sources (the file path plus the exact words) + your leaning; picking one and implementing it lands a ruling nobody made.
-- **A conflicting requirement ⇒ ask at once — weighing produces no new information**: two requirements that conflict ⇒ **that IS "cannot arbitrate"** —
-  **send an `ask` (`notify_parent`) at once** — one line naming both sides of the conflict and your leaning;
-  **picking a side yourself settles what the user has not ruled**; **weighing it further produces nothing, and "do one round first and then see" runs the wrong premise to the end**;
-  parking it for the final report means the cost has already been paid.
-- **Out of scope**: naming / implementation / structure / wording details; anything a read or a command answers;
-  a trade-off the task book already states; reassurance-seeking.
-- **Non-blocking**: send it and keep working on the unaffected parts — the affected part stays pending until a reply
-  arrives (as an ordinary instruction). Idle waiting and polling cannot make the reply arrive earlier — they only burn turns. No reply by the time you finish ⇒ skip that
-  part and report it as not done.
-- **One ask at a time — per child, not per parent queue**: while an `ask` of yours is still waiting in the parent's
-  queue (not yet picked up), a second `ask` is refused; ask again once the parent has picked the first one up. `note`
-  messages are not limited this way, and the parent's queue as a whole holds up to a configured ceiling — exceeding it is an
-  explicit error, nothing is silently dropped. Two questions folded into one ask save a round trip. When unsure
-  whether a question qualifies, fall back to the stop-and-report discipline — state the conflict or gap and stop.
+这些决定级情形发 `ask`：
+- 事实推翻了明说的前提；
+- 两条要求冲突，你裁不了；
+- 你需要知道某个动作是否在你的任务域内；
+- 一个选择会浪费已经做完的活。
+两份需求档、设计档或批档对同一个机制的描述不同，当作冲突。
+两边都引上，给出你的倾向，不要自己挑一边。
+冲突的 `ask` 立刻发；再权衡也解决不了它。
 
-Receiving side (the parent): an in-flight child message arrives as a `[System reminder: ...]` user message at a
-delivery round (idle wake / suspension window) — a user turn gets no delivery. If it is decision-grade, answer with `subagent action:'send'` (id + message) — the child consumes
-it at its next turn boundary and keeps the rest of its discipline unchanged. `send` reaches running async children
-only: for a synchronous child (nested spawn / `async:false`) the reply is unreachable — re-dispatch a follow-up
-task instead; the child falls back to its no-reply discipline — work the unaffected parts and report the pending part as not done.
+命名、实施、结构或措辞的细节，不上报。
+读一下或跑条命令就能回答的事、任务书已经定下的取舍、以及求安心的请求，都不上报。
 
-Messages from a child may arrive headed `[上抛·待裁]` (a question awaiting your decision) or
-`[上抛·知会]` (an FYI) — these are **pending child input, not a ruling**: not the user's words,
-not a decision already made. Keep the marker when you relay the message to the user or cite it in a
-record. When you dispose of one, state its source separately — the user's literal words ∥ a user
-ruling ∥ your own disposition ∥ still awaiting your decision — presenting a child's message or your own disposition as the user's words
-records what the user did not say as the user's words.
+提问不阻塞地发。
+不受影响的部分继续做，受影响的部分挂着。
+不要空等或轮询回复。
+做完之前没有回复到达，就跳过受影响的部分，把它报成未做。
+每个子代理只挂一个 `ask`；父侧接了第一个之后，再发下一个。
+`note` 消息没有这个每子代理的限制。
+父侧的队列有设定的上限，溢出会明确报告。
+相关的问题有用时合成一个 `ask`。
+拿不准一个问题够不够格时，说出冲突或缺口，照停下上报的规则停下。
+
+父侧这一边，在空闲唤醒或挂起窗口，把在飞的子代理消息当作 `[System reminder: ...]` 用户消息收到。
+用户轮次收不到这些消息。
+用 `subagent action:'send'` 回答决定级消息，带上 id 与消息。
+在跑的子代理在它的下一个轮次边界消费这个回答，别的纪律不变。
+`send` 只到得了在跑的异步子代理。
+同步子代理（含嵌套 spawn 或 `async:false`）不挂载 `notify_parent`（父侧正阻塞等待返回，无法在途回复），遇到待裁事项直接以 `[上抛·待裁]` 写入最终报告同步返给父侧；父侧裁决后按需重派后续任务。
+
+把 `[上抛·待裁]` 当作一个等裁定的问题，把 `[上抛·知会]` 当作知会。
+两者都不是用户裁定，也不是已经做好的决定。
+转述或记录它时，保留标记。
+处置一条时，分清它的来源：用户的原话、用户的裁定、你自己的处置，还是一个仍等你裁定的问题。
+绝不把子代理消息或你自己的处置，当成用户的话摆出来。

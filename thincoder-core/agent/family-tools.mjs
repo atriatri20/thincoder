@@ -6,9 +6,9 @@
  * （消灭「同一角色矩阵两份实现」= 本批缺陷的类根因）；端差（VSC 装饰链 / settings 追加 /
  * consult 池来源）经 `decorate` 注入——**不传 = 核默认形态**（CLI = 迁出前逐字）。
  *
- * 返回 = 家族段数组（**非**工程模式：`[task, plan, timer, ...depth 家族 / 角色段]`；工程模式：
- * 固定段 = `[timer]`——plan 不入表（FR31 ① / KD8）· task 不入表（F10——工程模式机械停用，
- * 同 KD8 卸载处置））——**不含** `agent.tools`
+ * 返回 = 家族段数组（**非**工程模式：`[task, plan, timer, knowledge, ...depth 家族 / 角色段]`；
+ * 工程模式：`[timer, knowledge, ...depth 家族 / 角色段]`——plan 与 task 都不入表，两个深度同结论
+ * （plan：FR31 ① / KD8；task 的理由见 `docs/core/design/TOOLS.md` §1「装配」））——**不含** `agent.tools`
  * 展开与 `extraTools`（调用点各自展开：核 `agent/setup.mjs` 两段式）。
  *
  * 登记册**动态**载入：`agent-tools.mjs` 静态图经 consult/subagent 族可达核 agent 栈
@@ -25,10 +25,11 @@ export async function assembleFamilyTools({
   engineering = false,   // boolean  depth-0 role enum 注入用（工程模式）
   consultModels = [],    // array    consult 池（[] ⇒ consult 工具不注册）
   batchDoc = null,       // string   批次档绑定路径（eng 角色恒挂 ∥ 普通面 coder 携绑定挂——batchTool 绑定）
+  sync = false,          // boolean  同步阻塞子代理（async:false / 嵌套）不挂 notify_parent（父阻塞不可答）
   decorate = null,       // object   端差面：{ subagent?, consultStart?, consultStop?, settings? }
 } = {}) {
   // CORE-UNIFICATION TOOLS #83：consult 家族随统一登记册自 `../agent-tools.mjs` 取用（单一来源）
-  const { planTool, subagentTool, taskTool, skillTool, goalTool, verifyTool, recentChangesTool, timerTool, advisorTool, engTool, readHistoryTool, contextTool, batchTool, manifestTool, manifestReadTool, consultStartTool, consultStopTool, parentChannelTool, docCheckTool, docGraphTool, docGraphReadTool } = await import("../agent-tools.mjs")
+  const { planTool, subagentTool, stepTool, stepReadTool, taskTool, skillTool, goalTool, verifyTool, recentChangesTool, timerTool, advisorTool, engTool, readHistoryTool, contextTool, batchTool, manifestTool, manifestReadTool, consultStartTool, consultStopTool, parentChannelTool, docCheckTool, docGraphTool, docGraphReadTool } = await import("../agent-tools.mjs")
   // 台账统一入口（2026-10-05 统一入口批——台账 #923）：全量变体 = depth-0 段 ∥ 只读变体 = 全部
   // depth>0 段。动态 import——ledger 链静态达 node:sqlite（W8 契约②）；两变体同名单对象、schema 窄化。
   const { ledgerTool, ledgerReadTool } = await import("../ledger.mjs")
@@ -59,7 +60,7 @@ export async function assembleFamilyTools({
         suffix: " In engineering mode, use role='eng-coder' for implementation (coder is disabled) and role='eng-designer' for writing the requirements/design documents." + testerSuffix,
       }
     : {
-        enum: ["explore", "plan", "coder", "tester"],
+        enum: ["explore", "coder", "tester"],
         description: "The sub-agent role — see the tool description for the role capability matrix. Exact spelling required.",
         suffix: testerSuffix,
       }
@@ -131,8 +132,8 @@ export async function assembleFamilyTools({
           ...subagentTool,
           name: "subagent",
           description: designer
-            ? "Spawn a read-only `explore` sub-agent to SURVEY the current state for the design: it reads code / docs / existing designs and reports evidence with file:line. BLOCKING ONLY (no async) and action:'spawn' ONLY — the survey channel is read-only; escalate/status/cancel/panel/consume-design/observe/send are not available. Survey budget: ≤6 explore spawns per batch — the main agent's survey result is reference only; do your own. The spawn carries the five task-book parameters (four core: goal / knownFacts / acceptance / reportFormat + `scope`); a task-only spawn is refused."
-            : "Spawn a read-only `explore` sub-agent to AUDIT your delivery against the design: it compares the delivered code with the design for divergence — partially implemented acceptance criteria, silent simplifications, doc drift, changes outside the approved file list. BLOCKING ONLY (no async — the audit report decides your next protocol step). action:'spawn' ONLY — the audit channel is a read-only spawn; escalate/status/cancel/panel/consume-design/observe/send are not available. The audit context is appended MECHANICALLY — the batch record path (its §2 is the delivery's task book, read it before judging) plus the files you actually touched; never hand the audit a self-written file list (a self-report could omit exactly the out-of-scope file it must catch). The spawn carries the five task-book parameters (four core: goal / knownFacts / acceptance / reportFormat + `scope`); a task-only spawn is refused.",
+            ? "Spawn a read-only `explore` sub-agent to SURVEY the current state for the design: it reads code / docs / existing designs and reports evidence with file:line. BLOCKING ONLY (no async) and action:'spawn' ONLY — the survey channel is read-only; escalate/status/cancel/panel/consume-design/observe/send are not available. Survey budget: ≤6 explore spawns per batch — the main agent's survey result is reference only; do your own. Requires `goal` and `scope` (`knownFacts` / `acceptance` / `reportFormat` / `thoroughness` optional); a task-only spawn is refused."
+            : "Spawn a read-only `explore` sub-agent to AUDIT your delivery against the design: it compares the delivered code with the design for divergence — partially implemented acceptance criteria, silent simplifications, doc drift, changes outside the approved file list. BLOCKING ONLY (no async — the audit report decides your next protocol step). action:'spawn' ONLY — the audit channel is a read-only spawn; escalate/status/cancel/panel/consume-design/observe/send are not available. The audit context is appended MECHANICALLY — the batch record path (its §2 is the delivery's task book, read it before judging) plus the files you actually touched; never hand the audit a self-written file list (a self-report could omit exactly the out-of-scope file it must catch). Requires `goal` and `scope` (`knownFacts` / `acceptance` / `reportFormat` / `thoroughness` optional); a task-only spawn is refused.",
           parameters: { ...subagentTool.parameters, properties: props },
           // `async` 不在本变体 schema 里（`delete props.async`）= 这条通道**没有异步选项**。`async` 必填化后
           // 由变体自己声明固定值（同步），而不是给模型留一个缺省——缺省就是替调用方拿主意，同步才是本通道的契约。
@@ -155,9 +156,12 @@ export async function assembleFamilyTools({
   // （三动作、无 `scan`：子代理段的台账是只读变体，扫由父侧做——D-DT1）。五段各写一遍字面就是五份会各自漂的
   // 单子（D-DT4）；并成一段又会抹掉各段真实差异。depth-0 段不展开本组：那边挂的是全量 `docGraphTool` + `docCheckTool`。
   const docTools = [docCheckTool, docGraphReadTool]
+  // 同步阻塞子代理（sync=true）期间父代理被 await 阻塞无法响应 send，不挂载 notify_parent
+  // （避免子代理白耗一轮发 ask 并污染 _childUpstream 触发幽灵唤醒）；待裁项随最终报告同步返回。
+  const upstreamTools = sync ? [] : [parentChannelTool]
 
   const depthOnly = depth === 0
-    ? [decorate?.subagent ?? filteredSubagent, skillTool, goalTool, engTool, verifyTool, recentChangesTool, readHistoryTool, contextTool, advisorTool, batchTool(null),
+    ? [decorate?.subagent ?? filteredSubagent, engineering ? stepReadTool : stepTool, skillTool, goalTool, engTool, verifyTool, recentChangesTool, readHistoryTool, contextTool, advisorTool, batchTool(null),
       ...consultTools,
       // 台账全量变体（五 action——仅主 agent 装配；fail-closed：子代理段只挂读变体 = 写面机械不可达）
       ledgerTool,
@@ -203,22 +207,21 @@ export async function assembleFamilyTools({
     // 团队台账只读变体（team-ledger 批）同律。
     // manifest 只读变体（MANIFEST.md §2.10.1 · 2026-10-22 · 台账 #1738）：同名 `manifest`、action 枚举只剩 `read`；
     // 与上两条只读先例同律挂在全部 depth>0 角色段（全量变体仅 depth-0——两变体互斥装配，同名不塌缩）。
-    : engChildRole === "eng-coder" ? [parentChannelTool, ledgerReadTool, teamLedgerReadTool, manifestReadTool, advisorTool, verifyTool, batchTool(batchDoc, { role: "eng-coder" }), ...docTools,
+    : engChildRole === "eng-coder" ? [...upstreamTools, ledgerReadTool, teamLedgerReadTool, manifestReadTool, advisorTool, verifyTool, batchTool(batchDoc, { role: "eng-coder" }), ...docTools,
       ...(engChildSubagent ? [engChildSubagent] : [])]
-    : engChildRole === "eng-designer" ? [parentChannelTool, ledgerReadTool, teamLedgerReadTool, manifestReadTool, batchTool(batchDoc, { role: "eng-designer" }), ...docTools,
+    : engChildRole === "eng-designer" ? [...upstreamTools, ledgerReadTool, teamLedgerReadTool, manifestReadTool, batchTool(batchDoc, { role: "eng-designer" }), ...docTools,
       ...(engChildSubagent ? [engChildSubagent] : [])]
-    : role === "coder" ? [parentChannelTool, ledgerReadTool, teamLedgerReadTool, manifestReadTool, verifyTool, advisorTool, ...docTools, ...(batchDoc ? [batchTool(batchDoc, { role: "coder" })] : [])]
+    : role === "coder" ? [...upstreamTools, ledgerReadTool, teamLedgerReadTool, manifestReadTool, verifyTool, advisorTool, ...docTools, ...(batchDoc ? [batchTool(batchDoc, { role: "coder" })] : [])]
     : role === "consult" ? [recentChangesTool, ledgerReadTool, teamLedgerReadTool, manifestReadTool, ...docTools]
-    : [parentChannelTool, ledgerReadTool, teamLedgerReadTool, manifestReadTool, ...docTools]
+    : [...upstreamTools, ledgerReadTool, teamLedgerReadTool, manifestReadTool, ...docTools]
 
-  // 固定段（装配序 = agent.tools → 固定段 → 家族段 → extraTools）：timer 全模式全深度；
-  // plan 随模式位——ENG-PLAN-EXCLUSION（FR31 ① · KD8 卸载而非「注册 + 报错」· KD11 全深度两端）；
-  // task 随模式位——F10（task 工程模式机械停用；同 KD8 处置：**不入表**——模型不可见、零 token 税；
-  // execute 层另有机械拒兜底，见 `agent-tools/task.mjs`）。
-  // 工程模式固定段 = plan / task 皆**不入表**；普通模式固定段逐字不变（FR31 边界 / F10 边界）。
-  // 判据 = 单一模式位 `engineering`（不带深度分支——子代理面随同排除，role enum
-  // `subagentRoles` + spawn 门 / task execute 门已同向）。
-  return engineering
-    ? [timerTool, knowledgeTool, ...depthOnly]
-    : [taskTool, planTool, timerTool, knowledgeTool, ...depthOnly]
+  // 固定段（装配序 = agent.tools → 固定段 → 家族段 → extraTools）：timer ∥ knowledge 全模式全深度；
+  // plan 只进普通模式——ENG-PLAN-EXCLUSION（FR31 ① · KD8 卸载而非「注册 + 报错」· KD11 全深度两端）；
+  // task 只进普通模式，工程模式不装配——理由见 `docs/core/design/TOOLS.md` §1「装配」。
+  // 普通模式固定段逐字不变（FR31 边界）。
+  // task 的门只在装配面这一处（`agent-tools/task.mjs` 的 `execute` 不再另判模式）。
+  if (engineering) {
+    return [timerTool, knowledgeTool, ...depthOnly]
+  }
+  return [taskTool, planTool, timerTool, knowledgeTool, ...depthOnly]
 }

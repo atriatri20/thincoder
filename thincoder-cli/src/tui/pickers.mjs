@@ -9,7 +9,7 @@ import { createModelPicker } from "./model-picker.mjs"
  *  通用绑定（showPicker/closePicker/renderPickerLines）再行装配——index.mjs 消费面不变。
  *  单一 Promise API：showPicker(title, entries, { defaultIndex }) → Promise<entry|null>。
  *  picker 栈：state.pickerStack，state.picker 始终指向栈顶（layout/render/key-handler 都只读 state.picker）。
- *  删除类二次确认件：confirmDelete（TUI-COMMANDS.md §5.4 单源——形态同 cmd-clear / cmd-new 先例）。
+ *  删除类二次确认件：confirmDelete（`docs/cli/design/TUI-COMMANDS.md` §4「删除确认」单源——形态同 cmd-clear / cmd-new 先例）。
  *  选中即关闭（Enter = resolve + pop）；Esc = pop 当前层并 resolve(null)。菜单循环由调用方 while 重开。 */
 export function createPickers(ctx) {
   const { agent, state, render, ansi, C, pushLine, persistRaw, askQuestion, maskKey, onModalClose = null } = ctx
@@ -56,6 +56,7 @@ export function createPickers(ctx) {
       const itemCount = entries.filter((e) => e.type === "item").length
       // No selectable items — resolve immediately instead of showing an empty picker
       if (itemCount === 0) { resolve(null); return }
+      if (state.search) state.search = null // 独占口径（TUI.md §3、#34 裁定）：picker 真正开户前收搜索面（校验失败 / 零条目早退不收面、不重绘）
       const index = Math.max(0, Math.min(defaultIndex, Math.max(0, itemCount - 1)))
       state.picker = { title, entries, lines: [], index, scroll: 0, selectedLine: 0, filter: "", resolve }
       state.pickerStack.push(state.picker)
@@ -109,7 +110,7 @@ export function createPickers(ctx) {
 
   function renderPickerLines() { rebuildLines() }
 
-  /** 删除类入口二次确认件（单源——TUI-COMMANDS.md §5.4）：形态 = 既有二次确认 picker
+  /** 删除类入口二次确认件（单源——`docs/cli/design/TUI-COMMANDS.md` §4「删除确认」）：形态 = 既有二次确认 picker
    *  （与 cmd-clear.mjs · cmd-new.mjs 先例逐字同形，禁新造模态）。
    *  defaultIndex 恒指 Cancel（反误触——直接 Enter 不会删除）；Esc / Cancel ⇒ false
    *  ⇒ 调用方零动作（取消先于落盘发生）。入口 ctx 缺此绑定 ⇒ 调用方报错（fail-closed）。 */

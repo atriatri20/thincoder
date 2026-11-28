@@ -8,18 +8,17 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 // 只读变体的描述取值面（§6.29 ①「描述」行：档名 → `DESC` → `loadToolDoc`，档定义期读一次）
 import { DESC } from "../tools/shared.mjs"
+import { setInject } from "../context-push.mjs"
 export { offloadToolResult, cleanupOldToolResults, TMP_RETENTION_MS } from "./offload.mjs"
 
 /** Single source for the AUTO-mode reminder (was duplicated in agent.mjs +
  *  setup.mjs — consult P2, 2026-08-30). */
 export const AUTO_REMINDER = "[System reminder: AUTO mode is active — all tool calls are automatically approved without asking.]"
 
-/** Inject the AUTO reminder once per history (both call sites used the same
- *  literal + guard — consolidated here). */
+/** AUTO 行的载体 = A 段的 `mode` 格（§1.1 格位表）：写即覆盖，不再靠扫线按内容相等去重。
+ *  AUTO 关掉时写 `null` 清掉那一格——状态格留着一行「AUTO 已开」就是不实的一句话。 */
 export function ensureAutoReminder(agent) {
-  if (agent.autoApprove && !agent.history.some((m) => m.content === AUTO_REMINDER)) {
-    agent.history.push({ role: "user", content: AUTO_REMINDER })
-  }
+  setInject(agent, "mode", agent.autoApprove ? AUTO_REMINDER : null)
 }
 
 export const DEFAULT_MAX_TURNS = 200
@@ -405,12 +404,16 @@ export function deriveReadonlyTools(tools, isReadonly) {
   return out
 }
 
-/** Depth>0 tool exclusions — subagents never get the interactive main-session tools (`question`:
- *  no user to ask; `ssh`: the credential window is a user-facing event AND the session pool
- *  belongs to the main session — no UI at depth>0 and no session to hand back; the routing
- *  guidance already lives in every persona file). Single source for the repo: the shell-side
- *  depth>0 filter consumes this set (design = TOOLS.md §6.16 / D-TO11 + §6.22). */
-export const SUBAGENT_TOOL_EXCLUSIONS = new Set(["question", "ssh"])
+/** Depth>0 tool exclusions — subagents never get the interactive main-session tool `question`
+ *  (no user to ask at depth>0; its schema-only face would just hang a child with nobody to ask).
+ *  `ssh` is NO LONGER here: a child builds its own `_sshSessions` pool (lazily, `ssh-session.mjs`),
+ *  so it cannot squeeze the main session's 4 slots; the password-credential window already returns a
+ *  readable error when no UI exists (`ssh-vault.mjs` §6.22 ⑧), so a child on a password host fails
+ *  loudly instead of hanging; and the child's pool is drained when the child settles
+ *  (`discardSshSessions`) — a child's remote sessions must never outlive the child.
+ *  Single source for the repo: the shell-side depth>0 filter consumes this set
+ *  (design = TOOLS.md §6.4 轮次收尾与子代理上抛 + §6.1 池帽). */
+export const SUBAGENT_TOOL_EXCLUSIONS = new Set(["question"])
 
 /** Apply the depth>0 exclusion set — always returns a NEW array (parent table untouched).
  *  #9（TOOLS.md §6.19）：`bash` 的 `async` 参仅 depth-0——子代副本删参（照 `family-tools.mjs` 的 `engChildSubagent`
@@ -458,71 +461,17 @@ export async function loadProjectInstructions(cwd) {
   )
 }
 
-// Engineering mode reminders + auto-turn digest domain + mode injector
-// （2026-09-05 module-split：自 agent.mjs 迁入——agent.mjs 530 > 500 硬限——agent.mjs
-// re-export 保 import 面：eng.mjs / cmd-eng.mjs / 测试从 agent.mjs import）
-
-/** Engineering mode reminder — shared with eng.mjs tool. */
-export const ENG_ON_REMINDER =
-  "[System reminder: engineering mode is ON (session-scoped) — design-before-code enforced. " +
-  "Workflow: Requirements doc → Design doc → advisor(type='design') → " +
-  "user approval → eng-coder implementation. Code changes go through eng-coder " +
-  "subagents only. Advisor calls are NOT per-turn-mandatory — call only at " +
-  "flow nodes or when the user asks.]"
-
-/** Engineering mode OFF reminder — shared with the eng tool and the injector. */
-export const ENG_OFF_REMINDER =
-  "[System reminder: engineering mode is now OFF — standard discipline applies. " +
-  "Changes go through the normal workflow: you may edit files directly, advisor/verify " +
-  "guards apply per config.]"
-
-/** Manual-tier auto-turn digest domain (normal-mode base — engineering variant =
- *  AUTO_TURN_DIGEST_DOMAIN_ENG below): organize-only. Mechanism = AGENT-LOOP-ASYNC-POOL.md §6.8;
- *  mode variant text = TOOLS.md §6.15.3.
- *  Injected per manual auto-turn run — writes/execute/spawns/questions are also
- *  mechanically denied (no permission handler + spawn gate); this steers first. */
-export const AUTO_TURN_DIGEST_DOMAIN =
-  "[System reminder: auto-turn — background async subagents finished while there was no user message, and this turn runs automatically to digest their reports (the finished-report reminders above). No one is waiting for this reply, so organize only: 1) summarize each finished report's key points into this conversation for the user to read later; 2) update the task list with the task tool (allowed) to mark finished work done; 3) write decision points with a suggested next step as text — do not execute it. FORBIDDEN this turn (mechanically enforced): modifying files, bash/execute/verify, spawning subagents, asking questions — those need a real user message. End the turn once the summaries are written.]"
-
-/** Engineering-mode auto-turn digest domain variant (mode = `agent.config.agent.engineering`;
- *  clause 2 drops the task-tool pointer — F10: the task tool is disabled in engineering mode,
- *  the batch record + ledger are the tracking authority). Single line, verbatim from the
- *  design doc (TOOLS.md §6.15.3); mechanism = AGENT-LOOP-ASYNC-POOL.md §6.8. Content basis = the mechanism doc; landing = eng-coder. */
-export const AUTO_TURN_DIGEST_DOMAIN_ENG =
-  "[System reminder: auto-turn — background async subagents finished while there was no user message, and this turn runs automatically to digest their reports (the finished-report reminders above). No one is waiting for this reply, so organize only: 1) summarize each finished report's key points into this conversation for the user to read later; 2) (engineering mode: the task tool is disabled — no task-list update is expected this turn; the batch record + ledger are the tracking authority and are updated in real user turns); 3) write decision points with a suggested next step as text — do not execute it. FORBIDDEN this turn (mechanically enforced): modifying files, bash/execute/verify, spawning subagents, asking questions — those need a real user message. End the turn once the summaries are written.]"
-
-/** Up-stream wake-turn domain (AGENT-LOOP-UPSTREAM.md §6.27.12.8): a running subagent sent
- *  an in-flight message and is waiting for the reply — the digest domain's "No one is waiting
- *  for this reply" is the opposite of the truth, so the wake turn gets its own text.
- *  Verbatim from the design doc (single line — no newlines). Content basis = the mechanism doc; landing = eng-coder. */
-export const UPSTREAM_TURN_DOMAIN =
-  "[System reminder: auto-turn — a running subagent sent you an in-flight message (shown below). No user message is waiting. Decide it now and reply with subagent action:'send' (id + message) — the child consumes the reply at its next turn boundary and keeps working on the unaffected parts; if the message needs no answer, say so in one line and move on. If finished subagent reports are also present above, summarize them as usual in the same turn. Do not start new work: FORBIDDEN this turn (mechanically enforced): modifying files, bash/execute/verify, spawning subagents, asking questions — those need a real user message. End the turn once the reply is sent.]"
-
-/** Timer wake-turn domain (AGENT-LOOP-ASYNC-POOL.md §6.30.3 D-TW4): a pending timer
- *  expired while the session was idle and the end's latch opened this turn automatically —
- *  neither the digest domain ("no one is waiting", organize-only) nor the up-stream domain
- *  (a subagent waiting for a reply) fits: the timer's own semantics is "act on what the
- *  timer was for". Verbatim from the mechanism doc (single line — no newlines).
- *  Content basis = the mechanism doc; landing = eng-coder. */
-export const TIMER_TURN_DOMAIN =
-  "[System reminder: auto-turn — a timer you set earlier has expired (reminder above). No user message is waiting. Act on what the timer was for now: pull the data or run the check rather than continuing to reason in the abstract. Stay within the work that was in flight when the timer was set; do not open unrelated new work. Wrap up as soon as the action is done or blocked.]"
-
-/** Digest-accounting requirement line (AGENT-LOOP-ASYNC-POOL.md §6.31.3 · batch digest-accounting ·
- *  2026-10-05)：消化轮账目要求——两档同发（手动 / AUTO）；manual 域文本只覆盖手动档 ⇒ 要求行
- *  独立常量承载，避免 AUTO 轮无要求。`<ids>` = 未销账 id 清单占位（动态拼 = digest-account.mjs
- *  `digestAccountRequirement`）；注入面 = transient（机器线独有）。Verbatim from the mechanism doc
- *  (single line — no newlines). Content basis = the mechanism doc; landing = eng-coder. */
-export const DIGEST_ACCOUNT_DOMAIN =
-  "[System reminder: digest accounting — for every report listed below as not yet accounted, emit exactly one line: \"[digest-ack #<id>] digested — <key points>\" (handled) or \"[digest-ack #<id>] deferred — <reason>\" (not handled). Not yet accounted: <ids>. Do not omit any.]"
-
-/** Engineering-mode status injection — one reminder on EVERY transition (2026-08-25:
- *  OFF is announced too — the model must know the gates lifted; silence after /eng-off
- *  left it guessing. Covers TUI /eng, resume, and any path bypassing the eng tool.) */
-export function injectEngineeringReminder(agent) {
-  const eng = agent.config?.agent?.engineering ?? false
-  if (eng !== agent._lastEngState) {
-    agent.history.push({ role: "user", content: eng ? ENG_ON_REMINDER : ENG_OFF_REMINDER, transient: true })
-  }
-  agent._lastEngState = eng
-}
+// 回合域文本与工程模式提醒一族（`ENG_ON_REMINDER` / `ENG_OFF_REMINDER` / 三族域文本基座（一族一版）/
+// `UPSTREAM_TURN_DOMAIN` / `TIMER_TURN_DOMAIN` / `DIGEST_ACCOUNT_DOMAIN` / `injectEngineeringReminder`）
+// 住 `agent/turn-domain-text.mjs`——2026-11-19 拆档（本档越 CODE-TIER §2 的设计时线），本档再出口
+// 保导入面零改：agent.mjs / run-start.mjs / run-stages.mjs / digest-account.mjs / 端侧转口表 / server。
+export {
+  ENG_ON_REMINDER,
+  ENG_OFF_REMINDER,
+  AUTO_TURN_DIGEST_DOMAIN,
+  UPSTREAM_TURN_DOMAIN,
+  TIMER_TURN_DOMAIN,
+  DIGEST_ACCOUNT_DOMAIN,
+  injectEngineeringReminder,
+} from "./turn-domain-text.mjs"
 

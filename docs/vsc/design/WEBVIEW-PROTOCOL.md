@@ -1,7 +1,7 @@
 # VSC 消息协议与忙态 · 设计
 
 > 需求 = `docs/vsc/requirements/WEBVIEW.md` 与 `docs/vsc/requirements/PROJECT.md`。
-> 最近先例：`docs/server/design/gateway/API.md` 的对象、规则和验证组织方式。对齐 = 消息方向、字段、错误形状与消费职责均可独立验收。
+> 相邻设计档：`docs/server/design/gateway/API.md` 的对象、规则和验证组织方式。对齐 = 消息方向、字段、错误形状与消费职责均可独立验收。
 > 勘察证据：已读 `webview/chat-messages.js` 的完整 switch、`src/extension/panel-messages.mjs` 的上行路由、回调装配、权限门、会话与设置推送；未使用外部公共文档。
 
 ## 1. 消息族
@@ -59,7 +59,7 @@
 | `permissionRequest` | `{tool,args,diff,owner,promptId}` | 单项审批卡；diff 为 `{patch}` 或 `{old,new,path}`。 |
 | `batchPermissionRequest` | `{tools,count,promptId}` | 合并审批卡，与单项共用 id 序列。 |
 | `permissionWithdrawn` | `{promptId}` | 按 id 移除单项或合并卡；孤儿批响应也回此消息。 |
-| `question` | `{question,options,promptId}` | options 可为 null；内联提问卡。 |
+| `question` | `{question,options,questions?,promptId}` | options 可为 null，多题表单时附带 `questions`；内联提问卡（每题均支持自由输入）。 |
 | `questionCancelled` | `{promptId}` | 按 id 移除提问卡；旧 host 缺 id 时移除全部。 |
 | `secretInput` | `{payload,promptId}` | payload 为 `{kind,sessionId,host,user,port,fields,keys}`；fields 为 `{name,masked,required,prefill}[]`，秘密值不进入本消息。 |
 | `secretInputCancelled` | `{promptId}` | 按 id 移除凭据卡；旧 host 缺 id 时移除全部。 |

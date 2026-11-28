@@ -6,18 +6,21 @@
 
 ## 1. 查找顺序
 
-1. 先按板块定位需求文档，确认目标、边界和验收条件。
-2. 再读同主题设计文档，确认机制、接口和实现归属。
-3. 需要核对验收资产时，进入 `test/RTM.md` 及其分册。
-4. 需要了解某次修改过程时，再读 `batches/` 中的过程记录；过程记录不作为当前规则的权威来源。
+1. 先问 `manifest` 取 `docRoot.requirements` 与 `docRoot.design`。
+2. 再按板块定位需求文档，确认目标、边界和验收条件。
+3. 再读同主题设计文档，确认机制、接口和实现归属。
+4. 需要核对验收资产时，进入 `test/RTM.md` 及其分册。
+5. 需要了解某次修改过程时，再读 `batches/` 中的过程记录；过程记录不作为当前规则的权威来源，也不算查过文档。
 
 ## 2. 文档层
 
 | 层 | 位置 | 回答的问题 |
 |---|---|---|
 | 需求 | `<板块>/requirements/` | 产品或机制现在必须做到什么 |
-| 设计 | `<板块>/design/` | 当前机制如何实现，边界和理由是什么 |
+| 规格 | `<板块>/requirements/specs/`（`docRoot.specs` 的默认根；本仓 manifest 写显式 `null`，即本仓没有这层） | 跨模块的硬约定是什么：接口契约、协议、数据格式与取值约束，每个模块一份规格，形态由各项目自己的规格档定义 |
+| 设计 | `<板块>/design/` | 当前结构、契约、归属与为什么（不是代码誊本） |
 | 标准 | `core/standards/` | 跨主题共用的工程与方法标准 |
+| 手册 | `manuals/`（`docRoot.manuals` 的默认层根 `docs/manuals`；本仓 manifest 未写该键，按默认根补出） | 最终用户手册住哪一层、给谁读；层内容按 `core/design/DOC-SYSTEM.md` §3 层表「手册」行读 |
 | 发布 | `RELEASE.md` | 各发布单元如何验证和发布 |
 | 测试环境 | `TEST-ENV-ECS.md` | 内部测试机器如何访问、部署和自检 |
 | 批次 | `batches/` | 一轮工作如何设计、实施、评审和收口 |
@@ -36,11 +39,13 @@
 | 文档体系需求与落点 | `core/requirements/DOC-SYSTEM.md` · `core/design/DOC-SYSTEM.md` |
 | 文档体系诊断 | `DOC-SYSTEM-ASSESSMENT.md`（带日期的诊断报告，不作当前规范） |
 | 文档写作与失效处置 | `core/design/DOC-DISCIPLINE.md` |
+| 证据纪律 | `core/design/EVIDENCE-DISCIPLINE.md` |
 | 文档机械检查 | `core/requirements/DOC-CHECK.md` · `core/design/DOC-CHECK.md` |
 | 文档引用图 | `core/requirements/DOC-GRAPH.md` · `core/design/DOC-GRAPH.md` |
 | 文档与代码 reconciliation | `core/design/DOC-CODE-RECONCILE.md` |
 | 方法与协作标准 | `core/standards/METHODOLOGY.md` |
 | 代码结构分档标准 | `core/standards/CODE-TIER.md` |
+| 项目术语表 | `core/standards/TERMINOLOGY.md` |
 
 ## 4. core 文档索引
 
@@ -49,11 +54,12 @@
 | 主题 | 需求 | 设计 |
 |---|---|---|
 | 核心统一 | `core/requirements/CORE-UNIFICATION.md` | `core/design/CORE-UNIFICATION.md` |
-| 普通模式 | `core/requirements/NORMAL-MODE.md` | — |
+| 普通模式 | `core/requirements/NORMAL-MODE.md` | `core/design/PROMPT-SYSTEM.md` |
 | 可移植性 | `core/requirements/PORTABILITY.md` | `core/design/PORTABILITY.md` |
 | 结构债务 | `core/requirements/STRUCTURE-DEBT.md` | `core/design/STRUCTURE-DEBT.md` |
 | 仓库合并 | `core/requirements/TWO-REPO-MERGE.md` | `core/design/TWO-REPO-MERGE.md` |
 | 工作区约定 | `core/requirements/WORKSPACE.md` | `core/design/WORKSPACE.md` |
+| 仓根工作区卫生 | — | `core/design/REPO-WORKSPACE-HYGIENE.md` |
 | 文案与本地化 | `core/requirements/I18N.md` | `core/design/I18N.md` |
 | 日志 | `core/requirements/LOGGING.md` | `core/design/LOGGING.md` |
 | 轨迹 | `core/requirements/TRACES.md` | `core/design/TRACES.md` |
@@ -67,8 +73,8 @@
 | 文档检查 | `core/requirements/DOC-CHECK.md` | `core/design/DOC-CHECK.md` |
 | 文档图 | `core/requirements/DOC-GRAPH.md` | `core/design/DOC-GRAPH.md` |
 | 文档纪律 | — | `core/design/DOC-DISCIPLINE.md` |
+| 证据纪律 | — | `core/design/EVIDENCE-DISCIPLINE.md` |
 | 文档与代码对账 | — | `core/design/DOC-CODE-RECONCILE.md` |
-| 锚点债务修复 | — | `core/design/ANCHOR-DEBT-REPAIR.md` |
 | 测试体系 | `core/requirements/TESTING.md` | `core/design/TESTING.md` |
 | 工程模式 | `core/requirements/ENGINEERING-MODE-V2.md` | `core/design/ENGINEERING-MODE-V2.md` |
 | 工程系统优化 | `core/requirements/ENGINEERING-SYSTEM-OPTIMIZATION.md` | — |
@@ -95,10 +101,11 @@
 | 主题 | 需求 | 设计 |
 |---|---|---|
 | 提示词系统 | `core/requirements/PROMPT-SYSTEM.md` | `core/design/PROMPT-SYSTEM.md` |
-| 提示词夹具 | — | `core/design/PROMPT-FIXTURE.md` |
+| 公共槽 | — | `core/design/PROMPT-COMMON.md` |
 | agent 主循环 | `core/requirements/AGENT-LOOP.md` | `core/design/AGENT-LOOP.md` |
 | 异步代理池 | — | `core/design/AGENT-LOOP-ASYNC-POOL.md` |
 | 子代理 | — | `core/design/AGENT-LOOP-SUBAGENT.md` |
+| 分叉微步（`step`） | — | `core/design/STEP-FORK.md` |
 | 上游请求循环 | — | `core/design/AGENT-LOOP-UPSTREAM.md` |
 | agent 参数 | `core/requirements/AGENT-PARAMS.md` | `core/design/AGENT-PARAMS.md` |
 | 上下文压缩 | `core/requirements/CONTEXT-COMPACTION.md` | `core/design/CONTEXT-COMPACTION.md` |

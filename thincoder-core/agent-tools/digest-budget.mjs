@@ -1,5 +1,5 @@
 /**
- * digest-budget.mjs — digest 注入批量预算单源（群 B 批 B5——AGENT-LOOP.md §6.14 语义源）。
+ * digest-budget.mjs — digest 注入批量预算单源（群 B 批 B5——AGENT-LOOP.md §9 语义源）。
  * 原预算块居 subagent-async.mjs（只覆盖经 injectAsyncResult 的三族：subagent / advisor /
  * escalate），consult 族注入器（injectConsultResult）绕过 ⇒ 多族条目同轮合并注入时可累计
  * 超限（BATCH-3-STRUCTURE F-2 原始事故面 1.3MB 请求体）。本档把常量 / 判超 / 记账 / 落盘
@@ -9,8 +9,8 @@
  * - `DIGEST_INJECT_BUDGET`（64×1024——与 offload 单条预览同量级）；
  * - `digestBudgetOver(agent, size)`——判超 + 记账：`used > 0 && used + size > BUDGET`
  *   首条豁免保留（单条大报告 >64K 走 offload 预览照旧——预算只约束轮累计）；轮界定
- *   `agent.history.length !== r.len + 1` 语义逐字迁入（相邻注入间 history 无其他落史 = 同轮；
- *   每次注入 pushReal 恰 +1——他人落史 = 新请求窗口 → 预算复位）；键 = agent（会话级复用
+ *   改读线尾位置 `{ turn, msg }`：注入不在线上（B 段待发队），所以线尾没变 = 同一请求窗口；
+ *   真有对话落线（任一层长度变了）= 新请求窗口 → 预算复位）；键 = agent（会话级复用
  *   ——Map 常驻一两项）。
  * - `persistOverflowReport(raw, { tag })`——超限条目全量落盘（`configDir/tool-results` +
  *   `cleanupOldToolResults` 轮转；落盘名 `<ts>-<tag>.log`（tag = 溯源标签：写入族 + 条目 id
@@ -33,17 +33,18 @@ import { configDir } from "../config.mjs"
 
 export const DIGEST_INJECT_BUDGET = 64 * 1024 // 64K——与 offload 单条预览同量级
 
-// 轮记账：agent → { len, used }（逐字自 subagent-async.mjs 迁入——语义零变）。
+// 轮记账：agent → { turn, msg, used }（位置形 = 线尾；注入不进线 ⇒ 线尾没变就是同一请求窗口）。
 const digestRounds = new Map()
 function digestRoundFor(agent) {
-  const h = agent.history
+  const h = Array.isArray(agent.history) ? agent.history : []
+  const last = h.at(-1)
+  const pos = { turn: h.length - 1, msg: Array.isArray(last?.messages) ? last.messages.length : 0 }
   const r = digestRounds.get(agent)
-  if (!r || h.length !== r.len + 1) {
-    const fresh = { len: h.length, used: 0 }
+  if (!r || r.turn !== pos.turn || r.msg !== pos.msg) {
+    const fresh = { turn: pos.turn, msg: pos.msg, used: 0 }
     digestRounds.set(agent, fresh)
     return fresh
   }
-  r.len = h.length
   return r
 }
 
@@ -58,7 +59,7 @@ export function digestBudgetOver(agent, size) {
 /** Test seam: 落盘目录重定向（单元测试沙箱——生产从不调用）。 */
 let _digestOffloadDirOverride = null
 export function _setDigestOffloadDirForTest(dir) { _digestOffloadDirOverride = dir }
-/** 缝的读取面（无参）：生产恒 undefined ⇒ 消费方取各自默认目录。一条缝覆盖本档与 `offloadToolResult` 两族（TIMEOUT-DIGEST.md §2.2）。 */
+/** 缝的读取面（无参）：生产恒 undefined ⇒ 消费方取各自默认目录。一条缝覆盖本档与 `offloadToolResult` 两族（TIMEOUT-DIGEST.md §2）。 */
 export function _digestOffloadDirForTest() { return _digestOffloadDirOverride ?? undefined }
 
 /** 超限条目全量落盘（返回清单行文本；失败 null——调用方回退 inline——结果零丢失）。

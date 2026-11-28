@@ -14,7 +14,7 @@
  *   consult / depth-0 不装配）；调用**同步返回**（零 await、零等待态——本档不提供任何拉取 /
  *   轮询 / 等答复动作：D-UC3 非阻塞 = 结构保证）。
  * - 父侧接收 = 队列 `_childUpstream`（数组；条目 `{seq, from, kind, message, ts}`）+ 单调计数
- *   `_childUpstreamSeq`——**两字段皆属载体字段集**（AGENT-LOOP.md §2.3，与 `_asyncQueue` /
+ *   `_childUpstreamSeq`——**两字段皆属载体字段集**（AGENT-LOOP.md §9.1，与 `_asyncQueue` /
  *   `_asyncAdvisorQueue` 同列）：读单点 = `async-settle.mjs` 的 `carrierField`，写单点 = 本档的
  *   `upstreamHolder`（父字段优先 / `history` 命中即借用 / 皆无则建在父字段 + 载体别名）。
  *   生命周期与子代理生命周期**解耦**（settle / cancel 不迁移、不清队列——F3）。
@@ -40,7 +40,7 @@
  * 登记册导出（`agent-tools.mjs`）→ 家族矩阵装配（`agent/family-tools.mjs` depth>0 段）。
  */
 import { carrierField, getAsyncPool, tombstoneOf, wakeAsyncWaiters } from "./async-settle.mjs"
-import { pushReal } from "../context.mjs"
+import { pushInject, pushRecord } from "../context.mjs"
 import { escapeXml } from "../agent/helpers.mjs"
 import { logEvent } from "../log.mjs"
 // #15 描述外置：描述文本单点 = tool-docs/notify_parent.md（DESC 单解析面，缺档抛错语义不变）
@@ -58,11 +58,6 @@ const ASYNC_NOTE =
   "delivered to your parent's queue — consumed at the parent's next delivery round (idle wake or suspension window; not during a user turn), non-blocking. " +
   "Keep working on the unaffected parts; a reply arrives as an ordinary instruction at your next turn boundary. " +
   "If your run ends first, report the unanswered part as not done."
-
-/** 工具返回注（同步形——`sync: true`：父阻塞在本次运行上 ⇒ **不给「答复到达」承诺**（F6））。 */
-const SYNC_NOTE =
-  "queued for your parent — but it spawned you synchronously and is blocked on this run, so no reply can reach you " +
-  "before you end. It reads this when its call returns and may re-spawn you; report the unanswered part as not done."
 
 /** 错误返回形（fail-closed——与 §6.7.2 / §6.25 的 status / observe / send 拒返回同款 JSON 对象形）。 */
 const refused = (error) => JSON.stringify({ status: "error", error })
@@ -172,7 +167,10 @@ export function drainChildUpstream(agent) {
     : `[System reminder: in-flight message from your subagent ${entries[0].from} — it keeps working on the unaffected parts. `
       + "Answer with subagent action:'send' (id + message) if the decision is yours; an unanswered ask means the child skips that part and reports it as not done.]"
   const rows = entries.map((e) => `${many ? "- " : ""}${KIND_MARK[e.kind] ?? e.kind} · ${e.from}: ${escapeXml(e.message)}${endNote(agent, e)}`)
-  pushReal(agent, { role: "user", content: [header, ...rows].join("\n") })
+  const msg = { role: "user", content: [header, ...rows].join("\n") }
+  // B 段：一次性投递走待发队，持久写入只落人读线（机读线零触）。
+  pushInject(agent, msg)
+  pushRecord(agent, msg)
   return entries.length
 }
 
@@ -222,6 +220,12 @@ export const parentChannelTool = {
       return refused(`notify_parent message exceeds ${UPSTREAM_MSG_MAX} chars — one short paragraph; details belong to your final report`)
     }
     const { parent, label, sync } = upstream
+    // 同步阻塞子代理（sync === true）防呆拒入队：父代理正阻塞等待本次调用返回，既无法在途响应
+    // subagent(action:'send')，若强行入队还会残留过期 ask 触发幽灵 upstreamTurn 唤醒；
+    // 正常装配面已卸载本工具，此处作为 fail-closed 防御兜底。
+    if (sync === true) {
+      return refused("notify_parent is unavailable for synchronous subagents — your parent is blocked waiting for your return and cannot reply in-flight; include any [上抛·待裁] or [上抛·知会] items directly in your final report instead")
+    }
     const queue = carrierField(parent, "_childUpstream")
     const pending = Array.isArray(queue) ? queue : []
     // 闸二（窗口 = 「未 drain」——§6.27.2 ③）：本子代理的 ask 仍在父队列中 ⇒ 拒（不投递）。
@@ -236,6 +240,6 @@ export const parentChannelTool = {
       return refused(`notify_parent: the parent's in-flight queue is full (${UPSTREAM_QUEUE_MAX}) — the parent has not consumed the pending messages yet; fold yours into your final report instead`)
     }
     const { position } = pushChildUpstream({ parent, from: label, kind, message })
-    return JSON.stringify({ status: "queued", kind, position, note: sync === true ? SYNC_NOTE : ASYNC_NOTE })
+    return JSON.stringify({ status: "queued", kind, position, note: ASYNC_NOTE })
   },
 }

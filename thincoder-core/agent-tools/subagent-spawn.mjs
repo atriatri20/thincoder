@@ -29,7 +29,7 @@ import { makeBatchHistoryTool, recordBatchHistoryStart } from "./read-history.mj
 // 判据单源 = `agent/dispatch-gates.mjs` 的 `readonlyActionOf`）。
 import { deriveReadonlyTools } from "../agent/helpers.mjs"
 import { readonlyActionTest } from "../agent/dispatch-gates.mjs"
-// TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §6.15）：子代理人读线窗口常量单源（store 零依赖）。
+// TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §9.2）：子代理人读线窗口常量单源（store 零依赖）。
 import { RECORD_WINDOW_MESSAGES } from "../session-store.mjs"
 // 设计令牌门（七态拒句 ∥ 槽解析 ∥ 令牌判定）本体落 `./subagent-design-token.mjs`；本档只吃判定。
 import { gateDesignToken } from "./subagent-design-token.mjs"
@@ -285,7 +285,7 @@ export function buildSpawnChild(parent, ctx, args, role, wantAsync, files, depen
   } else {
     tools = parent.tools
   }
-  // Then the depth>0 exclusion (TOOLS.md §6.16): role selection above, exclusion LAST — both
+  // Then the depth>0 exclusion (TOOLS.md §6.4): role selection above, exclusion LAST — both
   // branches converge here (`question` = interactive main-session tool; a child has no user to ask).
   tools = excludeSubagentTools(tools)
 
@@ -336,7 +336,7 @@ export function buildSpawnChild(parent, ctx, args, role, wantAsync, files, depen
     overlay,
     role,
   })
-  // TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §6.15）：子代理人读线窗口置位（常量单源
+  // TUI-OOM-ROOTCAUSE（AGENT-LOOP.md §9.2）：子代理人读线窗口置位（常量单源
   // session-store.mjs）——机制复用主 agent 同路径（context.mjs pushReal 驱逐）；
   // 每个 child 原先各自一份永不压缩的 _fullHistory（勘察 C2 乘数面）。
   child._historyWindow = RECORD_WINDOW_MESSAGES

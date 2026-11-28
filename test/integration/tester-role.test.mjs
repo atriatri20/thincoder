@@ -69,7 +69,7 @@ mkdirSync(SCRATCH, { recursive: true })
 delete process.env.NODE_TEST_CONTEXT
 
 /** 子代理块的人格标记（`persona-tester.md` 首行标题）——用来在请求体里认出 tester 那几发请求。 */
-const TESTER_PERSONA_MARK = "Role: readings source"
+const TESTER_PERSONA_MARK = "## 角色：读数来源"
 /** 夹具里的必败用例名（断言要落在跑者吐出的名字上，不是落在我自己写的一句话上）。 */
 const FAIL_CASE = "TT-30-1 failing assertion"
 /** 夹具模型（两端装配都对它取 spec——非多模态，故两端都不会多出 `read_image`）。 */
@@ -133,7 +133,7 @@ function parentOf({ root, port, engineering }) {
   const parent = createAgent({
     provider,
     tools: parentToolTable(),
-    config: { agent: { engineering }, providersList: [provider], defaultModel: "fake-anthropic:claude-fake-1" },
+    config: { agent: { engineering, mode: engineering ? "engineering" : "normal", planningNextMoves: false }, providersList: [provider], defaultModel: "fake-anthropic:claude-fake-1" },
     cwd: root,
     memory: null,
     role: null,
@@ -196,8 +196,9 @@ async function assertSameToolFace(endpoint, label) {
   assert.ok(testerReq, `${label}：没抓到 tester 的请求，取不到它实际拿到的工具表`)
   const bodyNames = (testerReq.body.tools ?? []).map((tool) => tool.name ?? tool?.function?.name)
   const input = parentToolTable()
-  // 家族段（同一处、核追加）——engineering 面 = 子代理继承父侧模式位（tester 不是工程角色 ⇒ 取父 config）
-  const family = new Set((await assembleFamilyTools({ depth: 1, role: "tester", engineering: true, consultModels: [], batchDoc: null })).map((t) => t.name))
+  // 家族段（同一处、核追加）——engineering 面 = 子代理继承父侧模式位（tester 不是工程角色 ⇒ 取父 config）；
+  // runTester 以同步（async: false）派生，核装配面对同步子代理不挂载 notify_parent（sync: true）。
+  const family = new Set((await assembleFamilyTools({ depth: 1, role: "tester", engineering: true, consultModels: [], batchDoc: null, sync: true })).map((t) => t.name))
   for (const name of family) {
     assert.ok(bodyNames.includes(name), `${label}：家族段的 ${name} 本该由核追加，实得表里没有：${JSON.stringify(bodyNames)}`)
   }

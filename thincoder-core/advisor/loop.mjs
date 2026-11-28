@@ -9,7 +9,7 @@
  * 并按 0.75 一次性预算提示 + 结构化超时尾收尾；守卫与限额函数在 compaction.mjs。
  */
 import { chat } from "../provider/core.mjs"
-import { providerSpec, assistantToolCallMessage } from "../config.mjs"
+import { providerSpec, assistantEchoMessage, isThinkingRequest } from "../config.mjs"
 import { toOpenAISchema } from "../tools/index.mjs"
 import { truncateAdvisorResult } from "./truncate.mjs"
 import { batchTool } from "../agent-tools/batch.mjs"
@@ -27,10 +27,15 @@ import { docCheckTool } from "../agent-tools/doc-check.mjs"
 import { docGraphReadTool } from "../agent-tools/doc-graph.mjs"
 import {
   shouldBudgetNudge, budgetNudgeText, timeoutTail, renderTimeline, compactContextIfNeeded,
+  stripProcessNarration,
   MAX_ADVISOR_TURNS, advisorContextBudget, TOOL_TIMEOUT_MS, REVIEW_TIMEOUT_MS, MAX_RESULT_CHARS,
   ADVISOR_THINKING_PLACEHOLDER,
 } from "./compaction.mjs"
 import { createTimelineRecorder } from "./timeline.mjs"
+// 判轨谓词 = `messages.mjs` 的 `reviewHoldsBatchWrite`（挂载判据与 Approval Signal 措辞两面共用）：同一
+// 事实各写一份就是两个版本、改一处漏一处的形状。工具面的执法半句另有——`agent-tools/batch-segment-vocab.mjs`
+// 的 `reviewWritableSegment`（判可写段号、不含绑定），改轨判据时两处都要看。
+import { reviewHoldsBatchWrite } from "./messages.mjs"
 
 const { readTool, globTool, grepTool, lsTool } = await import("../tools/index.mjs")
 const { lspTool } = await import("../tools/lsp.mjs")
@@ -65,14 +70,15 @@ function advisorCodeSearchTool(agent) {
  */
 function advisorToolsFor(agent, reviewType, batchDoc = null) {
   const tools = [readTool, globTool, grepTool, lsTool, lspTool, advisorCodeSearchTool(agent), docCheckTool, docGraphReadTool]
-  // BATCH-RECORD.md §4.3：挂载判据 = 绑定 ∧ ¬（工程模式 ∧ 设计轨）。工程设计轨的 §3 对一切工具通道只读、
-  // 轮次块由结算写，工具给了它也只会收到一条拒——不发（fail-closed）。代码轨与普通模式照旧追加：那两条路
-  // 没有设计结算可代写，而收口门读的是 §3 的段级状态行（工具面批走代码轨，评审员要写 §3 就靠这一条）。
-  // 未绑定 → 不挂载（fail-closed）。
-  const engineering = !!agent?.config?.agent?.engineering
-  if (batchDoc && !(engineering && reviewType !== "code")) tools.push(batchTool(batchDoc, { review: true, reviewType }))
+  // BATCH-RECORD.md §4.3：挂载判据 = 绑定 ∧ ¬（工程模式 ∧ 设计轨）——具名谓词在 `messages.mjs`
+  // （`reviewHoldsBatchWrite`，同一事实也决定运行期 Approval Signal 说哪一支）。工程设计轨的 §3 对一切
+  // 工具通道只读、轮次块由结算写，工具给了它也只会收到一条拒——不发（fail-closed）。代码轨与普通模式照旧
+  // 追加：那两条路没有设计结算可代写，而收口门读的是 §3 的段级状态行（工具面批走代码轨，评审员要写 §3
+  // 就靠这一条）。未绑定 → 不挂载（fail-closed）。
+  if (reviewHoldsBatchWrite(agent, reviewType, batchDoc)) tools.push(batchTool(batchDoc, { review: true, reviewType }))
   // 工具描述取完整档（设计 TOOLS §1）：评审是独立基底，不随会话 mode 变化（requirements §9.1）。
-  return { schemas: tools.map((tool) => toOpenAISchema(tool, "normal")), byName: new Map(tools.map((t) => [t.name, t])) }
+  const ordered = [...tools].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return { schemas: ordered.map((tool) => toOpenAISchema(tool, "normal")), byName: new Map(ordered.map((t) => [t.name, t])) }
 }
 // Test seam: the tool set is pure（恒在六工具 + 批次档绑定條件）。
 export { advisorToolsFor, advisorToolsFor as _advisorToolsFor }
@@ -217,12 +223,18 @@ async function runAdvisorToolLoop(provider, messages, onOutput, signal, agent, c
       return renderTimeline(timeline, timeoutTail(timeoutMs, turns, toolCallCount, reviewTextProduced))
     }
 
-    // No tool calls — this is the final review text. The final answer was
-    // already streamed into the timeline via onText; fall back to
-    // response.content only if nothing was recorded.
+    // No tool calls — this is the final review text. The report is this round's
+    // own output, shaped through the same report-defining strip; the timeline
+    // (every earlier round's exploration) is only the fallback when this round
+    // produced no text (`ADVISOR-CONVERGENCE.md` §4.4).
     if (!response.toolCalls?.length) {
-      if (!response.content?.trim()) return renderTimeline(timeline) || "Advisor: empty response — review was inconclusive"
-      return renderTimeline(timeline) || response.content.trim()
+      const conclusion = stripProcessNarration(response.content?.trim() || "")
+      // A rescued partial stream (network error after the first bytes, no signal
+      // abort) is an exception path, not this round's conclusion: its report
+      // stays the timeline and the partial text only backs it up. Same value as
+      // before this change (batch §1 criterion C).
+      const report = response.partial ? renderTimeline(timeline) || conclusion : conclusion || renderTimeline(timeline)
+      return report || "Advisor: empty response — review was inconclusive"
     }
 
     // Push assistant message with tool calls. reasoning_content ECHO is
@@ -231,7 +243,8 @@ async function runAdvisorToolLoop(provider, messages, onOutput, signal, agent, c
     // tool-call assistant history lacks it — the observed "reasoning stops
     // after the first tool call, returns only at the final answer" symptom.
     // Mirrors the main agent's push (agent.mjs).
-    messages.push(assistantToolCallMessage(response, providerSpec(provider)))
+    const echoSpec = providerSpec(provider)
+    messages.push(assistantEchoMessage(response, echoSpec, isThinkingRequest(provider, echoSpec), provider ?? null))
 
     // B1: the SAME LLM reply's multiple read-only
     // tool calls run in PARALLEL (Promise.all) — results are backfilled in

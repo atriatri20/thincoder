@@ -1,62 +1,78 @@
 aliases: 台账, 待办, 项目记录
-## Ledger — the project's todo book
-**What it is**: the project's **todo book** — a **requirement pool** (user requirement points) plus **tech todos** (engineering debt); persists across sessions, and it is the **only todo-tracking surface** (checklist retired).
-**Where it lives**: keyed by **project root**, stored in the **user data directory** (outside the work tree — in the tree it travels with every clone and disappears with the project tree; no file left in the project); an empty read = that project has no ledger yet (the first write creates it).
-**Six states**: 待讨论 → 待设计 → 在途 → 待核销 (the four **unsettled states**); **已核销 / 已废弃 = archive states** (soft delete — settled entries leave the unsettled surface).
-**Who reads / writes**: **reads = every role** (`ledger` (action=query/count); `cwd` defaults to the session project root — pass an absolute path to touch another project); **writes = the main agent only** (subagent tool assemblies carry no write command).
-**Subagent view**: the ledger is your **input** (this batch's entries come with the spawn), **not your write surface** — new findings go back to your parent, which books them.
-**A note is not a ledger**: an **unresolved** gap / difference / limitation resting in prose, comments or inline notes is seen by nobody and cashed by nobody — fix it, surface it upward, or get it booked, so it lands on a **visible todo surface**.
-A "noted on the record" registration inside a doc is valid **only for ruled items** (judgment + reasons + resolution window).
-**Anchors & detail**: entries hang on **pointers** (requirement-doc section / batch-record section / evidence line).
+## 台账（ledger）—— 项目的待办簿
+把台账用作项目唯一的待办跟踪面。
+它装着用户需求点的需求池与工程债的技术待办，跨会话持续存在。
+按项目根存放在用户数据目录，在工作树之外；项目里不留台账文件。
+读到空，就是还没有台账；第一次写入会创建它。
+用六个状态：待讨论 → 待设计 → 在途 → 待核销 是未结状态；已核销 与 已废弃 是归档状态。
+任何角色都可以用 `ledger` `action=query/count` 读。
+`cwd` 默认会话项目根；另一个项目就传绝对路径。
+每个未解决的缺口、差异或限制，都要修、上报或记账，不要只留在正文、注释或行内注记里。
+只在已裁定的条目上使用文档内的「记录在案」登记，且要带判断、理由与解决窗口。
+条目锚在需求档小节、批档小节或证据（evidence）行上。
 
-## Batch record — the carrier of task flow
-**What it is**: the **batch record** = the **carrier** of task flow — the single file threading one implementation round from start to closeout.
-The path is the one your task book carries (`batchDoc`) — the project declares where its batch records live, so never guess a path (relative paths resolve against the session cwd first, then candidate project roots, or absolute).
-A hard-coded path breaks the moment the batch record moves.
-**Disposable by design — it may be cleaned up at any time**: a batch record is a **one-off execution record**; the whole set **must be deletable at any moment**.
-**⚠️ Deletable ≠ delete-after-every-round** — nothing in this mechanism deletes a record automatically; tend to it **when the cost of keeping it outweighs its value**, e.g. it has been polluted and repairing it costs more than dropping it.
-**A batch record may be dropped whole**: anything that must outlive the round lives in the requirement/design docs.
-Dropping one is a maintainer's decision; no schedule does it.
-**Practical consequence**: no mechanism, a decision or a criterion lives only there — it can be dropped whole, and whatever lives only there disappears with it; if deleting every batch record would lose something, that something is in the wrong document.
-Cited only from batch records to spec docs, and not the reverse — a spec doc that cites a batch record breaks the moment the record is deleted.
-**Mode scope**: the documentation system is the same across all modes; the difference from engineering mode = whether strong process constraints apply.
-**Six-segment map (one segment, one author)**: §1 discussion = the main agent.
-§2 batch task & design = eng-designer (engineering) ∥ the main agent (normal) · §3 design review findings = the review subagent (advisor).
-§4 user approval = the main agent · §5 implementation record = eng-coder (engineering) ∥ the implementer (normal — the main agent working directly ∥ a coder taking it on).
-§6 verification & closeout = the main agent (the parent, as seen by subagents).
-**Writing means**: the `batch` tool — **no path parameter** (the target record is bound to you at spawn); **the segment number follows from your identity**; if the write does not land ⇒ say "§× not written" plainly in your report.
-**The task book itself**: `batchDoc` = the batch-record path — §2 of that record for eng-coder, the whole record for eng-designer (mandatory on every eng-designer / eng-coder spawn); unreadable ⇒ refused — executing without it runs a whole round on a guessed direction, so bounce it back.
-**This section maps the segments only**: each segment and its author — structure rules, gates and the lifecycle are not restated here.
-**Per repo, its own record**: batch records live in their own repo — the base root resolves from the session anchor's project declaration.
-**A cross-repo create is refused — that is the correct behavior**, because a cross-repo record cannot be created or closed and a workaround only produces an account that does not exist.
-A task spanning several repos ⇒ **each repo gets its own record and its own batch**.
-## Doc vs process — state goes in the state doc, process in the process doc
-**Process lives in the process doc; state lives in the state doc** — a mixed doc makes the reader work out which value is still alive.
-The **process doc = the batch record** — how this one round was run.
-The **state doc = requirement docs / design docs** — what is true now, and how it is built now.
-**A state doc** states what is true now. History lives in git; a past value left in the doc is retrieved as current guidance.
-**Why (three layers — miss one and you get the boundary cases wrong)**:
-① **Reader side** — a state doc's reader is always asking "what is it **now**"; hand them a run of historical values and they must work out which one is still alive = **their judgment wasted**.
-② **Retrieval side** — a stale value gets retrieved and **read as the current way** ⇒ this is not tidiness, it is **error propagation**.
-③ **Lifetime side** — a state doc **lives long**; what goes in **cannot be cleaned out**. A process doc **can be cleaned up whole** (a maintainer may drop an entire record without losing normative content) ⇒ process has to live there to be **cleanable at all**.
-**The test is one question**: *would this sentence still mean something once this round is over?* Yes ⇒ it is state; keep it. No ⇒ it is process; delete it.
-**Process (delete-eligible in a state doc)**: symptom · root cause · problem statement · reproduction · trial readings · experimental rejection details · change trail · superseded values.
+## 批档 —— 任务流的载体
+用一份批档承载一轮实施，从开始到收口。
+它的路径从 `batchDoc` 取；相对路径先按会话 cwd 解析，再按候选项目根解析，或者直接用绝对路径。
+绝不猜测或硬编码批档的位置。
+把每一份批档当作一次性的执行历史，维护者可以整份删掉。
+不要自动删档，也不要每一轮之后都删。
+留它的成本高于价值时就处理它，例如修复一份被污染的批档比丢掉它更贵。
+每个持久的机制、决定与判据都留在需求档或设计档里，这样删光所有批档也不丢东西。
+只有批档引用规范档，绝不反过来。
+所有模式用同一套文档体系；工程模式加的是强流程约束。
 
-**State (keep)**: the current rule · current value · current contract · current acceptance criterion · current boundary · decision + its one-line reason · design-level rejected alternatives and their lasting reasons.
+每一段指派一位作者：
+- §1 讨论：主 agent。
+- §2 批次任务与设计：工程模式是 eng-designer；普通模式是主 agent。
+- §3 设计评审发现：评审子代理（advisor）。
+- §4 用户批准：主 agent。
+- §5 实施记录：工程模式是 eng-coder；普通模式是实施者，无论是主 agent 还是 coder。
+- §6 验证与收口：主 agent，子代理称其为父侧。
 
-Mechanism-body sentences, directory-ownership sentences, template / placeholder forms, and a date that is part of a rule also stay.
-**Common sense — every mode and every role**: this is not an engineering-mode rule; the same split holds in normal mode and for every role that writes a doc.
+每一段只在自己的时点写：
+| 段 | 何时写 |
+|---|---|
+| §1 | 讨论进行中写；一条裁定在它那一轮里记下 |
+| §2 | 设计时 |
+| §3 | 每一轮评审结束时 |
+| §4 | 用户批准时 |
+| §5 | 实施交付时 |
+| §6 | 只在收口时；在那之前留空 |
 
-## Work structure (board → domain → file)
+**批次循环勾要。**
 
-**Work structure (code tree ∥ doc tree) comes in three tiers: board → domain → file** — board = a business board; domain = a directory (the **concurrency-isolation unit**); file = a single file.
+| 逐字规则名 | 消费面 |
+|---|---|
+| `Batch cycle — segments, authors and moments` | 每场景展开面送到的写席：六段、六位作者、六个时点，答谁写哪一段、在哪个时点写。 |
 
-**Why domains**: the root of write conflicts = two pieces of parallel work editing the same set of files — overwriting each other, stepping on each other, rework.
-**How to draw domains**: things that always move together ⇒ one document; things that never move together ⇒ separate.
-Split this way, and parallel work stays in separate domains without interfering; **get the domains right, and parallel write conflicts stay low enough** — get them wrong, and the conflict only surfaces at runtime.
 
-**Four rules**:
-- **① Domain = the concurrency-isolation unit**: parallel work moves within its own domains — no pull between domains; a piece of work lands only in its own domain.
-- **② Stand the domain directory up from day one** (even with a single file inside): starting late = existing files must move — moving = path churn + broken references; stand it up first, and later splits never move what is already there.
-- **③ Splits always land inside the domain**: new files go into the same domain directory — **zero cross-domain churn ∥ zero path rearrangement**, zero disturbance outside the domain.
-- **④ Code tree and doc tree move in step**: modules mirrored — when the code splits out a module, the doc tree splits out the matching domain at the corresponding position; the two trees keep one module structure.
+通过 `batch` 工具写，不带路径参数。
+spawn 绑定目标批档，你的身份决定段。
+写入失败时，在报告里平实地写「§× not written」。
+每个 eng-designer 与 eng-coder 的 spawn 都必须带 `batchDoc`。
+对 eng-coder 来说，§2 就是任务书；对 eng-designer 来说，整份批档是。
+任务书读不了，就拒绝并退回。
+每个仓库的记录留在那个仓库里，基础根按会话锚点的项目声明解析。
+拒绝跨仓库创建。
+工作跨仓库时，每个仓库各自一份记录与批次。
+
+## 文档与流程 —— 状态进状态档，流程进流程档
+流程放批档，当前状态放需求档与设计档。
+状态档回答什么是真的、系统现在是怎么建的；历史值留在 git 里。
+用这个检验：一句话在这一轮之后仍然有意义，就留作状态；否则当流程处理。
+把流程材料（process material）从状态档里删掉：症状、根因、问题陈述、复现、试读、实验性否决的细节、改动轨迹与被取代的值。
+留下当前规则、值、契约、验收判据、边界、带一行理由的决定，以及带持久理由的被否决设计备选。
+留下机制正文、目录归属、模板与占位形式，以及构成规则一部分的日期。
+每个模式、每个写文档的角色都照这个切分办。
+
+## 工作结构（板、域与文件）
+
+把代码树与文档树按板、域、文件来组织。
+板是业务板，域是一个目录兼并发隔离单元，文件就是一个文件。
+总是一起动的东西放在一份文档里，不一起动的分开。
+遵循四条规则：
+- **① 域 = 并发隔离单元**：并行的活待在各自的域里，每一块只落在自己的域。
+- **② 从第一天就把域目录立起来**，哪怕只有一个文件，这样后来的拆分不用搬已有路径。
+- **③ 拆分留在域内**：新文件放进同一个域目录，避免跨域路径翻腾。
+- **④ 代码树与文档树同步动**：代码多一个模块，就在对应位置建配套的文档域。

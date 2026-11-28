@@ -20,7 +20,7 @@ LLMs via OpenAI-compatible protocol, flagship models from DeepSeek / Kimi / GLM 
 - **Zero third-party npm runtime dependencies**: only `node:` standard library (storage via `node:sqlite`, TUI via bare ANSI) and the in-repo core `@thincoder/core` — the one declared dependency. For new features, first ask whether the standard library can do it; if not, raise for discussion.
 - No TypeScript, no build/bundling step.
 - Every change must be verified by running it — no "written but never run" code.
-- **提示词双面（2026-09-17 消端差收正）**：本产品提示词 = `docs/core/design/prompts/*.md`（仓根中文正本——**中文审核面**——内容权威）→ 翻译生成 `thincoder-core/prompts/*.md`（**英文运行面**——国外模型运行用；生成 = 翻译，不是 cp）。提示词面**无端差注入锚**（已全消——正文自足、文档地图统一 `docs/README.md`）；仅工具面 2 锚（bash/question 端差异）保留至工具面 review。
+- **提示词双面（2026-09-17 消端差收正）**：本产品提示词 = `docs/core/design/prompts/*.md`（仓根中文正本——**中文审核面**——内容权威）→ 翻译生成 `thincoder-core/prompts/*.md`（**英文运行面**——国外模型运行用；生成 = 翻译，不是 cp）。提示词面**无端差注入锚**（已全消——正文自足、文档地图统一 `docs/README.md`）；工具面只剩 1 锚 `question-ui-face`（执行器声明行已退役，身份与版本住会话头块）。
 - **改动面反查（工程工具约定）**：实施轮开工前用 `doc_graph` 工具面反查文档影响面（基准 = 上一批收口点）——其输出的设计/需求档建议一并录入本批「受影响文件」表。
 
 ## Key Conventions
@@ -28,7 +28,7 @@ LLMs via OpenAI-compatible protocol, flagship models from DeepSeek / Kimi / GLM 
 - **Reminder format**: all system reminders use `role: "user"`, `[System reminder: ...]` prefix and must not be mentioned in replies. External/user text injected into reminders must be XML-escaped in `<untrusted_*>` tags.
 - **Prefix caching**: the system prompt must be byte-stable across runs — per-turn varying content goes in user messages, not the system prompt.
 - **Thinking echo**: `reasoning_content` in assistant tool_calls messages depends on the model's `reasoningEcho` spec field.
-- **Commit messages**: `type: summary` (feat / fix / release / docs), single English line.
+- **Commit messages**: single English line; the type set and its folding rules live in the root `../AGENTS.md` → `Commit messages` (single source — do not restate it here).
 - **Commit & push promptly**: commit at each batch closeout (path-scoped); push immediately after committing — the remote is the only disaster backup; push before any destructive git operation.
 - **Release flow**（权威 `../docs/RELEASE.md`——发布 = 唯一门禁）：bump（待发号 = registry 最高 + 1——发布时才 bump 不预占）→ 手动改 `package.json` version + `CHANGELOG.md` → `git add/commit` → `git tag vX.Y.Z` → push origin **+ github 双远端**（分支 + tag 都推——github 被墙走代理，RELEASE.md §5.5）→ **`npm publish` 放最后**（`prepublishOnly` 自动跑 `lint` → `npm test`（全量·单入口）单轮 = 唯一门禁——不再手动分轮）。Manual smoke pass before release. **Versioning (CalVer, 2026-08-27)** — see `../docs/RELEASE.md` §4.1–§4.3: `年份.月份.月内计数`, month counter resets each month; CLI stays on `0.12.x` through 2026 then switches to `1.1.0` on 2027-01; never bump below the published version (npm/vsce reject downgrades).
 - **Discussion → docs**: design decisions, architecture choices, and naming conventions discussed in chat don't exist until they're in a doc file. After any design discussion, write the conclusions to the relevant document immediately — not "later". Chat context compresses; docs persist.
@@ -62,7 +62,7 @@ src/completions.mjs  `thincoder completion <shell>` 补全脚本发射（bash/zs
 src/crash-reports.mjs  崩溃捕获与取证（fatal 报告 / 记录 / stderr 捕获 / 近堆快照——`docs/cli/design/CRASH-REPORTS.md`）
 src/distill.mjs      会话知识候选抽取（双轨制自动轨——人确认后落盘）
 src/heap-watch.mjs   堆遥测 / 看门狗（`docs/cli/design/CRASH-REPORTS.md` §4）
-src/prompt-injections.mjs  工具面 2 锚 CLI 取值表（bash-terminal-face / question-ui-face）
+src/prompt-injections.mjs  工具面 1 锚 CLI 取值表（question-ui-face）
 src/upgrade.mjs      版本检查与升级工具（CLI upgrade 命令 + TUI 启动检查共用）
 test/                test suite
 ```

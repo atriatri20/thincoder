@@ -133,7 +133,7 @@ function subChunkOf(face, a, b) {
  *  ⇒ 零载波；`null` = goal 缺席（取消）——两义不可合）。
  *  relay 面 per-键 scope（`pendingAsync` / `queued` 缓存——核 `createRelayScope`；**多会话互不串味**：
  *  各键 `role#id` 可同名，缓存不得跨键共享）。 */
-export function createBridge({ post, askSingle, askBatch, askQuestion, askSecret, tokensOf, syncLiveOf, now, advisorOf, extractLinks, persistDistilled, goalOf, usageLogOf }) {
+export function createBridge({ post, askSingle, askBatch, askQuestion, askSecret, tokensOf, syncLiveOf, now, advisorOf, extractLinks, persistDistilled, goalOf, usageLogOf, flagsOf }) {
   const scopes = new Map() // 会话键 → relay scope（懒建 · 随键存活）
   const scopeOf = (key) => {
     if (!scopes.has(key)) scopes.set(key, createRelayScope())
@@ -207,9 +207,11 @@ export function createBridge({ post, askSingle, askBatch, askQuestion, askSecret
       // **relay 前缀分流**（**与 `onToken` 同律**）：子代理 / advisor 的 think chunk 带 `role#id/` 前缀
       // （核 `wrapChildCallbacks` · `cancelAsyncAdvisor` —— 且核对 `onReasoning` **无**流式门）
       // ⇒ `ev:subchunk` 的 think 面（「对齐第二批」项 3 收正：内容回显 = 核件 tail-3 / 展开）。
-      onReasoning: (text) => {
+      onReasoning: (text, meta) => {
         const piece = subChunkOf("think", text)
-        return piece !== null ? chunkOut(piece) : at("ev:reasoning", { text })
+        return piece !== null
+          ? chunkOut(piece)
+          : at("ev:reasoning", meta?.phase === "planning" ? { text, phase: "planning" } : { text })
       },
       onAgentTurn: (n, max) => at("ev:activity", { event: "turn", turn: n, maxTurns: max }),
       onToolCall: (name, args, id) => {
@@ -254,6 +256,11 @@ export function createBridge({ post, askSingle, askBatch, askQuestion, askSecret
           const goal = goalOf(key)
           if (goal !== undefined) at("ev:goal", goalInfoOf(goal))
         }
+        // plan / eng 工具结果时点同步旗标（与 VSC `panel-turn-loop.mjs` 同义：模型自行开关 planMode / eng 后即时刷新工具栏徽标）
+        if ((name === "plan" || name === "eng") && typeof flagsOf === "function" && !isToolFailure(result)) {
+          const flags = flagsOf(key)
+          if (flags) at("ev:flags", { flags })
+        }
         return out
       },
       onPermissionRequest: (name, args) => askSingle(key, name, args),
@@ -276,7 +283,7 @@ export function createBridge({ post, askSingle, askBatch, askQuestion, askSecret
       onSubTurnBreak: () => at("ev:activity", { event: "turnBreak" }),
       // 作答门（`question` 工具 ⇒ 用户真作答）：转口 `askQuestion` ⇒ 返**悬起 Promise**（出站与结算住
       // `suspensions.mjs` —— 桥零文案）；工具结果 = 作答串 ∥ 取消串（`QUESTION_CANCELLED`）。
-      onQuestion: (question, options) => askQuestion(key, question, options),
+      onQuestion: (question, options, meta) => askQuestion(key, question, options, meta),
       // 凭据门（SSH 会话工具族 ⇒ 用户真输入 —— `ctx.onSecretInput` 缝，`docs/core/design/TOOLS.md` §6.22 ⑧）：
       // 转口 `askSecret` ⇒ 返**悬起 Promise**（出站与结算住 `suspensions.mjs` —— 桥零文案）；返回值 =
       // `{ <name>: <值> }`（窗内提交）∥ `null`（取消 / 打断）。**值只在返回路**：桥本面零转写 ∥ 零落盘 ∥ 零日志

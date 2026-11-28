@@ -4,7 +4,7 @@
  *
  * 业务入口两档（都是用户真会走的那条路）：
  *  - 11-1 / 11-2 / 11-4 / 11-6 / 11-7 / 11-8 = **真会话链路**：`runAgent`（prepareRun → 安全点守卫 → 压缩 → 发送面净判 → 回执）；
- *  - 11-3 / 11-9 = 安全点（`runCompactionCheck`）∥ 发送面（`chat`）按回合环同序（`agent/turn-loop.mjs:143-147`）——
+ *  - 11-3 / 11-9 = 安全点（`runCompactionCheck`）∥ 发送面（`chat`）按回合环同序（`agent/turn-loop.mjs` 里 `lastRole` 守卫之后紧接的那次 `runCompactionCheck` 调用）——
  *    该行设计的交互组件就是「预算面 ↔ 发送面」与「`splitHistory` 无中段支 → `shrinkOversized`」，故不进会话层；
  *  - 11-5 = **恢复链路 + 真会话链路**：盘上槽（巨历史 + `estimateSample`）→ `resumeSlot` → `applySession`
  *    （样本在此接回）→ `runAgent`。判的是「重启后继续大会话不再吃 400」。
@@ -31,6 +31,7 @@ import { runCompactionCheck } from "../../thincoder-core/agent/run-stages.mjs"
 import { chat } from "../../thincoder-core/provider/core.mjs"
 import { ASCII_CHARS_PER_TOKEN, ESTIMATOR_VERSION } from "../../thincoder-core/provider/rate.mjs"
 import { contextUsage, estimateTokens, tokenKey, tokenRatioOf } from "../../thincoder-core/token-window.mjs"
+import { assembleRequestMessages, flattenHistory } from "../../thincoder-core/context-push.mjs"
 import { policyBudget } from "../../thincoder-core/config.mjs"
 import { _resetSessionsDirForTest, _setSessionsDirForTest, slotPath, writeEndMarker, writeSessionFile } from "../../thincoder-core/session-slots.mjs"
 import { applySession, resumeSlot } from "../../thincoder-core/session-lifecycle.mjs"
@@ -45,30 +46,38 @@ const SUMMARIZE_SIG = "The conversation above is our work log so far"
 const asciiTokens = (n) => "x".repeat(n * ASCII_CHARS_PER_TOKEN)
 
 /**
- * 40 条短历史 + 一条巨消息落在中段（索引 20）——压缩切分把中段摘掉就落到线下。
- * 与批内单测同形夹具（`docs/batches/2026-10-26-context-overflow-absent.test.mjs`），此处不复用文件：
- * 单测档收口即删，集成档须自持。
+ * 20 轮 × 2 条的短历史 + 一条巨消息落在中段（第 10 轮内层）——压缩切掉中段就落到线下。
+ * 机读线按轮嵌套（外层每元素一轮）；巨消息落在保留窗（最后两轮）之外。
+ * 与批内单测同形夹具，此处不复用文件：单测档收口即删，集成档须自持。
  */
-const historyWithGiant = (tokens, { giantAt = 20, len = 40 } = {}) => {
-  const history = Array.from({ length: len }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }))
-  history[giantAt] = { role: "user", content: asciiTokens(tokens) }
+const historyWithGiant = (tokens, { giantTurn = 10, turns = 20 } = {}) => {
+  const history = Array.from({ length: turns }, (_, i) => ({
+    messages: [
+      { role: "user", content: `m${i * 2}` },
+      { role: "assistant", content: `m${i * 2 + 1}` },
+    ],
+  }))
+  history[giantTurn].messages[1] = { role: "assistant", content: asciiTokens(tokens) }
   return history
 }
 
 const isCompressRequest = (body) => String(body?.messages?.at(-1)?.content ?? "").startsWith(SUMMARIZE_SIG)
 
-/** 40 条短消息：可摘中段在、token 量极小——11-6 / 11-8 的 `history` 面（复刻 `#1833` 现场：`history` 只一百来 token）。 */
-const shortHistory = (len = 40) => Array.from({ length: len }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `m${i}` }))
+/** 20 轮的短历史：可摘中段在、token 量极小——11-6 / 11-8 的 `history` 面（复刻 `#1833` 现场）。 */
+const shortHistory = (turns = 20) => Array.from({ length: turns }, (_, i) => ({
+  messages: [{ role: "user", content: `m${i * 2}` }, { role: "assistant", content: `m${i * 2 + 1}` }],
+}))
 
 /**
- * 11-7 的夹具：可摘中段（索引 20 的巨消息）+ 尾部一条工具结果。
+ * 11-7 的夹具：可摘中段（第 10 轮内层那条巨消息，拍平第 21 条）+ 尾部一条工具结果。
  * 尾部 = 最近 `keepTail` 条（1M 窗口 40 条 ⇒ 16）——工具结果落在其中，压缩只摘中段，结果随 tail 逐字保留；
  * 回合请求里仍带着它，回复才引得至（业务可观察：压缩没把用户依赖的结果吃掉）。
  */
 const historyWithGiantAndTailResult = (tokens, result = "PINEAPPLE-42") => {
   const history = historyWithGiant(tokens)
-  history[38] = { role: "assistant", content: "", tool_calls: [{ id: "call_probe", type: "function", function: { name: "bulk_probe", arguments: "{}" } }] }
-  history[39] = { role: "tool", tool_call_id: "call_probe", content: result }
+  const last = history.at(-1)
+  last.messages[1] = { role: "assistant", content: "", tool_calls: [{ id: "call_probe", type: "function", function: { name: "bulk_probe", arguments: "{}" } }] }
+  last.messages.push({ role: "tool", tool_call_id: "call_probe", content: result })
   return history
 }
 
@@ -89,7 +98,9 @@ const giantTool = (tokens) => ({
 
 /** 工具调用帧（OpenAI 形：`delta.tool_calls` + `finish_reason:"tool_calls"`）——模型主动压缩那一路的载荷。 */
 const toolCallChunks = (call) => [
-  { choices: [{ delta: { tool_calls: [{ index: 0, id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) } }] }, finish_reason: null }] },
+  // 思考族（本夹具的模型 = deepseek-flash）的工具轮带推理原文：真服务端在思考模式下一定给；
+  // 工具轮缺回声是缺陷（`docs/core/design/AGENT-LOOP.md` §5.4），夹具不模拟那一态。
+  { choices: [{ delta: { reasoning_content: `call ${call.name} to compress the context`, tool_calls: [{ index: 0, id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) } }] }, finish_reason: null }] },
   { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
 ]
 
@@ -154,7 +165,7 @@ async function session(t, { history = [], handler, model = "deepseek-flash", com
   const agent = createAgent({
     provider,
     tools,
-    config: { agent: compactThreshold == null ? {} : { compactThreshold }, traces: { enabled: false } },
+    config: { agent: compactThreshold == null ? { planningNextMoves: false } : { compactThreshold, planningNextMoves: false }, traces: { enabled: false } },
     cwd,
     history,
   })
@@ -196,15 +207,17 @@ test('CLI 11-1 CLI 会话估算越线：压缩出现一次、回合请求照发�
   assert.equal(s.stub.requests[0].compress, true, "压缩在回合请求之前（先压再发）")
   assert.ok(s.stub.requests.every((r) => r.status === 200), "零 400")
   const turn = turnCalls(s.stub)[0]
-  assert.ok(turn.body.messages.some((m) => m.content === "continue"), "用户新发的那条消息随回合请求发出")
-  assert.ok(s.stub.requests.every((r) => r.body.max_tokens === undefined), "absent 语义不动——本批仍不发 max_tokens")
+  // 本轮起注入贴在这条用户消息的副本上（不另成消息）——用户那句话仍在，块接在其后。
+  const sentUserMsg = turn.body.messages.filter((m) => m.role === "user").at(-1)
+  assert.ok(String(sentUserMsg?.content ?? "").startsWith("continue"), "用户新发的那条消息随回合请求发出")
+  assert.ok(s.stub.requests.every((r) => typeof r.body.max_tokens === "number"), "absent 档也发出预留（计数与实发同一个数）")
 })
 
 test('CLI 11-2 摘要超长：处置链丢弃后照发，压后的请求落在上限内', { timeout: 120_000 }, async (t) => {
   const s = await session(t, {
     history: historyWithGiant(620_000),
     // 同上：窗口 320K ⇒ limit 262,144；阈值面早退（显式线 750,000），处置由起跑预判发起。
-    // 摘要桩回 700,000-token 内容（"y".repeat(2_800_000)，ASCII/4 口径 ⇒ 远超 limit）——
+    // 摘要桩回逐字 2,800,000 字符（按现口径 3 字符/token ≈ 933,000 token ⇒ 远超 limit）——
     // `CONTEXT-COMPACTION.md` §5.1 第 ⑥ 步：摘要压不到线下就当场丢弃，不等连续失败。
     providerFields: { modelContext: { "deepseek-flash": 320 } },
     compactThreshold: 750_000,
@@ -221,14 +234,18 @@ test('CLI 11-2 摘要超长：处置链丢弃后照发，压后的请求落在�
   assert.equal(turnCalls(s.stub).length, 1, "回合请求恰一次")
   assert.ok(s.stub.requests.every((r) => r.status === 200), "零 400")
 
-  // 业务可观察：发出去的那条请求落在用户设的窗口里（压后的历史估算 ≤ limit）
-  const sent = contextUsage(s.agent, s.agent._ctxBasis?.overhead ?? {})
-  assert.ok(sent.total <= 262_144, `压后的请求 ${sent.total} 应落在 limit 262,144 之内`)
-  assert.ok(s.stub.requests.every((r) => r.body.max_tokens === undefined), "absent 语义不动——仍不发 max_tokens")
+  // 业务可观察：压后的估算落在用户设的窗口里。读数口径 = `contextUsage`（history + system + tools），
+  // 它**不含** A ∥ C ∥ B 三段注入，而真实请求另由 `assembleRequestMessages` 拼上那三段——所以「估算合规」
+  // 不等于「发出去的那条合规」。本行预期红（设计缺口）：压缩摘要住 `_inject`，压缩判定与这个读数都看不见它；
+  // 源档不在本批笔下，故不在此例改口径，只把读数名写成它真量的那个量。
+  const after = contextUsage(s.agent, s.agent._ctxBasis.overhead)
+  assert.ok(after.total <= 262_144, `压后的估算 ${after.total} 应落在 limit 262,144 之内`)
+  assert.ok(s.stub.requests.every((r) => typeof r.body.max_tokens === "number"), "absent 档也发出预留（计数与实发同一个数）")
 })
 
 test('CLI 11-3 absent 档：越线强压一次后照发；未越线零压缩——deepseek 形状与退化档各验', { timeout: 120_000 }, async (t) => {
-  // 安全点 ∥ 发送面（`agent/turn-loop.mjs:119-131` 同序）：非会话层——本行的交互组件就是这两面。
+  // 安全点 ∥ 发送面（`agent/turn-loop.mjs` 里 `lastRole` 守卫之后紧接的那次 `runCompactionCheck` 调用——同序）：
+  // 非会话层，本行的交互组件就是这两面。
   const safetyPoint = async (model, tokens, handler, providerFields = {}) => {
     const stub = await providerStub(handler)
     t.after(() => stub.close())
@@ -238,21 +255,22 @@ test('CLI 11-3 absent 档：越线强压一次后照发；未越线零压缩—�
     const agent = createAgent({
       provider,
       tools: [],
-      config: { agent: {}, traces: { enabled: false } },
+      config: { agent: { planningNextMoves: false }, traces: { enabled: false } },
       cwd,
       history: historyWithGiant(tokens),
     })
-    // 安全点位形：生产循环只在末条为 user / tool 时检查（`agent/turn-loop.mjs:143-147`）。
-    agent.history.push({ role: "user", content: "continue" })
+    // 安全点位形：生产循环只在末条为 user / tool 时检查（`agent/turn-loop.mjs`）。
+    // 机读线按轮嵌套：新输入开一个轮元素。
+    agent.history.push({ messages: [{ role: "user", content: "continue" }] })
     // 阈值面抬到天上 ⇒ 本半段只量守卫（用户看到的那次「强压」）与发送面；阈值面不属本条被测面。
     const guardOnly = { threshold: Number.MAX_SAFE_INTEGER, callbacks, compactionOverhead: {}, signal: undefined, recentCallSigs: [] }
     agent._ctxBasis = { threshold: Number.MAX_SAFE_INTEGER, overhead: {} }
     let error = null
     try {
       await runCompactionCheck(agent, guardOnly)
-      // 回合请求的载荷 = 压缩后的真实历史（`agent/chat-call.mjs:19` 同形）——量「压完之后这一条发得出去」。
+      // 回合请求的载荷 = 装配出的真实请求（`assembleRequestMessages` 单点）——量「压完之后这一条发得出去」。
       await chat(provider, {
-        messages: [{ role: "system", content: "test-system" }, ...agent.history],
+        messages: assembleRequestMessages(agent, { systemPrompt: "test-system", toolsDeclared: false }),
         logCtx: { stage: "turn", traces: false },
       })
     } catch (e) {
@@ -277,13 +295,13 @@ test('CLI 11-3 absent 档：越线强压一次后照发；未越线零压缩—�
   assert.equal(under.events.compress.length, 0, "零压缩")
   assert.equal(compressCalls(under.stub).length, 0, "零压缩请求")
   assert.equal(turnCalls(under.stub).length, 1, "请求照发")
-  assert.equal(turnCalls(under.stub)[0].body.max_tokens, undefined, "absent 语义不动（不发 max_tokens）")
+  assert.equal(turnCalls(under.stub)[0].body.max_tokens, 65_536, "absent 档也发出预留：计数与实发同一个数（不再留服务端默认）")
 
-  // 半段三（256K 窗 / 256K 最大回答的模型 + 100,000）：absent 档 reserve 取服务端默认 65,536
-  // ⇒ limit 190,464、压缩线 140,464 ⇒ 100,039 既未到线也未越限，不误伤
+  // 半段三（256K 窗 / 256K 最大回答的模型 + 100,000）：absent 档 reserve = min(maxOutput, 65,536) = 65,536
+  // ⇒ limit 196,608、压缩线 max(96,000, floor(0.6 × 262,144)) = 157,286 ⇒ 100,039 既未到线也未越限，不误伤
   const degenerate = await safetyPoint("doubao-seed-2-1-turbo-260628", 100_000, () => ({ content: "handled" }))
   assert.equal(degenerate.error, null, "窄窗档不得被自己的上限卡死")
-  assert.equal(degenerate.events.compress.length, 0, "零压缩（100,039 未到 140,464）")
+  assert.equal(degenerate.events.compress.length, 0, "零压缩（100,039 未到压缩线 157,286）")
   assert.equal(turnCalls(degenerate.stub).length, 1, "请求照发")
 })
 
@@ -296,6 +314,9 @@ test('CLI 11-4a provider 回 400 越窗报文：压一次 + 重试一次，成�
   })
   let turnSeq = 0
   const s = await session(t, {
+    // 自适应面要压的是一段真中段：机读线里只有真实对话（注入不进线），所以夹具得自带可摘的中段，
+    // 否则「压一次」无处可压——那不是被测面。首请求本机估算远低于 limit，服务端仍报越窗。
+    history: shortHistory(),
     handler: (rec) => {
       if (rec.compress) return { content: "SUMMARY: compressed once for the retry." }
       turnSeq += 1
@@ -321,6 +342,8 @@ test('CLI 11-4b 二次越窗：typed 错误浮出、不再压、不截断', { ti
     },
   })
   const s = await session(t, {
+    // 同 11-4a：夹具自带可摘中段（注入不在线上），压一次才有东西可压。
+    history: shortHistory(),
     handler: (rec) => (rec.compress ? { content: "SUMMARY: compressed once, still over." } : { status: 400, text: overflowText }),
   })
 
@@ -339,24 +362,24 @@ test('CLI 11-4b 二次越窗：typed 错误浮出、不再压、不截断', { ti
 
 /** 真上游的计法比本机估算高 `TRUE_RATIO` 倍——现场读数 = 723,272 / 491,000（`provider/rate.mjs` 头注同记这一对）：
  *  「本机估 491,000 < 压缩线」而「服务端眼里 723,272 > limit」正是样本存在的理由，也是本行要断的那一跳。
- *  样本值照现场原样落盘；缩放的是夹具的历史体量——压缩线封顶后，现场那对体量在 1M 窗上落不进上面那个缺口。 */
+ *  样本值照现场原样落盘；缩放的是夹具的历史体量——压缩线改由六成窗口单支派生后，现场那对体量在 1M 窗上落不进上面那个缺口。 */
 const TRUE_RATIO = 723_272 / 491_000
 
 test('CLI 11-5 恢复带样本的长会话：首请求走估算支先压一次，不吃 400', { timeout: 120_000 }, async (t) => {
   // RTM 11-5 行的三个数：槽样本 num 723_272 / den 491_000（比 ≈1.473）· 窗档 `providers[].modelContext: 320`
-  // ⇒ window 327,680 · absent 档 reserve 65,536 ⇒ limit 262,144 · 压缩线 212,144（limit − 注入余量 50,000）。
-  // 窗档必须落在封顶门槛以下（`limit ≤ 312,144`）：那一带 `limit − threshold` 恒为 50,000，
-  // 「未校准在线上、校准后越线」这个前提才可达——1M 窗封顶后 threshold 262,144 而 limit 606,784，
-  // 解不出同时满足 `raw < threshold` 与 `raw × 1.473 > limit` 的 raw（下限 411,939 已高于上限）。
+  // ⇒ window 327,680 · absent 档 reserve 65,536 ⇒ limit 262,144 ·
+  // 压缩线 = max(96,000, floor(0.6 × 327,680) = 196,608) = 196,608（比例臂接管；窗口低于 160,000 时由 96,000 接管）。
+  // 「未校准在线上、校准后越线」这个前提要一个非空的缺口：raw < 压缩线且 raw × 1.473 > limit
+  // ⇒ raw ∈ (≈177,959, 196,608)；夹具取 195,000——落在窗档的交叉段，前提才可达。
   const GIANT = 195_000
   const SAMPLE = { num: 723_272, den: 491_000 }
   const provider = { model: "deepseek-flash", apiKey: "sk-test", modelContext: { "deepseek-flash": 320 } }
   // 前提三数读生产面同一出口 `policyBudget`（有效窗口那一侧）：压缩线、守卫与尾预算都读它——
-  // 用 `requestBudget` 取的是模型窗口那一侧，normal 档下逐位相同，但换档就会分叉，前提不再镜像被测路径。
-  const budget = policyBudget(provider, undefined, "normal")
+  // `requestBudget` 取的是同一算式，与它只在窗口那一边合流（有效窗口恒等于模型窗口，两个出口因此在窗口上同值）。
+  const budget = policyBudget(provider)
   assert.equal(budget.window, 327_680, `夹具前提：窗口读数 ${budget.window}`)
   assert.equal(budget.limit, 262_144, `夹具前提：limit = window − reserve = ${budget.limit}`)
-  assert.equal(budget.threshold, 212_144, `夹具前提：压缩线 ${budget.threshold}`)
+  assert.equal(budget.threshold, 196_608, `夹具前提：压缩线 ${budget.threshold}`)
 
   // 桩按真上游口径作答：输入估算 × TRUE_RATIO 越 limit 就回越窗 400（报文逐字同 11-4a 那一族）。
   const stub = await providerStub(({ compress, body }) => {
@@ -370,12 +393,13 @@ test('CLI 11-5 恢复带样本的长会话：首请求走估算支先压一次�
   t.after(() => stub.close())
   provider.baseURL = `http://127.0.0.1:${stub.port}`
 
-  // ① 盘上会话：可摘中段的巨历史（本机估算 ≈ 195,000）+ 校准样本（键 = `tokenKey(provider)`）
+  // ① 盘上会话：机读线 = 槽 `contextHistory`（按轮嵌套），可摘中段的巨历史（本机估算 ≈ 195,000）
+  // + 校准样本（键 = `tokenKey(provider)`）；`history` 是人读线，与机读线各是各的形态。
   const sessCwd = mkdtempSync(join(tmpdir(), "ctx-overflow-resume-"))
   _setSessionsDirForTest(join(sessCwd, "sessions"))
   t.after(() => { _resetSessionsDirForTest(); removeTempDirBestEffort(sessCwd) })
   writeSessionFile(slotPath(sessCwd, 1), {
-    version: 2, cwd: sessCwd, history: historyWithGiant(GIANT), contextHistory: [],
+    version: 2, cwd: sessCwd, history: [], contextHistory: historyWithGiant(GIANT),
     activeProvider: "stub", activeModel: provider.model, updatedAt: Date.now(),
     estimateSample: { key: tokenKey(provider), num: SAMPLE.num, den: SAMPLE.den, est: ESTIMATOR_VERSION },
   })
@@ -384,14 +408,14 @@ test('CLI 11-5 恢复带样本的长会话：首请求走估算支先压一次�
   // ② 真恢复链路：resumeSlot → applySession（样本在此被 restoreTokenSample 接回）
   const { slot, data } = await resumeSlot(sessCwd)
   assert.equal(slot, 1, "本端记录可用的槽应被复用")
-  const agent = createAgent({ provider, tools: [], config: { agent: {}, traces: { enabled: false } }, cwd: sessCwd, history: [] })
+  const agent = createAgent({ provider, tools: [], config: { agent: { planningNextMoves: false }, traces: { enabled: false } }, cwd: sessCwd, history: [] })
   applySession(agent, data)
   const ratio = tokenRatioOf(agent)
   assert.ok(ratio > 1, `恢复后校准比应 > 1（样本真的接回来了），实读：${ratio}`)
 
   // 前提读数（不是判据）：不校准 = 在线下（不会压），校准后 = 越过 limit（真上游会 400）——
   // 两者都在 ⇒ 这一次压缩只可能来自恢复出的样本。
-  const raw = estimateTokens(agent.history)
+  const raw = estimateTokens(flattenHistory(agent.history))
   assert.ok(raw < budget.threshold, `夹具前提：未校准估算 ${raw} 应低于压缩线 ${budget.threshold}`)
   assert.ok(Math.round(raw * ratio) > budget.limit, `夹具前提：校准后 ${Math.round(raw * ratio)} 应越过 limit ${budget.limit}`)
 
@@ -497,16 +521,17 @@ test('CLI 11-8 边界：模型主动压缩（context 工具）不受门拦 —�
 
 test('CLI 11-9 错误：无中段可摘 ⇒ 走确定性截断，门不拦、零摘要请求', { timeout: 120_000 }, async (t) => {
   // 安全点位形（与 11-3 同口径——本行设计的交互组件 = `splitHistory` 无中段支 → `shrinkOversized`）：
-  // 「无中段」只在整段历史就是那一条巨消息时出现；真会话里 `runAgent` 至少再推入两条机器提醒，
-  // `keepTailSize` / `splitHistory` 因而总能切出中段（len 2 ⇒ keepTail 0 ⇒ 中段 = 整段）。
-  const s = await session(t, { history: [{ role: "user", content: asciiTokens(10_000) }], handler: () => ({ content: "handled" }) })
+  // 「无中段」只在整段历史就是那一条巨消息时出现（机读线按轮嵌套：一轮、内层一条）；真会话里
+  // `runAgent` 会先推入本轮用户输入，`keepTailSize` / `splitHistory` 因而能切出中段。
+  const s = await session(t, { history: [{ messages: [{ role: "user", content: asciiTokens(10_000) }] }], handler: () => ({ content: "handled" }) })
   const callbacks = { onCompress: (info) => s.events.compress.push(info) }
 
   await runCompactionCheck(s.agent, { threshold: 5_000, callbacks, compactionOverhead: {}, signal: undefined, recentCallSigs: [] })
 
-  const body = String(s.agent.history[0]?.content ?? "")
+  // 读机读线的首条（不是装配出的请求首条：那里的首条是 `role:"system"`，不承载被测正文）
+  const body = String(flattenHistory(s.agent.history)[0]?.content ?? "")
   assert.match(body, /chars truncated/, "体内出现截断标记（shrinkOversized 的降级路）")
-  assert.ok(body.length < 30_000, "巨型消息确实被截断（30,000 字符 → 头尾保真）")
+  assert.ok(body.length < asciiTokens(10_000).length, "巨型消息确实被截断（原长 → 头尾保真）")
   assert.equal(s.events.compress.filter((e) => e.mode === "summary").length, 0, "零摘要压缩事件（门不拦降级路）")
   assert.equal(compressCalls(s.stub).length, 0, "零摘要请求（截断零网络）")
 })

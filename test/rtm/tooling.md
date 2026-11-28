@@ -5,17 +5,17 @@
 
 ## CLI 1. 对话里用工具，结果必须回到模型
 
-> 目的：工具结果原样回到模型，对话能接着走；轮内完整保留，跨轮保留最近两轮的工具过程，更早轮只留用户请求、最终回复与任务状态。
-> 节注：回指 = `docs/core/requirements/PROVIDER.md`「图像与工具回放」∥ `docs/core/design/CONTEXT-COMPACTION.md` §1.1「轮次机读投影」；交互组件 = `thincoder-core/agent/turn-projection.mjs` 的 `machineLineForSlot` ∥ `activeTurnRaw` ∥ `restoreMachineFromTurns` ∥ `thincoder-core/agent/turn-tool-process.mjs` 的 `retentionWindowStart` ⟷ `thincoder-core/session-lifecycle.mjs` 的 `applySession` ⟷ 槽 JSON；进入口 = 真 CLI 里压缩后关进程重开同一会话再问一句；六态（行序）= 1-1 正常 · 1-2 边界 · 1-3 边界 · 1-4 边界（Google 原生工具回放）· 1-5 正常（跨轮机读投影）· 1-6 正常（压缩检查点恢复）。
+> 目的：工具结果原样回到模型，对话能接着走；轮内完整保留，跨轮保留最近两轮的工具过程，更早轮删掉工具调用与配对结果、其余消息原序原样保留；线上不出现任务状态行。
+> 节注：回指 = `docs/core/requirements/PROVIDER.md`「图像与工具回放」∥ `docs/core/requirements/CONTEXT-COMPACTION.md` §5「轮次边界的机读历史」∥ `docs/core/design/CONTEXT-COMPACTION.md` §1.1「轮次的跨轮成形」；交互组件 = `thincoder-core/session.mjs` 的 `saveSession` ⟷ `thincoder-core/session-lifecycle.mjs` 的 `applySession` ⟷ 槽 `contextHistory` ∥ `thincoder-core/agent/turn-tool-process.mjs` 的 `retentionWindowStart`；进入口 = 真 CLI 里压缩后关进程重开同一会话再问一句；六态（行序）= 1-1 正常 · 1-2 边界 · 1-3 边界 · 1-4 边界（Google 原生工具回放）· 1-5 正常（跨轮成形）· 1-6 正常（压缩检查点恢复）。
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
 | 1-1 | 在 CLI 里让助手调用一次工具，然后继续同一段对话 | 会话流里有这次调用与它的结果，助手回复引用了结果，没有 400 | 无 | `test/integration/anthropic-tool-roundtrip.test.mjs` |
 | 1-2 | 同一轮里让助手连续调用两个工具，再继续对话 | 两个结果都回到模型，回复正常，没有 400 | 无 | `test/integration/anthropic-tool-roundtrip.test.mjs` |
-| 1-3 | 关掉进程，重开同一会话，历史回放后继续对话 | 回复接上新问题，没有 400；重开后的请求带上一程的用户请求、最近两轮的工具过程、最终回复与任务状态，工具调用与结果逐条配对 | 无 | `test/integration/anthropic-tool-roundtrip.test.mjs` |
+| 1-3 | 关掉进程，重开同一会话，历史回放后继续对话 | 回复接上新问题，没有 400；重开后的请求带每一轮的用户消息与助手文本、最近两轮的工具过程；第 1 轮的工具调用与结果不在线上；线上没有任务状态行 | 无 | `test/integration/anthropic-tool-roundtrip.test.mjs` |
 | 1-4 | 用本地假 Gemini 端点让真 CLI 调用 read，再继续对话 | 后续请求含带原签名的 functionCall 与含文件正文的 functionResponse；回复引用正文，无协议错误 | 无 | `test/integration/google-tool-roundtrip.test.mjs` |
-| 1-5 | 真 CLI 连续三轮对话（每轮用一次工具），第四轮的工具结果回来后上游拒掉那次请求（该轮不登记、进程仍在），随关进程重开同一会话再问一句 | 重开后的请求带最近两轮（第 2、3 轮）的工具过程、每一轮的用户请求、最终回复与任务状态，以及未登记那一段的原文（在途 ∥ 异常段不丢）；第 3 轮及更早（第 1 轮）的工具过程不再携带；机读线上每条工具调用都有对应的结果；恢复后经 `read_history` 仍可取回更早轮的工具结果 | 无 | `test/integration/turn-history-projection.test.mjs` |
-| 1-6 | 真 CLI 里让上下文压过一次（本套件由模型主动调用 `context` 工具触发强制压缩：压缩线是 1M 窗格的 600K，固定开销（system + tools）只占其中一小段，自动阈值在本套件跑不到），再关进程重开同一会话问一句 | 重开后的请求以摘要注记开头，其后只装切割点之后的轮记录，不含被摘要轮的原文；压缩不重做（重开后首请求的 system ∥ tools 前缀与压缩后一次同形，摘要调用零新增）；被摘要轮仍可从 `read_history` 取回 | 无 | `test/integration/turn-history-projection.test.mjs` |
+| 1-5 | 真 CLI 连续三轮对话（每轮用一次工具），第四轮的工具结果回来后上游拒掉那次请求（该轮不登记、进程仍在），随关进程重开同一会话再问一句 | 重开后的请求带每一轮的用户消息与助手文本、最近两轮（第 2、3 轮）的工具过程，以及未登记那一段的原文（在途 ∥ 异常段不丢）；第 3 轮及更早（第 1 轮）的工具过程不再携带；线上没有任何任务状态行；机读线上每条工具调用都有对应的结果；恢复后经 `read_history` 仍可取回更早轮的工具结果 | 无 | `test/integration/turn-history-projection.test.mjs` |
+| 1-6 | 真 CLI 里让上下文压过一次（本套件由模型主动调用 `context` 工具触发强制压缩：压缩线是 1M 窗格的 600K，固定开销（system + tools）只占其中一小段，自动阈值在本套件跑不到），再关进程重开同一会话问一句 | 重开后的请求里压缩摘要排在 `system` 与累积段之后、对话首条之前，其后紧跟对话首条（A 段与会话头块都不产生独立消息，头块落在一条用户消息的内容里），只装切割点之后的轮记录、不含被摘要轮的原文；压缩不重做（重开后首请求的 system ∥ tools 前缀与压缩后一次同形，摘要调用零新增）；被摘要轮仍可从 `read_history` 取回 | 无 | `test/integration/turn-history-projection.test.mjs` |
 
 ## CLI 3. 网页抓取的后端故障不外溢
 
@@ -45,7 +45,7 @@
 ## CLI 22. SSH 接网络设备：读得清、拿得全、判得准
 
 > 目的：接真网络设备时输出干净、长配置取得全、慢操作不误判就绪。
-> 节注：回指 = `docs/core/requirements/TOOLS.md`「SSH」；交互组件 = `ssh` 工具面 ⟷ 会话池 ⟷ 传输面（剥离 ∥ 帽窗 ∥ 四门）；进入口 = CLI 会话里让助手调 `ssh` 工具，用户看的是那一格工具结果回执；五态（行序）= 22-1 正常 · 22-2 正常 · 22-3 边界 · 22-4 正常 · 22-5 边界。
+> 节注：回指 = `docs/core/requirements/TOOLS.md`「SSH」；交互组件 = `ssh` 工具面 ⟷ 会话池 ⟷ 传输面（剥离 ∥ 帽窗 ∥ 四门）；进入口 = CLI 会话里让助手调 `ssh` 工具，用户看的是那一格工具结果回执；六态（行序）= 22-1 正常 · 22-2 正常 · 22-3 边界 · 22-4 正常 · 22-5 边界 · 22-6 正常。
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
@@ -54,6 +54,7 @@
 | 22-3 | 同一会话 `send`：替身按脚本在第 N 字节后停吐（同一会话内从「会吐」切到「不再吐」，`timeoutMs: 1500`） | 硬超时内返回可读句并点名未过的门（无提示符 ∥ 仍在输出 ∥ 一个字节都没回）；会话仍在 `list` 里（不静默挂起、不崩） | — | `test/integration/ssh-device-readability.test.mjs` |
 | 22-4 | 会话连上只实现经典 SCP 协议的替身（收不到 `-O` 即失败），让助手 `put` 一个 1 MiB 二进制文件到 `/flash/firmware.img` | 远端副本 `sha256` 与本地相等；工具回执 = 会话冠行 + 一行状态句（含 `bytes` 与 `exit 0`）；对话里不出现文件内容（本地前 64 字节零命中） | — | `test/integration/ssh-file-transfer.test.mjs` |
 | 22-5 | 同一会话 `get` 一份远端配置到项目内路径（工程模式 depth-0）：无在途号 ∥ 带在途号各一笔，再对已存在的目标补一笔不给 `overwrite` | 无在途号 ⇒ 写门拒（拒文 = 门本体）且本地档不存在；带在途号 ⇒ 落盘、`sha256` 与远端相等；目标已存在且不给 `overwrite` ⇒ 拒、原档字节零改 | — | `test/integration/ssh-file-transfer.test.mjs` |
+| 22-6 | 直调 `excludeSubagentTools(父面)` 读子代工具名集；给一个「子代理」对象与一个「主会话」对象各持一个 `_sshSessions` 池，对子代理调 `discardSshSessions`；再用 `ctx.runAgent` 注入假 runner 走两次同步飞刀（一次正常返回、一次抛错），让它在内部给子代理建池 | 子代面含 `ssh`、不含 `question`（父子面数量差 = 1）；子代理自己的池被清空、主会话池条数一字不变；四种缺席面返回 0 且不抛；池挂在 `history` 载体上时也排空；飞刀成功收尾后与异常退出后，它内部那个子代理的池都为空 | 红侧 = 排除集里还有 `ssh`（子代面缺它），或清池时动到父池，或 `subagent-actions.mjs` 成功收尾那处被摘掉（SSH-5 红）、`catch` 那处被摘掉（SSH-6 红）。三处 `finally`（async spawn ∥ 阻塞路 ∥ 异步飞刀）未覆盖 | `test/integration/subagent-ssh-face.test.mjs` |
 
 ## CLI 28. 拿行号改文档不会静默改错行
 
@@ -81,7 +82,7 @@
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
-| 31-1 | 会话里对一个词跑 `grep`、`bash`（脚本印同一批行：相对形 ∥ 驱动绝对形 ∥ MSYS 形）、`execute`（`code` 里 `readFileSync` 打印同两份档）、后台径再起一条 `async` 后台任务读其结算文本，VSC 端再以 `terminal` 缺省与 `"visible"` 各跑一次 `bash`；该词同时出现在一份批档、一份 `_archive` 档与一份状态档里 | 各面分别：过程档行以 `[process doc: not a design basis]` 开头且行其余部分逐字不变；状态档行逐字等于 `<file>:<line>: <text>`（无前缀）；命令面（`bash` ∥ 后台摘要 ∥ `execute` ∥ VSC 两出口）输出末尾多一行汇总且 N = 实标行数；`grep` 面零汇总行；`filter` 按原始行命中（前缀不参与过滤） | — | `test/integration/grep-process-doc-mark.test.mjs` |
+| 31-1 | 会话里对一个词跑 `grep`（默认一次、带 `includeProcessDocs: true` 再跑一次）、`bash`（脚本印同一批行：相对形 ∥ 驱动绝对形 ∥ MSYS 形）、`execute`（`code` 里 `readFileSync` 打印同两份档）、后台径再起一条 `async` 后台任务读其结算文本，VSC 端再以 `terminal` 缺省与 `"visible"` 各跑一次 `bash`；该词同时出现在一份批档、一份 `_archive` 档与一份状态档里 | `grep` 面：默认输出不含过程档正文、末行报 `[process docs: N … excluded by default …]` 且 N = 被排除的行数；取回时过程档行以 `[process doc: not a design basis]` 开头、紧随该档的层标识，末行报 `… included by request`；状态档行以层标识起首、其后仍为 `<file>:<line>: <text>`；命令面（`bash` ∥ 后台摘要 ∥ `execute` ∥ VSC 两出口）：过程档行带既有前缀、行其余部分逐字不变，状态档行零变化，输出末尾多一行汇总且 N = 实标行数；`filter` 按原始行命中（前缀不参与过滤） | — | `test/integration/grep-process-doc-mark.test.mjs` |
 | 31-2 | 同一次命令面输出里只用「长得像路径、盘上不存在」的日志行；另在一个祖先链无 manifest 的目录里跑同一件事 | 该行零打标、不进汇总计数（N = 0 ⇒ 无汇总行，输出逐字节不变）；出辖目录的命中行同样零打标 | — | `test/integration/grep-process-doc-mark.test.mjs` |
 
 ## CLI 34. 多实例共用一个浏览器（首开末关 · 用者计数）
@@ -170,16 +171,19 @@
 ## CLI 50. 三档模式切换、极简提示词与知识查询
 
 > 目的：同一互斥 mode 驱动命令、槽恢复和下一轮提示词；tiny 收窄自动注入并查询同一知识正文，完整档保持原语义。
-> 节注：回指 = `docs/core/requirements/PROMPT-SYSTEM.md` ∥ `docs/core/requirements/CONFIG.md` F13 ∥ `docs/core/requirements/SESSION.md` ∥ `docs/core/requirements/CONTEXT-COMPACTION.md`；机制单源 = 对应同名设计档；组件 = CLI 命令/会话槽 ⟷ prepareRun ⟷ 母版装配 ⟷ knowledge 资源 ⟷ 有效窗口；进入口 = 真 CLI 命令与本地脚本化模型端点；六态 = 50-1 正常 · 50-2 正常 · 50-3 边界 · 50-4 正常 · 50-5 正常 · 50-6 正常。
+> 节注：回指 = `docs/core/requirements/PROMPT-SYSTEM.md` ∥ `docs/core/requirements/CONFIG.md` F13 ∥ `docs/core/requirements/SESSION.md` ∥ `docs/core/requirements/CONTEXT-COMPACTION.md`；机制单源 = 对应同名设计档；工具描述书写口径 = `docs/core/design/TOOLS.md` §1.3「工具描述的书写口径」；组件 = CLI 命令/会话槽 ⟷ prepareRun ⟷ 母版装配 ⟷ knowledge 资源 ⟷ 有效窗口；进入口 = 真 CLI 命令与本地脚本化模型端点；九态 = 50-1 正常 · 50-2 正常 · 50-3 边界 · 50-4 正常 · 50-5 正常 · 50-6 正常 · 50-7 正常 · 50-8 正常 · 50-10 正常。
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
-| 50-1 | 真 CLI 起会话后执行 `/tiny` 切档进极简会话并发下一轮本地脚本化模型请求，再按槽文件恢复重开一个 agent 发一轮，读回两发请求体的 system 段与工具面；本行判的是母版装配 × 锚展开器的极简支 × 工具面三者同轮协作——母版供给一句常驻查询指引，锚展开器删掉锚与主题正文，工具面照旧给出 `knowledge` | ① 命令矩阵与槽 mode 一致，恢复后仍为 tiny；② 极简档常驻面含 `## Knowledge topics`，且触发句在英文原句 `When the method or a tool convention is unclear, query before acting` 上逐字命中（需求 §4 末条的中文口径即此句），项目规则仍保留；③ 极简档零个主题标题、零段主题正文（`prompts/knowledge` 与 `core/knowledge` 两类目录逐个判，不拿单条标题代全体）；④ 极简档不自动注入文档/记忆/大纲、不改写历史；⑤ 完整档同一节也在场（极简档删的是主题正文，不是这个入口） | 无 | `test/integration/tiny-mode.test.mjs` |
+| 50-1 | 真 CLI 起会话后执行 `/tiny` 切档进极简会话并发下一轮本地脚本化模型请求，再按槽文件恢复重开一个 agent 发一轮，读回两发请求体的 system 段与工具面；本行判的是母版装配 × 锚展开器的极简支 × 工具面三者同轮协作——母版供给一句常驻查询指引与一句锚形说明，锚展开器只认独占一行的锚（留锚行、删主题正文，行内标记按正文留着），工具面照旧给出 `knowledge` | ① 命令矩阵与槽 mode 一致，恢复后仍为 tiny；② 极简档常驻面含 `## Knowledge topics`，且触发句在英文原句 `When the method or a tool convention is unclear, query before acting` 上逐字命中（需求 §4 末条的中文口径即此句），项目规则仍保留；③ 极简档不内联主题正文而留锚行：`tiny.system` 里独占一行的 `{{knowledge:<id>}}` 锚的 id 集合与母版（本场景槽文件原文的锚）相等，空集判红——某个主题被误内联，它的锚行被正文替换，集合立刻少一个 id；抽样的 id 经 `knowledge` 工具 `get` 取回正文非空（正文存在且可取，缺席才是行为而不是空转）；④ 极简档不自动注入文档/记忆，且会话头块里没有依赖大纲那两段（`mode: tiny` 由会话头块供，与 normal 档同一个载体）；同一轮 normal 侧各断一条正向读数（相关文档 1 段、相关记忆 1 段）——正向那一半缺了，极简档的零量断言就是空转；⑤ 完整档同一节也在场（极简档删的是主题正文，不是这个入口），且 normal 档的依赖大纲只出现在会话头块那一处（不另成消息）；⑥ 极简档正文含 `{{knowledge:<id>}}` 标记字面原样（该节首句那句），完整档同一节首句也在场，且装配不抛错——行内标记按正文处理，只有独占一行才算锚 | 回指 = `docs/core/requirements/PROMPT-SYSTEM.md` §5「知识主题与单源」末条（读到 `{{knowledge:<id>}}` 的模型据此知道它是可查询的主题引用，不是残留占位符） | `test/integration/tiny-mode.test.mjs` |
 | 50-2 | 主代理与子代理分别调用 knowledge list/search/get，并查询未知主题、无匹配及纯查询主题 | 三档均有 knowledge；search 只定位、get 取完整主题；错误显式；纯查询主题不进入任何模式的提示词 | 无 | `test/integration/tiny-mode.test.mjs` |
 | 50-3 | 从真实 `thincoder-cli/src/tui.mjs` 入口装载完整 TUI 模块图 | startTUI 可用；cmd-advisor 不再引用 cmd-eng 已退役的 writeSessionFile 导出 | 回指 = `docs/cli/requirements/CRASH-REPORTS.md` F-CR1；旧实现由真实启动 SyntaxError 复现 | `test/integration/tiny-mode.test.mjs` |
-| 50-4 | 极简会话与完整会话各发一轮本地脚本化模型请求，读回请求体的工具面；同一极简会话里 `knowledge get tool-bash` 取一次展开面；再在极简会话内经 `consult_start` 起一次 consult 子代理，读它那一发请求体 | ① 极简档工具描述无锚字面、无展开面正文（`Output format:` ∥ `There is NO TTY` 均不在场），且等于母版去锚后的目标文本；② `knowledge get` 返回的正文逐字等于展开面原文；③ 完整档的 bash 描述 = 常驻面与展开面正文在锚处拼合，且展开面正文逐字等于 `prompts/knowledge/tool-bash.md` 的**正文**（首行 `aliases:` 声明不计入正文；不与批起快照的旧文比对）；④ 同一极简会话里 consult 的 `doc_check` 描述取完整档，主链仍取极简档；⑤ 工具数量与 schema 键集不缩水；⑥ 极简档与完整档请求体的每份工具 `input_schema` 逐字相等（含 `action` 枚举取值） | 无 | `test/integration/tool-description-tiers.test.mjs` |
-| 50-5 | 真 CLI 工程会话经 `/eng` 落槽后发一轮本地脚本化模型请求，读回请求体的工具面与 system 段 | 十一把入口工具仍带 `ledger`（带本地定位参数的十把另带 `project`，`ssh` 只按 `get` 判）且 `required` 逐字不变；两键 `description` 只剩一行身份句（本工具差异一句除外）；完整口径在工程会话的 system 段只出现一处，工具描述里不重述；写门十一把的 `input_schema` 在 normal 与 engineering 两档逐字相等 | 无 | `test/integration/tool-description-tiers.test.mjs` |
-| 50-6 | 真 CLI 用 1M 窗模型起会话，先经 `context` 工具 stats 读一组分母；`/tiny` 后发一轮本地脚本化请求再读同一组；再 `/normal` 后重读 | tiny 档 stats 首行分母 ∥ 请求预算窗口 ∥ 状态行百分比分母三处都是 262144，压缩线随之落在其下；切出后三处全部回到模型窗口（1M 夹具 = 1024000），不残留 262144；两档工具面与项目规则块不变 | 无 | `test/integration/tiny-mode.test.mjs` |
+| 50-4 | 极简会话与完整会话各发一轮本地脚本化模型请求，读回请求体的工具面；同一极简会话里 `knowledge get tool-bash` 取一次展开面；再在极简会话内经 `consult_start` 起一次 consult 子代理，读它那一发请求体 | ① 极简档工具描述保留锚行、无展开面正文（`Output format:` ∥ `There is NO TTY` 均不在场），且等于母版留锚的目标文本；② `knowledge get` 返回的正文逐字等于展开面原文；③ 完整档的 bash 描述 = 常驻面与展开面正文在锚处拼合，且展开面正文逐字等于 `prompts/knowledge/tool-bash.md` 的**正文**（首行 `aliases:` 声明不计入正文；不与批起快照的旧文比对）；④ 同一极简会话里 consult 的 `doc_check` 描述取完整档，主链仍取极简档；⑤ 工具数量与 schema 键集不缩水；⑥ 极简档与完整档请求体的每份工具 `input_schema` 逐字相等（含 `action` 枚举取值） | 无 | `test/integration/tool-description-tiers.test.mjs` |
+| 50-5 | 真 CLI 工程会话经 `/eng` 落槽后发一轮本地脚本化模型请求，读回请求体的工具面与 system 段 | 十一把入口工具仍带 `ledger`（带本地定位参数的十把另带 `project`，`ssh` 只按 `get` 判）且 `required` 逐字不变；两键 `description` 以身份句起首，其后只接本工具差异（`memory` 至多三句、`ssh` 一句），不重述完整口径；描述面的 CJK 段逐条命中设计 `docs/core/design/TOOLS.md` §1.3 登记的保留面，且表内每条都在渲染面真在场（表由用例声明一次，未登记即红、表内缺失也红）；带 `enum` 的参数描述不按 `enum` 顺序连续复列该参数取值；完整口径在工程会话的 system 段只出现一处，工具描述里不重述；写门十一把的 `input_schema` 在 normal 与 engineering 两档逐字相等 | 无 | `test/integration/tool-description-tiers.test.mjs` |
+| 50-6 | 真 CLI 用 1M 窗模型起会话，先经 `context` 工具 stats 读一组分母；`/tiny` 后发一轮本地脚本化请求再读同一组；再 `/normal` 后重读 | 三档读同一个有效窗口（模型窗口）：tiny 后 stats 首行分母 ∥ 请求预算窗口 ∥ 状态行百分比分母三处与起会话那一发逐位相同，压缩线也不随档变；切出后三处读数仍在同一档；两档工具面与项目规则块不变 | 红侧读数 = tiny 把窗口压到 262,144：切进后三处读数与压缩线全部变小 | `test/integration/tiny-mode.test.mjs` |
+| 50-7 | 真 CLI 工程会话经 `/eng` 落槽后发一轮本地脚本化模型请求，读回请求体的工具名集合；再在同一会话上配上 `agent.consultModels` 发一轮 | ① 工程模式主链工具名集合既无 `task` 也无 `plan`；② 空池既无 `consult_start` 也无 `consult_stop`；③ 池非空时两工具都在表内（工程模式不因模式位隐藏会诊面） | 无 | `test/integration/tool-description-tiers.test.mjs` |
+| 50-8 | 一份夹具母版里同一真实标识两形同存：一处独占一行、一处夹在句子里；同一份母版分别喂 `expandKnowledgeTopics` 的完整档与极简支，读回两份结果 | ① 句子里那处两档都按正文原样在场，不展开；② 独占一行那处完整档换成该主题正文（`doc-lookup` 全文），锚字面不留；③ 极简档该行原样留着、该正文不在场；④ 两档都不抛错 | 无 | `test/integration/tiny-mode.test.mjs` |
+| 50-10 | 直接调 `expandKnowledgeTopics` 与工具描述薄壳 `expandToolDescription`：完整档与极简档各喂一份含 `expand=lazy` 锚行的夹具母版、一份不带键与 `expand=inline` 并列的母版、以及 `expand=leez` 与 `bogus=lazy` 两条坏键行 | ① `expand=lazy` 的锚行在完整档逐字在场、该主题正文不在场，完整档残余扫描不把它判成坏锚；② 不带键与 `expand=inline` 的两行都内联主题正文，完整档里这两处锚字面不留；③ `expand=leez` 与 `bogus=lazy` 在完整档抛错，错误文本含作者写的那一行，极简档把两条锚行原样交回且不抛错；④ 工具描述面同判：不带键内联、`expand=lazy` 在完整档与极简档逐字在场且不内联、坏键在完整档失败；⑤ 键段至多一对：`expand=inline expand=lazy` 在完整档点名报错，不静默选边 | 回指 = `docs/core/requirements/PROMPT-SYSTEM.md` §5「知识主题与单源」末条 ∥ `docs/core/design/PROMPT-SYSTEM.md` §2「完整档与知识单源」 | `test/integration/tiny-mode.test.mjs` |
 
 
 ## CLI 52. ACP workMode 与 PLAN 分离
@@ -209,5 +213,26 @@
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
 | 55-1 | 真 CLI 起会话，在仓内造一个未 `git add` 的新档与一个已跟踪档，派 `git` 的 `commit` 携这两个路径；再单独派一次只携未跟踪档的 `commit` | ① 两次都以可读原因拒绝，报文点名未跟踪的那几个路径，并给「先 `git add`」与「不带 `path` 全量提交」两条出路；② 报文里不出现原始 `pathspec '…' did not match any file(s) known to git`；③ 拒绝后 `git log` 条数不变——该新档与其余档都没进提交（全有或全无，含已 staged 的改动） | 回落分支不构成拒：探针 `ls-files` 非零退出（路径规格语法错、HEAD 尚未出生）⇒ 该路径不判、由 git 报它自己的错 | `test/integration/git-commit-untracked-path.test.mjs` |
+
+## CLI 60. 检索与浏览默认不给过程档，取回时说清排除了多少
+
+> 目的：过程层（批档、归档件）是执行记录而不是设计依据——默认不让它挤进检索与浏览结果；真要它时显式取回，输出说清这一批被排除/取回了多少，读者不必猜结果集被裁过。
+> 节注：回指 = `docs/core/requirements/DOC-SYSTEM.md` §2 FR10 ∥ §3 N5；判据 = `docs/core/design/DOC-SYSTEM.md` §3.2「取回」；工具面形态 = `docs/core/design/TOOLS.md` §7.1；交互组件 = 四个浏览类工具的执行体（`thincoder-core/tools/search.mjs` 的 `grep` ∥ `glob` ∥ `ls`，`thincoder-core/tools/tree.mjs` 的 `tree`）⟷ 判据单源 `isExcludedRelPath` ⟷ `read` 的点名读面；进入口 = 用户在会话里让助手查一个词、列一个目录、看一眼目录树；两态（行序）= 60-1 正常 · 60-2 边界。
+
+| 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
+|---|---|---|---|---|
+| 60-1 | 临时项目里设计档与批档同含一个词，`grep` ∥ `glob` ∥ `ls` ∥ `tree` 各走一次默认与一次 `includeProcessDocs: true`；另在上一级目录跑一次 `ls` | 默认：四个工具的输出都不含过程档正文/条目，末行报 `[process docs: N …excluded by default…]` 且 N = 被排除的行或条目数；取回：同一查询出现正文/条目，`grep` 行首带既有 `[process doc: not a design basis]` 前缀，末行报 `…included by request`；过程层记下的隐藏不占配额；上一级 `ls` 里过程层目录仍在、目录行不产生报数 | 无 | `test/integration/process-doc-default-exclusion.test.mjs` |
+| 60-2 | 按名 `read` 一份批档 | 编号正文之前单起一行 `[batches]`，正文照常读到，且不产生报数行——点名读是显式请求，不存在「只能被排除、读不到」的档 | 无 | `test/integration/process-doc-default-exclusion.test.mjs` |
+
+## CLI 61. 文档命中自带层标识，改声明就跟着变
+
+> 目的：结果里每一份档自带它所属的层，读者不必回查 `docRoot` 就知道这一条来自需求、设计还是标准层；把某个根改到别处，标识随之变，代码一行不改。
+> 节注：回指 = `docs/core/requirements/DOC-SYSTEM.md` §2 FR9；判据 = `docs/core/design/DOC-SYSTEM.md` §3.1「层标识」；投影接口 = `docs/core/design/MANIFEST.md` §2.13；交互组件 = 层投影（`thincoder-core/declaration.mjs` 的 `docLayers` ∥ `docLayerOf`）⟷ 工具输出面（`grep` ∥ `ls` ∥ `read`）；进入口 = 用户在会话里让助手查一个词或读一份档；两态（行序）= 61-1 正常 · 61-2 边界。
+
+| 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
+|---|---|---|---|---|
+| 61-1 | 夹具项目声明 `requirements` ∥ `design` ∥ `modules`（根嵌在 `design` 根内）∥ `batches` ∥ `standards`，`specs` 显式 `null`；分别 `grep` 设计档、模块档、标准档，`ls` 设计目录，`read` 模块档 | 设计档行以 `[design]` 起首；模块档行以 `[modules]` 起首（最长声明根前缀优先，不被外层的 `design` 吃掉）；标准档行以 `[standards]` 起首；`ls` 的档行带层、目录行不带；`read` 的编号正文之前单起一行层标识 | 无 | `test/integration/doc-layer-label.test.mjs` |
+| 61-2 | 只改 `PROJECT-MANIFEST.json`：`docRoot.design` 搬到另一目录，再跑同一查询与同一次 `read` | 原来标 `[design]` 的那份档改标 `[unlayered]`（不落在任何声明根下），同一份声明里没动的 `modules` 层标识不变，代码零改 | 无 | `test/integration/doc-layer-label.test.mjs` |
+
 
 

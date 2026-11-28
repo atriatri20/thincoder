@@ -1,12 +1,25 @@
 aliases: 批次档, 实施记录, 工程实施
-Three steps: `append` (add text to the END of §5), `edit` (replace one anchored range inside it), `status` (your section's status line).
+四个写入步骤：`append`（把文本加到 §5 的**末尾**）、`edit`（替换它内部一个带锚的范围）、`update`（经 `entries` 一次原子应用多条 §5 的 `append`/`edit`）、`status`（§5 的状态行）。
 
-The record is the one bound to this spawn; its path arrives with the spawn, so there is no path parameter — one record serves one concurrent spawn, and yours is the in-flight one you were given.
+记录就是与本次派生绑定的那一份，它的路径随派生一起送到，因此没有路径参数 —— 一份记录服务一个并发派生，你的那份就是你拿到的在途记录。
 
-- `append` — `text` goes to the end of §5. Limit 20000 characters per call; longer is refused, so split it. A line that STARTS with the status-line form (`**状态行**：…`) is refused: that line has exactly one writer (`status`). Quote it with a leading `> `, or write prose. The implementation record is where the delivery summary, the decision-disclosure table, the audit and review rounds and the terminal state land — write it as the round actually ran.
-- `edit` — `oldText` must match exactly once, byte for byte, inside §5; `newText` replaces it (empty `newText` deletes it). Refused with nothing written: a blank `oldText`, zero hits, two or more hits (the matching lines are named), an anchor crossing the section boundary, an anchor touching the protected status line, and a replacement that would introduce a status line or leave more of them than before.
-- `status` — `value` carries exactly ONE legal keyword of §5's own word list (`实施完成`) plus decoration (surrounding symbols, a trailing ISO date, whitespace); prose goes to `note` and lands as a parenthetical.
+`read` 也在这一面，且不写任何东西：不给 `segment` 时返回记录的小节索引，给 `segment` + `offset` 时返回该小节的一个窗口（1 起算，最多 200 行；回执会给出下一个 `offset`）。
+它读整份记录，不只是 §5 —— §1 载着裁决，§2 是任务书。
 
-`segment` names the section you are writing — `"§5"` is this face's pen. Everything else on the record belongs to another author: §1 discussion, §2 design, §3 design review findings, §4 user approval and §6 verification are written by their own seats, and writing them is refused.
+- `append` —— `text` 落到 §5 末尾。每次调用上限 20000 字符；更长会被拒绝，请拆开。
+  **以**状态行形式开头的行（`**状态行**：…`）会被拒绝：这里没有任何通道添加这种行，
+  而本通道只能让它更少，绝不能让它更多。
+  要用它，就加前导 `> ` 引用，或者写成叙述。
+  交付摘要、决策披露表、核对与评审轮次以及终态都落在这里 —— 照这一轮实际怎么跑的就怎么写。
+- `edit` —— `oldText` 必须在 §5 内逐字节精确匹配一次；`newText` 替换它（`newText` 为空即删除）。下列情形被拒绝且不写任何东西：`oldText` 为空、零命中、两处及以上命中（会列出匹配的行）、锚跨越小节边界、锚碰到受保护的状态行，以及替换文本会引入状态行或让状态行比原先更多。
+- `status` —— `value` 只能携带 §5 词表里**一个**合法关键字 —— `进行中`（在途）或 `实施完成`（该小节的完成词）—— 外加装饰（外围符号、末尾 ISO 日期、空白）；叙述放进 `note`，以括号形式落盘。
 
-The record is a process document: it can be dropped whole once the round closes, so nothing normative may live only in it — a rule that must outlive the round belongs in the design document.
+`segment` 指名你写的小节 —— `"§5"` 是这一面的笔。其余各段归别的作者：§1 讨论、§2 设计、§3 设计评审结论、§4 用户批准与 §6 核验由各自的席位写，写它们会被拒绝。
+
+记录是过程文档，一轮收口后可以整份丢弃，因此任何规范性内容都不能只活在它里面 —— 必须活过这一轮的规则属于设计文档。
+
+**批次循环勾要。**
+
+| 逐字规则名 | 消费面 |
+|---|---|
+| `Batch cycle — landing check and §5` | eng-coder：append / edit / status 三步，交付落 §5，写没落盘报「§5 not written」。 |

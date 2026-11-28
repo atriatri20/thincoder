@@ -10,11 +10,9 @@
  * `onSubagentApproval` 两装配点改委托该档转口（R-4）。
  */
 
-import { ctxUsageForHistory } from "../specs.mjs"
+import { ctxUsageForAgent, ctxUsageForHistory } from "../specs.mjs"
 // 取比单源：该面板 agent 的估算校准比（§6.17——`tokenRatioOf` 是 `_tokRatio` 的唯一读出点）
 import { tokenRatioOf } from "@thincoder/core/token-window.mjs"
-// 档位单源（§2.3）：本面握 `panel._agent`，故自取当前档当参传给只握 provider 的 `specs.mjs`。
-import { resolveWorkMode } from "@thincoder/core/config.mjs"
 // X6（显示面消差批 §2.2）：sync 完成注记锚（turn-cap / stopped-by-user）——核零依赖叶
 // （`child-marks.mjs`；静态引入安全：该叶零 import ⇒ 端壳静态闭包不达 node:sqlite——W8 契约②）。
 import { TURN_CAP_MARK, STOPPED_MARK } from "@thincoder/core/agent/child-marks.mjs"
@@ -51,7 +49,7 @@ export { relaySubagentEventToken, relaySubagentContentChunk, emitToolPanel, post
  * Returns the per-turn ask function (bound to the panel's question queue + abort chain).
  */
 export function makeAskInPanel(panel) {
-  return (question, options) => new Promise((resolve) => {
+  return (question, options, meta = null) => new Promise((resolve) => {
     // C1（SESSION-FLOW-C F-C1d——修 H-D）：卡片带 promptId——webview 回传 → host 按 id 查队列
     // 条目（非无条件 shift——迟到/错序响应不 resolve 错队头）。id = panel 单调计数（每问自增）。
     panel._questionSeq = (panel._questionSeq ?? 0) + 1
@@ -59,7 +57,13 @@ export function makeAskInPanel(panel) {
     const entry = { id, resolve }
     panel._questionQueue.push(entry)
     panel._setStatus("waiting")
-    panel._panel?.webview.postMessage({ type: "question", question, options: options ?? null, promptId: id })
+    panel._panel?.webview.postMessage({
+      type: "question",
+      question,
+      options: options ?? null,
+      ...(Array.isArray(meta?.questions) && meta.questions.length > 0 ? { questions: meta.questions } : {}),
+      promptId: id,
+    })
     // Stop must release the waiting turn — an unanswered question would otherwise keep the
     // loop hung on this promise forever (user presses Stop, UI stays "running").
     const onAbort = () => {
@@ -182,12 +186,14 @@ export function buildPanelCallbacks(panel, deps) {
       if (relaySubagentContentChunk(panel, "text", tok)) return
       panel._panel?.webview.postMessage({ type: "token", text: tok })
     },
-    onReasoning: (r) => {
+    onReasoning: (r, meta) => {
       if (relaySubagentContentChunk(panel, "think", r)) return
-      panel._panel?.webview.postMessage({ type: "reasoning", text: r })
+      panel._panel?.webview.postMessage(
+        meta?.phase === "planning" ? { type: "reasoning", text: r, phase: "planning" } : { type: "reasoning", text: r },
+      )
     },
-    // Machine-only sub-turn boundary (advisor/verify/pending-task guard pushback
-    // + continue): the webview resets its block pointers so the next reasoning/
+    // Machine-only sub-turn boundary (advisor/verify guard pushback + continue):
+    // the webview resets its block pointers so the next reasoning/
     // content starts fresh — covers non-thinking models too (no reasoning stream
     // to trigger the webview's heuristic).
     onSubTurnBreak: () => { panel._panel?.webview.postMessage({ type: "turnBreak" }) },
@@ -230,12 +236,13 @@ export function buildPanelCallbacks(panel, deps) {
       totalUsage.prompt_cache_hit_tokens += u.prompt_cache_hit_tokens ?? 0
       totalUsage.prompt_cache_miss_tokens += u.prompt_cache_miss_tokens ?? 0
       totalUsage.reasoning_tokens += u.reasoning_tokens ?? 0 // C-12#6：✦ 段（transports 映射补全）
-      // M2（§2.1）：两值 = 核 `historyReading` 的一次读数（与 CLI 状态行同源——`inputBoxStyle`）。
+      // M2（§2.5）：两值 = 核 `contextReading` 的一次读数（与 CLI 状态行同源——`inputBoxStyle`）。
       // I16a（#677）：`ctxTokens` 同点产出——webview `context X% Yk` 尾串源（两值单次估算）。
-      // 第三参 = 该面板 agent 的校准比（`panel._agent` 未绑定 ⇒ `tokenRatioOf` 回 1 = 未校准档——显式取比，不靠默认值蒙过）。
-      // 第四参 = 当前档位（同`panel._agent`——tiny 档下百分比分母是有效窗口，不是模型窗口）。
-      const workMode = resolveWorkMode(panel._agent?.config?.agent)
-      const { tokens: ctxTokens, pct: ctxPct } = ctxUsageForHistory(history, p, tokenRatioOf(panel._agent), workMode)
+      // extras = 本回合暂存的固定开销（`agent._ctxBasis.overhead`）——**必传无缺省**；缺它就退回
+      // 仅 history 的估算，那是本批要消灭的第二个分子来源。无 agent 面（未委定）走 `ctxUsageForHistory`。
+      const { tokens: ctxTokens, pct: ctxPct } = panel._agent
+        ? ctxUsageForAgent(panel._agent, panel._agent?._ctxBasis?.overhead ?? {})
+        : ctxUsageForHistory(history, p, tokenRatioOf(panel._agent))
       // §6.30.11（协议 §3.2 行 18）：timer 计数随载荷（webview `⏰N` 段源——核 `_pendingTimers` 活读投影）
       const timers = panel._agent?._pendingTimers ?? []
       const expired = timers.filter((x) => x.expiresAt <= Date.now()).length
@@ -294,7 +301,7 @@ export function buildPanelCallbacks(panel, deps) {
     onPermissionRequired: permissionGate(panel),
     // D-B1: same-response non-readonly tools ask ONCE (approveAll / oneByOne / deny).
     onBatchPermissionRequest: batchPermissionGate(panel),
-    onQuestion: (question, options) => askInPanel(question, options),
+    onQuestion: (question, options, meta) => askInPanel(question, options, meta),
     // §6.22 ⑧（ssh-session 批 · VSC 腿）：凭据 / 秘密输入卡（`makeAskInPanel` 同族）——
     // 载荷 = 核结构化字段（值只在返回路上）；返回 `{ <name>: <值> }` ∥ null（取消）。
     onSecretInput: (payload) => askSecretInPanel(payload),
@@ -327,8 +334,8 @@ export function buildPanelCallbacks(panel, deps) {
   //    `permissionWithdrawn`；迟到弹卡 sig 已 abort ⇒ 即释放）；② model 供给（`escalate <model> #<id>`）；
   // ③ continue 键形解析（「键形才归属」单规则——文法单源 `parseRelayPath`）。
   cbs.onPermissionRequest = async (name, args) => {
-    // TURN-CAP-CONTINUE.md §1 #7 / D-TC15（2026-09-26）：`continue` 不在 AUTO 授权面——续期恒须人答
-    // （AUTO 其余名短路不变；撞帽收口见 turn loop digest 支）。
+    // TURN-CAP-CONTINUE.md §6 D-TC20：`continue` 不在 AUTO 自动放行面——续期由人答
+    // （AUTO 其余名短路不变；AUTO 档撞帽由批准档直接续跑，见 turn loop）。
     if (panel._autoApprove && name !== "continue") return true // live AUTO（`permissionGate` 同款 mid-turn 语义）
     // 归属键解析（单规则「键形才归属」——文法单源）：relay 名（`<role>#<id>/<tool>`）；
     // continue = 名锁死、键在 args.agent（全消耗才认——`zhipu:glm-5.2` 等非键形态回退）。
@@ -351,7 +358,7 @@ export function buildPanelCallbacks(panel, deps) {
         role: ownerKey.slice(0, hash),
         model: entry?.model ?? null,
         signal: entry?.controller?.signal ?? null,
-        // §1 #7 / D-TC15：续期不在 AUTO 授权面——本询豁免 gate 的 live AUTO 短路（键形分支）
+        // TURN-CAP-CONTINUE.md §6 D-TC20：续期不在 AUTO 自动放行面——本询豁免 gate 的 live AUTO 短路（键形分支）
         forceAsk: tool === "continue",
       })
       if (perm) return (await perm(tool, args, null)) === true

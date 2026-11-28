@@ -1,7 +1,7 @@
 # 设计评审凭证结算（DESIGN-TOKEN-SETTLEMENT）· 设计
 
 > 需求 = `docs/core/requirements/DESIGN-TOKEN-SETTLEMENT.md`。
-> 最近先例：`SESSION.md` 的槽安全写与 `LEDGER.md` 的失败可见。对齐 = 权威持久面、同步结算；分工 = 本档只管凭证。
+> 相邻设计档：`SESSION.md` 的槽安全写与 `LEDGER.md` 的失败可见。对齐 = 权威持久面、同步结算；分工 = 本档只管凭证。
 > 勘察证据：已读当前 subagent 槽清点/消费契约、评审守卫与批次收口。相关 = 多槽、选择器、批次与封印。
 
 ## 1. 定位
@@ -16,7 +16,7 @@ settleAdvisorRun 在结算点调用 persistEngTokens，使用 engTokenSlotFields
 
 ## 3. 门禁回读
 
-resolveDesignSlot 先读内存；miss 时通过 reconcileEngTokensFromSlot 回读权威槽，再做 TTL、严格相等、批归属与封印判断。
+resolveDesignSlot 先读内存；miss 时通过 reconcileEngTokensFromSlot 回读权威槽，只做槽定位。严格相等、TTL、批归属与封印由 gateDesignToken 判断，判定顺序与拒因见 `ENG-TOKEN-BINDING.md` §5。
 
 普通模式不经过工程凭证门。
 

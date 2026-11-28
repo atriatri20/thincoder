@@ -36,7 +36,9 @@ import { executeStatusAction, executeEscalateAction, executePanelAction, execute
 import { prepareScheduling, buildSpawnChild, executeConsumeDesignAction } from "./subagent-spawn.mjs"
 import { executeDesignSlotsAction } from "./design-slots.mjs"
 import { executeAsyncSpawn } from "./subagent-run.mjs"
-import { ROUND_VALUES, composeTaskBookBrief, isEngineeringRole } from "./spawn-gates.mjs"
+// SSH-TO-CODER T3（batch 2026-11-26-ssh-to-coder）：阻塞子代理结清时排空它自己的 ssh 池
+import { discardSshSessions } from "./ssh-session.mjs"
+import { ROUND_VALUES, EXPLORE_THOROUGHNESS_VALUES, composeTaskBookBrief, isEngineeringRole } from "./spawn-gates.mjs"
 // #15 描述外置：描述文本单点 = tool-docs/subagent.md（DESC 单解析面，缺档抛错语义不变）
 import { DESC } from "../tools/shared.mjs"
 
@@ -108,9 +110,9 @@ export function buildSyncStoppedReport(role, capturedOutput, designId) {
 /**
  * subagent tool — ONE tool, NINE actions (AGENT-LOOP-SUBAGENT.md §6.7 +
  * SUBAGENT-OBSERVE-SEND): spawn (default) / status (non-blocking pool query) / observe
- * (inspect a running/queued/done async child's recent activity + current tool — docs/cli/design/TUI.md §6.8) /
+ * (inspect a running/queued/done async child's recent activity + current tool — AGENT-LOOP-SUBAGENT.md §2.2 observe/send) /
  * send (inject a direction into a RUNNING async child — consumed at its next turn
- * boundary as an ordinary instruction — §6.8) / escalate (飞刀 — hand implementation to
+ * boundary as an ordinary instruction — AGENT-LOOP-SUBAGENT.md §2.2 observe/send) / escalate (飞刀 — hand implementation to
  * a stronger model) / cancel (stop ONE background subagent — AGENT-LOOP-SUBAGENT.md §6.7.2) / panel (view + fix
  * the live subagent panel — AGENT-LOOP-SUBAGENT.md §6.7.2) / consume-design (parent-side chain-terminal token
  * consumption — ENGINEERING-MODE.md §2.6, 2026-09-07; selectors designId / designIds / expired /
@@ -138,12 +140,12 @@ export const subagentTool = {
   parameters: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["spawn", "status", "escalate", "cancel", "panel", "consume-design", "observe", "send", "design-slots"], description: "Which action — spawn (default) / status / observe / send / escalate / cancel / panel / consume-design / design-slots; semantics per action in the tool description." },
+      action: { type: "string", enum: ["spawn", "status", "escalate", "cancel", "panel", "consume-design", "observe", "send", "design-slots"], description: "Which action to run; `spawn` is the default. Semantics per action in the tool description." },
       view: { type: "boolean", description: "action:'panel' only: true (default) = the live panel blocks as the user sees them; false without freeze = error. Mutually exclusive with freeze (freeze wins)." },
       freeze: { type: "string", description: "action:'panel' only: block key of a digested-stuck block — reclaims it into the conversation; refused for running/done/unknown blocks or a still-pending report; works on the CLI TUI panel and on the desktop renderer panel (live readback of the blocks as the user sees them)." },
-      task: { type: "string", description: "For action:'spawn': non-engineering roles (explore / plan / coder / tester) — OPTIONAL free-text supplement; the brief itself is the four core parameters (goal / knownFacts / acceptance / reportFormat) + scope. Engineering roles (eng-coder / eng-designer) take NO task-book text parameters — their task book is batch record §2 (batchDoc), read by the child itself. For action:'escalate': the brief (goal, constraints, entry files, acceptance criteria)." },
-      context: { type: "string", description: "Optional background for non-engineering spawns (explore / plan / coder / tester) only; action:'spawn' only." },
-      role: { type: "string", enum: ["explore", "plan", "coder", "eng-coder", "eng-designer", "tester"], description: "The sub-agent role — see the role matrix in the tool description. Exact spelling required. action:'spawn' only (escalate spawns its own expert internally)." },
+      task: { type: "string", description: "For action:'spawn': non-engineering roles — OPTIONAL free-text supplement; read-only role (explore) requires goal + scope (knownFacts / acceptance / reportFormat optional), while coder / tester require all five. Engineering roles (eng-coder / eng-designer) take NO task-book text parameters — their task book is batch record §2 (batchDoc), read by the child itself. For action:'escalate': the brief (goal, constraints, entry files, acceptance criteria)." },
+      context: { type: "string", description: "Optional background for non-engineering spawns (explore / coder / tester) only; action:'spawn' only." },
+      role: { type: "string", enum: ["explore", "coder", "eng-coder", "eng-designer", "tester"], description: "The sub-agent role — see the role matrix in the tool description. Exact spelling required. action:'spawn' only (escalate spawns its own expert internally)." },
       model: { type: "string", description: "action:'spawn': provider/model override ('provider:model', a provider, or a model name on the parent's provider) — defaults config.agent.subagentModels[role] → config.agent.subagentModel → the parent's provider; \"default\" inherits. action:'escalate': a consult candidate (default = the first)." },
       designToken: { type: "string", description: "REQUIRED for role='eng-coder': the exact token issued by advisor(type='design') after the review passed — copy it verbatim from the design-slots row (the text after designToken=). missing or mismatched = the spawn is refused; an expired token is refused with expired named. Pass it on every eng-coder spawn, fix rounds included (they reuse the same token)." },
       designId: { type: "string", description: "role='eng-coder': the designId echoed with the approved token — required to pick between concurrent designs (optional for one). action:'consume-design': the single-slot selector (required to pick between several; the gate refuses to guess); see designIds / expired / olderThanDays for batch consumption. action:'design-slots': filter the inventory to one slot (trimmed exact match; an empty string means no filter; an unknown id is refused with the held id list)." },
@@ -152,11 +154,12 @@ export const subagentTool = {
       olderThanDays: { type: "number", description: "action:'consume-design' (batch): close out every slot older than N days (age > N; exactly ONE selector per call)." },
       batchDoc: { type: "string", description: "REQUIRED for role='eng-coder'/'eng-designer': the batch record path (e.g. <repo>/docs/batches/<batch>-<topic>.md; relative paths resolve against the session cwd first, then candidate project roots — or absolute) — the task book this spawn implements/writes. This IS the task book for engineering roles — batch record §2, read by the child itself. Refused when absent, when the path does not resolve to a readable file, or when that record already has an in-flight spawn — one batch record serves one concurrent spawn: wait for the occupant to settle (or cancel it) before spawning again. The content is never validated. role='coder' (normal mode): optional — binds this spawn's §5 record-write channel (unbound ⇒ the main agent records §5 on its behalf); when provided the path must resolve to a readable file." },
       round: { type: "string", enum: ROUND_VALUES, description: "REQUIRED for role='eng-coder'/'eng-designer': initial (first round for this design) or fix (a correction round reusing the same designId+designToken; docs FIRST). No default — missing = refused." },
-      goal: { type: "string", description: "REQUIRED for role='explore'/'plan'/'coder'/'tester' (non-engineering task book): the task book's goal & why — the problem this solves and the cost chain (content only, no label — the runtime composes the labels)." },
-      knownFacts: { type: "string", description: "REQUIRED for role='explore'/'plan'/'coder'/'tester' (non-engineering task book): the facts and file paths the parent already verified — the child must not re-explore them." },
-      scope: { type: "string", description: "REQUIRED for role='explore'/'plan'/'coder'/'tester' (non-engineering task book, the fifth parameter): scope & forbidden scope — what to read / search and what not to touch." },
-      acceptance: { type: "string", description: "REQUIRED for role='explore'/'plan'/'coder'/'tester' (non-engineering task book): acceptance criteria — machine-verifiable (commands / thresholds / assertion counts)." },
-      reportFormat: { type: "string", description: "REQUIRED for role='explore'/'plan'/'coder'/'tester' (non-engineering task book): the delivery-report format the child must produce." },
+      goal: { type: "string", description: "REQUIRED for role='explore'/'coder'/'tester' (non-engineering task book): the task book's goal & why — what question to answer or what problem to solve (content only, no label — the runtime composes the labels)." },
+      knownFacts: { type: "string", description: "REQUIRED for role='coder'/'tester', OPTIONAL for role='explore': facts and file paths the parent already verified so the child does not re-explore them." },
+      scope: { type: "string", description: "REQUIRED for role='explore'/'coder'/'tester' (non-engineering task book): scope & forbidden scope — what to read / search and what not to touch." },
+      acceptance: { type: "string", description: "REQUIRED for role='coder'/'tester', OPTIONAL for role='explore': machine-verifiable acceptance criteria (commands / thresholds / assertion counts)." },
+      reportFormat: { type: "string", description: "REQUIRED for role='coder'/'tester', OPTIONAL for role='explore': the delivery-report format the child must produce." },
+      thoroughness: { type: "string", enum: EXPLORE_THOROUGHNESS_VALUES, description: "role='explore' only (optional): search depth preset (defaults to medium when omitted)." },
       async: { type: "boolean", description: "Required: `true` = async spawn (report via the auto channel); `false` = blocking; omitting it is refused. At depth>0 every spawn is synchronous — an explicit `async: true` there is refused. action:'escalate' keeps its own form: omission there still means the async flight, and `false` asks for the blocking one." },
       files: { type: "array", items: { type: "string" }, description: "action:'spawn' only: the file write-domain this task declares — file-level paths only (cwd-relative or absolute; directories rejected — they bypass the conflict detector). Overlapping-file tasks serialize automatically. Omit = no conflict detection." },
       dependsOn: { type: "array", items: { type: "string" }, description: "action:'spawn' only: ids from prior async returns whose outcome this task needs — queues until every dependency settles, then starts. Consumed ids count as satisfied; a cancelled/failed dependency stays queued marked 'dependency cancelled' until you decide (AUTO sessions auto-start). Unknown ids error." },
@@ -182,13 +185,6 @@ export const subagentTool = {
       // have no async pool / panel mirror to query in a child context.
       if ((ctx.depth ?? 0) > 0 && (ctx.agent?._role === "eng-coder" || ctx.agent?._role === "eng-designer")) {
         throw new Error(`only action:'spawn' (sync explore children) is available inside an ${ctx.agent._role} — escalate/status/cancel/panel/consume-design/design-slots/observe/send are not`)
-      }
-      // AGENT-LOOP-ASYNC-POOL.md §6.8 N3/D-S6 spawn gate (manual tier): auto-turn digests may not spawn —
-      // async OR blocking — the digest must stay organize-only. The escalate
-      // action spawns a write child too, so the same mechanical refusal applies
-      // (AUTO tier exempt — user authorized unattended continuation).
-      if (action === "escalate" && ctx.agent?._inAutoTurn && !ctx.agent?.autoApprove) {
-        return JSON.stringify({ status: "error", error: "cannot spawn subagents from a manual auto-turn — wait for user input" })
       }
       if (action === "status") return executeStatusAction(args, ctx)
       if (action === "escalate") return await executeEscalateAction(args, ctx)
@@ -256,8 +252,8 @@ export const subagentTool = {
   if (parent.config?.agent?.engineering && role === "coder") {
     throw new Error("Engineering mode: role='coder' is disabled — use role='eng-coder' for implementation tasks (or role='eng-designer' for design writing).")
   }
-  if (parent.config?.agent?.engineering && role === "plan") {
-    throw new Error("Engineering mode: role='plan' is disabled — the engineering-mode enum is explore / eng-designer / eng-coder / tester (plan is a normal-mode role).")
+  if (role === "plan") {
+    throw new Error("role='plan' subagent is retired — plan micro-steps directly in the main session with `peek` + `task` (or enter read-only plan mode via the `plan` tool).")
   }
     if (!parent.config?.agent?.engineering && role === "eng-coder") {
       throw new Error("Engineering mode is not active — use role='coder' for implementation tasks.")
@@ -269,14 +265,8 @@ export const subagentTool = {
       throw new Error("Engineering mode is not active — role='eng-designer' is engineering-mode only (it writes the requirements/design documents inside the engineering workflow); use role='explore' or role='plan' for read-only work.")
     }
 
-    // AGENT-LOOP-ASYNC-POOL.md §6.8 N3/D-S6 spawn gate (manual tier): auto-turn digests may not spawn — async
-    // OR blocking — the digest must stay organize-only. AUTO tier (autoApprove) is
-    // exempt (推进型 — user authorized unattended continuation). Mechanical refusal
-    // so the digest never pops a permission panel or chains new background work.
-    // （escalate 动作的同类拒绝在 action 分流处——本检查只管 spawn 路径。）
-    if (parent._inAutoTurn && !parent.autoApprove) {
-      return JSON.stringify({ status: "error", error: "cannot spawn subagents from a manual auto-turn — wait for user input" })
-    }
+    // AGENT-LOOP-ASYNC-POOL.md §8.7「工具面与审批呈递不按轮型改变」：派活只受工具自身准入约束——
+    // `_inAutoTurn` 是显示与轨迹标记，不参与准入（两径无轮型门）。
 
     // §20 准入（2026-09-05 module-split——prepareScheduling verbatim 迁
     // subagent-spawn.mjs：参数形态/unknown id/依赖环/阻塞 sync 判定；files 目录声明
@@ -383,6 +373,9 @@ export const subagentTool = {
       // R7 防跨回合残留：成功/折叠②/整回合停①/错误③ 四出口统一注销（设计"三路径"
       // 口径 = 成功/折叠/整回合停——错误③ 同样 rethrow 经 finally——同归本注销）
       disarm()
+      // SSH-TO-CODER T3：阻塞子代理退出即清它自己的 ssh 池（四出口同归这里）。
+      // 阻塞路没有撞帽挂起（`registerTurnCapCheckpoint` 对 sync 族直接返 false）——不用判暂停。
+      discardSshSessions(child)
     }
     // §6.8.2 R23 D-R23c1（评审 #1 🅰——生成侧补发射）：sync spawn 同步收尾——若本 spawn
     // 处于嵌套上下文（ctx.callbacks 已是嵌套 wrapper——eng-coder 内 explore 审计）→

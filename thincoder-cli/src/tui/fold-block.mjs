@@ -7,7 +7,7 @@
  * 最高占屏 60%，底控件必落在视口内，展开永远可逆。
  *
  * 消费方（render-conversation.mjs 六处折叠点）：
- *   1. 子agent 活动区块（运行中 / 冻结，docs/cli/design/TUI.md §6.8）
+ *   1. 子agent 活动区块（运行中 / 冻结，docs/cli/design/TUI.md §2 渲染）
  *   2. advisor 评审块（运行中 _advisorBlocks / 冻结 _frozenAdvisor）
  *   3. 长消息折叠（long-N）/ 连续 dim 折叠（fold-N）
  *
@@ -15,8 +15,8 @@
  * 保留各自语义；本组件统一展开态、封顶、控制行、tail 提取、blocks→行时间线。
  */
 import { C } from "./ansi.mjs"
-import { formatTables, sanitizeDisplay, sliceByWidth, stringWidth, wrapText } from "./render.mjs"
-import { renderMarkdownInline, renderMarkdownHeading } from "./markdown.mjs"
+import { closeOpenSgr, formatTables, sanitizeDisplay, sliceByWidth, stringWidth, wrapText } from "./render.mjs"
+import { renderMarkdown, renderMarkdownInline, renderMarkdownHeading } from "./markdown.mjs"
 import { renderMathInline, renderMathBlock } from "./math.mjs"
 
 /** Expanded-section height cap: 60% of the terminal's row count (user ruled
@@ -103,7 +103,7 @@ export function renderFoldedHead({ header, body, tailLines = 3, cols = 80 }) {
     .slice(-tailLines)
     .map((l) => ({
       ...l,
-      text: sliceByWidth(`│ ${l.text.replace(/^(?:│ ?| {2}│ ?| {2})/, "")}`, cols - 2),
+      text: closeOpenSgr(sliceByWidth(`│ ${l.text.replace(/^(?:│ ?| {2}│ ?| {2})/, "")}`, cols - 2)),
       color: C.dim,
       _skipDimFold: true,
     }))
@@ -128,11 +128,13 @@ export function renderMarkdownPreservingWidth(text) {
   }).join("\n")
 }
 
-// Math runs BEFORE markdown (TUI.md §9.1D): `$...$`/`$$...$$` are opaque to markdown
-// (so `x**2` inside a formula isn't misread as bold), and the Unicode approximation
-// is measured by renderMarkdownPreservingWidth's width-compensation math.
-export function renderMathAndMarkdown(text) {
-  return renderMarkdownPreservingWidth(renderMathInline(renderMathBlock(text)))
+// Math runs BEFORE markdown (TUI.md §2 渲染) and ONLY outside fenced code blocks:
+// `$...$`/`$$...$$` are opaque to markdown, fenced code blocks are opaque to both math and markdown.
+export function renderMathAndMarkdown(text, width) {
+  return renderMarkdown(text, {
+    width,
+    transformText: (plain) => renderMathInline(renderMathBlock(plain)),
+  })
 }
 
 /**
@@ -165,7 +167,7 @@ export function renderMathAndMarkdown(text) {
     }
     const rows = block.kind === "think"
       ? source.split("\n")
-      : formatTables(block.kind === "text" ? renderMathAndMarkdown(source) : source, cols - pad)
+      : formatTables(block.kind === "text" ? renderMathAndMarkdown(source, cols - pad) : source, cols - pad)
     for (const line of rows) {
       for (const wrapped of wrapText(line, cols - pad)) {
         out.push({ text: `${gutter}${wrapped}`, color, _skipDimFold: true })
@@ -210,7 +212,7 @@ export function renderExpandedBlock({ body, foldKey, state, maxRows, label, cols
     // paints the same column without introducing trailing whitespace.
     if (!l.text || !l.text.trim()) return { ...l, text: "│", _skipDimFold: true }
     const raw = l.text.replace(/^(?:│ ?| {2}│ ?| {2})/, "")
-    return { ...l, text: sliceByWidth(`│ ${raw}`, cols - 2) }
+    return { ...l, text: closeOpenSgr(sliceByWidth(`│ ${raw}`, cols - 2)) }
   })
   const out = [blankLine(), foldHintLine(`▼ … ${label} — click to collapse`, foldKey)]
   const cap = foldCapRows(maxRows)

@@ -1,5 +1,5 @@
 /**
- * suspension-drive.mjs — AGENT-LOOP-ASYNC-POOL.md §6.8 挂起会话驱动器（TUI 面——**取核驱动装配**）。
+ * suspension-drive.mjs — AGENT-LOOP-ASYNC-POOL.md §1 挂起与 digest 挂起会话驱动器（TUI 面——**取核驱动装配**）。
  *
  * B1-P3（2026-09-29 · 批档 `2026-09-29-parity-b1-vsc-core` §2.4-2）：状态机本体（步骤 1–4 ∕ 退出清场 ∕
  * 等待三态 ∕ timer 第四态）出核 `@thincoder/core/agent/suspension.mjs` `startSuspension`——本档 =
@@ -84,8 +84,8 @@ function backgroundStatusText(agent) {
     : "后台子代理收尾…"
 }
 
-/** 消化轮：系统驱动的 auto-turn（D-S6）。手动档不传权限/问答 handler（D-S7——denied 不弹面板
- *  不悬挂）；F-UC8：标签按因两档、两行同守 `pend0 > 0`、终态 ≠ ok ⇒ aborted。
+/** 消化轮：系统驱动的 auto-turn（D-S6）。审批面按批准档给——消化轮与用户回合共用同一份 `ctx`
+ *  （AGENT-LOOP-ASYNC-POOL.md §8.7：不按轮型摘 handler）；F-UC8：标签按因两档、两行同守 `pend0 > 0`、终态 ≠ ok ⇒ aborted。
  *  #726 写点①：起跑 ∥ 收尾各「可见行 + 记录」同点双动作——文案 = lifecycle-records 单一实现
  *  （live ∥ 重建同调）；`ms` 与行文案 `seconds` 同值单算式（同一 `ms` 派生）。
  *  **本批 2026-10-01（自然形跟正 · 台账 #768 —— 用户 08:21「CLI/VSC也跟。」）**：① 行出即留——
@@ -93,11 +93,10 @@ function backgroundStatusText(agent) {
  *  （沿 #754 裁 A）——起跑行族落盘后 ⇒ 起跑快照（起跑刻 pending 单容器）逐条冻结入流，落位 = 本族之后；
  *  ③ 终态行 = **到达序追加于当刻流末**（`pushLine`——零就地换文 ∥ 不动原起跑行）。
  *  导出面 = 单元测试档直驱（生产唯一调用 = 本档 `driveTurn`）。
- *  **消化账务批（2026-10-05 · 台账 #930 · §6.31.6）**：收尾 `unsettled` 随记录（非上行轮——与桌面 ∥
+ *  **消化账务批（2026-10-05 · 台账 #930 · §6.31.6）**：收尾 `unsettled` 随记录（与桌面 ∥
  *  VSC 同判据；判据单源 = 核 `unsettledCount`）⇒ 终态行之后再落残余行（`digest.residue`——lifecycle-records 单实现）。 */
 export async function digestTurn(ctx, upstream = false) {
   const { agent, state, pushLine } = ctx
-  const manual = !agent.autoApprove
   const pend0 = pendingFamilyCount(agent) // 起跑数前置（起跑行与收尾行同源）
   const ask = upstream ? upstreamAskLabelVars(agent) : null
   const carrier = recordCarrier(state, agent)
@@ -107,17 +106,14 @@ export async function digestTurn(ctx, upstream = false) {
   // 起跑窗（起跑行族落盘后——沿 #754 裁 A）：起跑快照逐条冻结入流（主面；`reclaim` = 兜底幂等）
   const tail = state.lines.length
   freezeStartSnapshot(state, agent, tail)
-  const digestCtx = manual
-    ? { ...ctx, askPermission: null, askBatchPermission: null, askQuestion: null, askSecretInput: null }
-    : ctx
   const d0 = Date.now()
   logEvent("digest:start", { pendingN: pend0, ...(upstream ? { upstream: true } : {}) })
-  const outcome = await runAgentTurn(digestCtx, "", { autoTurn: true, upstreamTurn: upstream, skipSession: true })
+  const outcome = await runAgentTurn(ctx, "", { autoTurn: true, upstreamTurn: upstream, skipSession: true })
   const ms = Date.now() - d0
   logEvent("digest:end", { pendingN: pendingFamilyCount(agent), ms, ...(upstream ? { upstream: true } : {}) })
-  // 消化账务批（§6.31.6）：非上行轮且 > 0 才携 `unsettled`（残余行载荷——与桌面 ∥ VSC 同判据；
-  // 消化轮 = `autoTurn ∧ ¬upstreamTurn`，§6.31.2）
-  const unsettled = upstream ? 0 : unsettledCount(agent)
+  // 消化账务批（§6.31.6 ∥ AGENT-LOOP-ASYNC-POOL.md §8.8）：未销账 > 0 才携 `unsettled`（残余行载荷——
+  // 账目读数是账的状态，不因是上行轮而隐去；判据单源 = 核 `unsettledCount`）。
+  const unsettled = unsettledCount(agent)
   const endRec = digestEndRecord({ ok: outcome === "ok", ms, unsettled })
   // ③ 终态行 = 到达序追加于当刻流末（自然形——零就地换文 ∥ 不动原起跑行）
   for (const l of digestTraceLines(endRec, pend0)) pushLine(l.text, l.color)
@@ -158,7 +154,7 @@ function driveTurn(ctx, item, opts = {}) {
   return runAgentTurn(ctx, text, { ...opts, skipSession: true })
 }
 
-/** 取项缝（核 `ctx.takeInput`——缺省 shift）：按合并计划取批 + 消费回执行（TUI.md §7.5）；
+/** 取项缝（核 `ctx.takeInput`——缺省 shift）：按合并计划取批 + 消费回执行（TUI.md §5 队列与历史数值）；
  *  `/cmd` 首动作 = 不可达支（斜杠 busy 禁发——`key-handler-busy.mjs` ∕ `key-handler-edit.mjs`
  *  双门禁）⇒ null 零动作（条目不消费，落核第 2 步）。 */
 function takeTurnInput(ctx, queue) {
@@ -182,7 +178,7 @@ async function injectResidual(agent, item) {
 }
 
 /**
- * §6.8 挂起会话驱动（D-S9 行表；由 runAgentTurn 回合尾进入，池空自然退出）：状态机本体在核
+ * §1 挂起与 digest 挂起会话驱动（D-S9 行表；由 runAgentTurn 回合尾进入，池空自然退出）：状态机本体在核
  * `startSuspension`；本档 = 装配 + 壳。`agent._sessionSignal/_sessionAbort` 生命周期留端。
  */
 export async function suspensionSession(ctx) {
@@ -212,8 +208,8 @@ export async function suspensionSession(ctx) {
     takeInput: (queue) => takeTurnInput(ctx, queue),
     injectResidual: (item) => injectResidual(agent, item),
     timerFace: {
-      // §6.30.2 载体③：窗内 deadline 现算 + 到期兑现（交付真 ⇒ timer 轮；不等池空）
-      // §6.30.10 关的射程：开关关 ⇒ `deadline` 亦 `null`（零注册）——判据包形与桌面 `timerFaceOf` 同形同源
+      // §7 timer 载体③：窗内 deadline 现算 + 到期兑现（交付真 ⇒ timer 轮；不等池空）
+      // §7 timer 关的射程：开关关 ⇒ `deadline` 亦 `null`（零注册）——判据包形与桌面 `timerFaceOf` 同形同源
       deadline: () => (timerWakeEnabled(agent) ? pendingTimerDeadline(agent) : null),
       deliver: () => deliverExpiredTimers(ctx) > 0,
     },

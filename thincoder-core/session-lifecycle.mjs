@@ -19,9 +19,12 @@
 
 import { existsSync } from "node:fs"
 // §6.17：auto 派生值只进显示面（compactThresholdResolved）——显式键 agent.compactThreshold 永不被改写
-import { resolveCompactThreshold, resolveSessionWorkMode, resolveWorkMode, setConfigWorkMode } from "./config.mjs"
+import { resolveCompactThreshold, resolveSessionWorkMode, setConfigWorkMode } from "./config.mjs"
 // 槽面判据单源（#841 KD-841-2：槽渠道 key 门 + 模型面序——PROVIDER.md §6.22）。
 import { hasKey, resolveChannelModel, resolveProviderPlan } from "./model-ref.mjs"
+// 旧线补来源（AGENT-LOOP.md §5.5.4 补行）：槽 `activeProvider` 是非空字符串且与运行态不同时，给无标记的 assistant 消息补会话级来源。
+import { fillOriginFromSlot } from "./origin-guard.mjs"
+
 import {
   slotPath, loadManifest, saveManifest, slotDigest, writeSessionFile, getSessionId,
   writeEndMarker, sessionEnd, ownerPid, ownerPids,
@@ -35,11 +38,12 @@ import { loadSlotFile } from "./session.mjs"
 // 全新槽首物化构造器单源（SLOT-END-PARAM 批 §6.20 判据句 4 写面：「`newSession` 并入」——
 // 与 VSC `newSlot` / `loadSlotForWrite` 全新分支同一构造器；环 import 同上，函数体内运行时使用）。
 import { newSlotData } from "./session-slot-write.mjs"
-import { mergeAdjacentAssistantEchoes } from "./context.mjs"
-// 跨轮机读投影（SESSION.md §2 恢复面 · 台账 #2395 ∥ #2397–#2401）：`turns` 在场即以轮记录重建机读线（与
-// `beginRun` ∥ `saveSession` 同一投影函数）；本档同时拿归一化面来回填 `agent._turns`，并把压缩状态
-// （检查点 ∥ 折叠身份标记）播种回 agent。
-import { normalizeCheckpoint, normalizeSlotTurns, restoreMachineFromTurns } from "./agent/turn-projection.mjs"
+import { mergeAdjacentAssistantEchoes, setInject } from "./context.mjs"
+// 拍平投影（读数在拍平视图上算，位置在结构上取）：机读线按轮嵌套后，外层条数是轮数。
+import { flattenHistory, normalizeMachineLine, setSessionHead } from "./context-push.mjs"
+// 机读线装回（SESSION.md §2）：槽里的 `contextHistory` 就是那条线，逐条原样装回——不从 `turns` 重拼、
+// 不从 `history` 补；本档只用归一面回填 `agent._turns`，并把压缩检查点播种回 agent。
+import { normalizeCheckpoint, normalizeSlotTurns } from "./agent/turn-projection.mjs"
 // 打开态读数公式（§6.24 判据句 2——与 CLI 状态行 / VSC 同一实现点的投影；零新公式，只组合）。
 import { historyPercent, restoreTokenSample, sampleRatio } from "./token-window.mjs"
 import { scheduleSessionGC } from "./session-gc.mjs"
@@ -80,22 +84,47 @@ function stripTruncatedToolArgs(m) {
 }
 
 /**
- * 压缩状态恢复播种（SESSION.md §2「恢复也把压缩状态播种回 agent」）：只装回机读线而不播种，同一会话的
- * 第二次压缩只见到重启之后的轮，`turnsCovered` 被写小、被摘要的轮又整条投影回来。
+ * 压缩状态恢复播种（SESSION.md §2「恢复也把压缩状态播种回 agent」）：机读线整条装回之后，压缩检查点仍随槽
+ * 回来——它决定下一回合压缩的起点与降级报告里的 `discardedTurns` 读数。
  *  - `agent._compactCheckpoint` = 槽里的 `compactCheckpoint`；键缺 ∥ 形态坏 ⇒ 不设（与「本会话还没压过」同义）；
- *  - 折叠身份标记按恢复出的轮记录重建（载体 `agent._turnFoldMarks`，口径见 `CONTEXT-COMPACTION.md` §6）：
- *    机读线上每条轮记录的那几条消息对象登记为已折叠——下一回合的折叠与压缩按身份判覆盖时，看到的仍是整本账。
+ *  - 保留窗起点与覆盖条数不播种：两者都按外层轮元素结构现读（`SESSION.md` §2），
+ *    线与字段一起装回就够——盘上只有消息的文本，没有身份；不重建任何运行期账。
  * 播种的键缺失等同没有：不报错，也不回写槽。
  * @param {object} agent
  * @param {object} data — 槽数据
- * @param {{turns?: object[], marks?: object[][]}} restored — `restoreMachineFromTurns` 的出参
- *   （归一后的轮记录 + 逐轮身份账，与装回线上的对象是同一批）
  */
-function seedCompressionState(agent, data, restored = {}) {
-  const turns = Array.isArray(restored.turns) ? restored.turns : normalizeSlotTurns(data?.turns)
+function seedCompressionState(agent, data) {
+  // 轮记录只解析一次：`agent._turns` 已在 `applySession` 里归一过，夹取与读同一个数组。
+  const turns = Array.isArray(agent?._turns) ? agent._turns : normalizeSlotTurns(data?.turns)
+  // 压缩摘要跟压缩成果一起回来（§1「压缩摘要的位置」：写 `_compactCheckpoint.compactionSummary` 的同时
+  // 写进 `_inject` 的 `compaction-summary` 格）。只播检查点而不播种压缩摘要，重开后的首条请求就少了那条
+  // 「前面已被摘要」的框定：压缩成果能活过重启（槽里装的是线）而它在请求里的位置丢了。
+  // 落 A 段 `compaction-summary` 格，装配时排在对话之前（唯一一格提前），不落槽、不进机读线。
   agent._compactCheckpoint = normalizeCheckpoint(data?.compactCheckpoint, turns.length)
-  const marks = Array.isArray(restored.marks) ? restored.marks : []
-  agent._turnFoldMarks = marks.map((msgs) => (Array.isArray(msgs) ? [...msgs] : []))
+}
+
+/**
+ * 槽里的机读线两形态归一（设计档 §1.1「槽与迁移」）：
+ *  - 已是嵌套轮（某个元素带 `messages` 数组）⇒ 逐元素归一，白名单只有 `messages`——**按原样装回，不筛不丢**；
+ *  - 扁平消息数组（本批之前的槽）⇒ 按消息上的 `turn` 分组重建轮元素，随后删掉该字段；
+ *    没有 `turn` 的那批旧注入跟前面那一轮同轮、原样留下（不筛、不丢弃、不重建）。
+ * 空 ∥ 非数组 ⇒ 空数组（「槽里没有机读线」与「空机读线」在调用方同形）。
+ */
+function normalizeContextHistory(raw) {
+  // 单源 = `context-push.mjs` 的 `normalizeMachineLine`（端侧 `thincoder-vscode/src/agent/setup.mjs` 同一实现）。
+  return normalizeMachineLine(raw)
+}
+
+/**
+ * 待发队（B 段）随槽回填：新键 `pendingInject`；旧键 `pendingReminders` 认一次——旧槽里那是纯字符串条目，
+ * 这里升级为消息 `{ role: "user", content }`（条目形只有一个：待发队里装的都是消息）。
+ * 非对象、非法形状的元素丢弃（队列是发送面的载体，坏条目送上去就是一个 provider 400）。
+ */
+function normalizePendingInject(raw) {
+  const list = Array.isArray(raw) ? raw : []
+  return list
+    .map((m) => (typeof m === "string" ? { role: "user", content: m } : m))
+    .filter((m) => m && typeof m === "object" && !Array.isArray(m))
 }
 
 /** Apply loaded session data onto an agent object; returns `{ switched, droppedDesignTokens }`
@@ -113,61 +142,61 @@ function seedCompressionState(agent, data, restored = {}) {
  *  删旧支："activeModel==null 清 stale override 回渠道默认"——前提 = 渠道默认字段——已随
  *  三旧层删除消失——双字段恒非空故不可能触发（评审 #7）。 */
 export function applySession(agent, data, opts = {}) {
-  // 机读线语义（历史注释保留）：data.history = FULL 未压缩记录（人读线）；data.contextHistory =
-  // 压缩后机器线——恢复各从其源（保留压缩收益——从完整 history 重建会塞回中间过程——实测
-  // prompt 膨胀 283%）。v1 老文件（无 contextHistory）回退播种，剥离被 slimForDisplay 截断的
+  // 机读线语义（历史注释保留）：data.history = FULL 未压缩记录（人读线）；data.contextHistory = 机读线本身
+  // ——装回的只有它（保留压缩收益——从完整 history 重建会塞回中间过程——实测 prompt 膨胀 283%）。
+  // v1 老文件（无 contextHistory ∥ 空数组）回退播种，剥离被 slimForDisplay 截断的
   // tool_calls.arguments（… 结尾 → 置 {}——截断可劈断 \\uXXXX 产生 400 毒载荷）。length > 0 才
   // 当机读线（contextHistory: [] 是"无机读线"而非空机器线——空机器线静默丢全部上下文）。
   agent.config ??= {} // ACP test mocks may omit config; be defensive like the ??= below
   const full = Array.isArray(data.history) ? data.history : []
-  // SESSION.md §6.11（2026-09-08——F2/F3）：恢复事件按当前 data 重定——载入历史非空 = 会话
-  // 恢复 → 下个 depth-0 回合 env-state resumed:yes 一次（pushEnvStateReminder 读即清——每次恢复
-  // 一次）。/new 与空历史槽切换不武装（显式清 false）——无恢复事件恒 no（F3 伪触发消除——不再靠
-  // _sessionStart != null 推断；已武装 agent 切到空历史槽也不残留上次恢复事件——评审 round2 🟡）。
-  // _processRestartPending 不在此清——由启动路径（bin/thincoder.mjs）设、prepareRun 发句清
-  // （N6——双信号独立：切槽不报进程重启）。
-  // 跨端异名互指（结构债批 5 N7——双端同语义各自独立实现、命名不统一是刻意——SESSION.md
-  // §6.11）：VSC 端同机制载体异名 = agent._resumedPending（src/agent/setup.mjs hydrateRun——
-  // restore:true 工厂 + fullHistory 非空时武装——每槽恢复一次）+ 模块级 restartDetectionDone
-  // 一次性闸（src/agent/setup-reminders.mjs——process restarted 句的进程级信号）。
-  agent._envResumed = full.length > 0
-  const ch = data.contextHistory
-  const fallbackLine = (Array.isArray(ch) && ch.length > 0) ? ch : full.map(stripTruncatedToolArgs)
-  // 恢复权威顺序（SESSION.md §2 单点定义）：`turns` 存在 ⇒ 以轮记录重建机读线（与 `beginRun` ∥
-  // `saveSession` 同一投影函数）；否则用 `contextHistory`；两者皆缺时由 `history` 播种。
-  // 重建同时给出 `{ turns, marks }`（出参）——下面播种压缩状态要用同一批消息对象（不重投影：重投影产出新对象，
-  // 身份对不上线上那条线）。
-  const restoredLine = {}
-  const machine = restoreMachineFromTurns(data, restoredLine) ?? fallbackLine
+  // SESSION.md §6.11（2026-09-08——F2/F3）：`_processRestartPending` 不在这里清——由启动路径
+  // （bin/thincoder.mjs）设、`prepareRun` 发句清（N6——信号独立：切槽不报进程重启）。
+  // 机读线两形态归一（设计档 §1.1「槽与迁移」）：已是嵌套轮 ⇒ 逐元素归一（白名单 `messages`，按原样装回、
+  // 不筛不丢）；扁平旧槽 ⇒ 按消息上的 `turn` 重组轮，随后删字段（无 `turn` 的旧注入跟前面那一轮同轮）。
+  const ch = normalizeContextHistory(data.contextHistory)
+  // 恢复权威顺序（SESSION.md §2 单点定义，两步）：`contextHistory` 非空 ⇒ 机读线 = 它，逐条原样装回
+  // （不从 `turns` 重拼、不从 `history` 补）；否则由 `history` 播种（包成一个轮元素，旧语义逐条不动）。
+  // `sessionReading` 走同一顺序（同档末）。
+  const fallbackLine = ch.length > 0 ? ch : [{ messages: full.map(stripTruncatedToolArgs) }]
   // D-CC19 恢复面回声归并（CONTEXT-COMPACTION §6.10 #8）：已落盘机读线原样装回会复活
   // D-CC18 病态形态（无 reasoning_content 的 assistant 紧邻 assistant ⇒ 首请求 400）——
-  // machine 定线后、装线前扫描归并（干净输入返回同一引用——零拷贝零回归）。
-  const machineMerged = mergeAdjacentAssistantEchoes(machine)
+  // 线定下后、装线前逐轮归并（调用与结果同轮，配对不跳轮界；干净输入返回同一引用——零拷贝零回归）。
+  // 空串 `reasoning_content` 是合法的「没有原文」编码（#2647）：装回线原样保留，不清账。
+  const machineMerged = fallbackLine.map((turn) => ({ messages: mergeAdjacentAssistantEchoes(turn.messages) }))
   // 绑定态（opts.slot 在场）：人读线 = 记录存储尾窗（下方绑定块填充）——不复制全量 JSON 数组
   agent._fullHistory = opts.slot != null ? [] : [...full]
-  agent.history = [...machineMerged]
-  // 轮记录随槽回填（SESSION §2）：下一回合的折叠按同一本账续记；归零活动轮的三件临时载体——
-  // 上一进程的中止 ∥ 未完成链不得跨进程“续折”（异常轮不折叠）。旧槽无 `turns` ⇒ 空账，
+  agent.history = machineMerged
+  // 轮记录随槽回填（SESSION §2）：跨轮清理按「第 k 个轮元素」与这份数组的下标对应，重启前后同一套判据；
+  // 归零活动轮的两件临时载体——上一进程的中止 ∥ 未完成轮不得跟过来。旧槽无 `turns` ⇒ 空数组，
   // 机读线仍按上面的回退线走（旧槽零回归）。
-  agent._turns = Array.isArray(restoredLine.turns) ? restoredLine.turns : normalizeSlotTurns(data.turns)
-  // 压缩状态随槽播种（`compactCheckpoint` ∥ 折叠身份标记——见 `seedCompressionState`）。
-  seedCompressionState(agent, data, restoredLine)
+  agent._turns = normalizeSlotTurns(data.turns)
+  // 压缩状态随槽播种（`compactCheckpoint` 播回；保留窗起点与覆盖条数不播种——按外层结构现读）。
+  seedCompressionState(agent, data)
   agent._turnLedger = null
-  agent._turnPending = null
-  agent._turnStartLen = null
-  agent._turnResponseEnd = null
   agent.title = data.title ?? ""
   agent.tasks = data.tasks ?? []
   agent.planMode = data.planMode ?? false
   agent.autoApprove = data.autoApprove ?? false
   agent.goal = data.goal ?? null
-  agent._pendingReminders = data.pendingReminders ?? []
+  agent._pendingInject = normalizePendingInject(data.pendingInject ?? data.pendingReminders)
+  // 注入三段里**不随槽走**的两段：B 段整段来自槽（上面一行），A 段格位与 C 段累积是「当前状态」，
+  // 由本会话的写入方按格写——切槽（`/session N` ∥ ACP 换槽）时上一个会话的压缩摘要 ∥ 任务表 ∥
+  // 工作状态块 ∥ 技能块 ∥ 会话头块不得跟着进新会话的请求。新会话（`resetSessionState`）同一处置。
+  agent._inject = []
+  agent._retained = []
+  setSessionHead(agent, "")
+  // 清场之后只播种**这个槽自己**的压缩摘要（不是上一个会话遗留的那份——上面已清）：重开一个压过的会话，
+  // 首条请求仍带着「前面已被摘要」的框定，否则模型看到的是从中间开始的对话。
+  if (agent._compactCheckpoint?.compactionSummary) {
+    setInject(agent, "compaction-summary", agent._compactCheckpoint.compactionSummary)
+  }
   agent._sessionStart = data.sessionStart ?? null
   // R16 token 字段恢复（过期过滤——见 token-ttl.mjs restoreEngTokens）；返回值 = 离开集计数（§3.2）
   const restored = restoreEngTokens(agent, data)
-  // The slot's valid mode is authoritative. Legacy slots migrate their engineering boolean on
-  // read; slots with neither field keep the new-session default seeded from config.json.
-  setConfigWorkMode(agent.config, resolveSessionWorkMode(data, agent.config.agent))
+  // The slot's valid mode is authoritative; a legacy slot's engineering boolean is migrated on read,
+  // and a slot with neither field restores normal — config `agent.mode` is never a restore authority
+  // (SESSION.md §8, CONFIG.md §5.4).
+  setConfigWorkMode(agent.config, resolveSessionWorkMode(data))
   // ENG-PLAN-EXCLUSION（FR31 ③ / KD10——恢复点①·CLI `applySession`）：工程模式 ⇒ planMode 恒
   // false（内存位 + 未注入的 plan 提示语）——防「工程纪律 × plan 只读」半状态随槽恢复复活。
   // **槽不就地回写**：内存值在下一次 `saveSession` 随 `planMode` 字段自然收正（`session.mjs`）。
@@ -226,7 +255,7 @@ export function applySession(agent, data, opts = {}) {
     // §6.17：恢复后 auto 派生线随槽模型跟手——只刷新显示面 compactThresholdResolved（显式键不写；
     // 判定阈值本身由 setup.mjs 每 run 现算，不依赖本值）
     if (switched && agent.config?.agent?.compactThresholdAuto && typeof agent.provider.model === "string" && agent.provider.model) {
-      agent.config.agent.compactThresholdResolved = resolveCompactThreshold(null, agent.provider, resolveWorkMode(agent.config?.agent)).value
+      agent.config.agent.compactThresholdResolved = resolveCompactThreshold(null, agent.provider).value
     }
     // 会话级档位施加（§6.21 判据句 4——在模型合并支之后，以**合并后**的 `provider.model` 判 spec；
     // 三端共用本施加面）：`"off"` 记号 ⇒ 该模型有 off 路径才设关思考形（effort 族该形为 `null`
@@ -248,12 +277,25 @@ export function applySession(agent, data, opts = {}) {
     // §6.17.1 链二读面：估算校准样本随槽恢复——上行刚把 `provider` 按槽值落定，key 同源校验才有意义
     // （四条校验在 `restoreTokenSample`：形状 / est 版本 / key 同源 / 下界 1；不合格 ⇒ 未校准档）。
     restoreTokenSample(agent, data.estimateSample, agent.provider)
+    // 旧线补来源（AGENT-LOOP.md §5.5.4 补行 · 槽渠道解析之后、机读线装回之后）：槽 `activeProvider` 是非空字符串且与运行态
+    // `agent.provider.name` 不同时，给无标记的 assistant 消息补会话级来源；空串与缺键（无会话级证据）一律不补。补来源是尽力而为，
+    // 不承诺逐条正确；这只限制跨来源字段隔离，缺回声退轮不读来源，旧会话完整历史仍由 §5.5.5 承接。
+    agent.history = fillOriginFromSlot(agent.history, {
+      slotProvider: data.activeProvider ?? null,
+      runtimeProviderName: agent.provider?.name,
+    })
     return { switched, droppedDesignTokens: restored.droppedDesignTokens }
   }
   // ② 槽无 key ∥ 不在册 → D-S3 保留——静默保持现状（落 config 链：config 统一解析产物已是
   //    `agent.provider`；不报错不纠正——两方都无效由调用侧复验 validateProvider 弹重选）
   // §6.17.1 链二读面（B 支出口同 A 支）：样本照旧随槽恢复（provider = config 链产物，key 同源校验照做）
   restoreTokenSample(agent, data.estimateSample, agent.provider)
+  // 旧线补来源（B 支，判据同 A 支 · AGENT-LOOP.md §5.5.4 补行）：槽渠道没被采用（无 key / 不在册）时，槽 `activeProvider` 仍可能是写下这段历史的那个 provider；
+  // 只有它是非空字符串且与运行态 `agent.provider.name` 不同时才补，空串与缺键一律不补。
+  agent.history = fillOriginFromSlot(agent.history, {
+    slotProvider: data.activeProvider ?? null,
+    runtimeProviderName: agent.provider?.name,
+  })
   return { switched: false, droppedDesignTokens: restored.droppedDesignTokens }
 }
 
@@ -359,32 +401,30 @@ export function resetSessionState(agent) {
   agent._compressFailures = 0
   agent._verifyRetries = 0
   agent._verifyPassed = undefined
-  agent._runStartHistoryLen = 0
-  // 轮记录面（SESSION §2）：新会话无轮记录、无活动账本、无待折叠轮——旧会话的
-  // 轮记录不得跟新槽走（否则首回合折叠会把上一会话的账算进来）；压缩状态（检查点 ∥ 折叠身份标记）
-  // 同理：新会话没压过，旧检查点跟过去会让首回合的机读线被当成「已被摘要覆盖」。
+  // 轮记录面（SESSION §2）：新会话无轮记录、无活动账本、无跨轮清理的坐标——旧会话的
+  // 轮记录不得跟新槽走（否则首回合的覆盖账会把上一会话的轮算进来）；压缩状态同理：新会话没压过，
+  // 旧检查点跟过去会让首回合的机读线被当成「已被摘要覆盖」。
   agent._turns = []
-  agent._turnFoldMarks = []
   agent._compactCheckpoint = null
   agent._turnLedger = null
-  agent._turnPending = null
-  agent._turnStartLen = null
-  agent._turnResponseEnd = null
   agent._lastPromptTokens = null
-  agent._usageAtLen = null
+  agent._usageAt = null
+  agent._usageFixedBase = null
   // §6.17 估算自校准：新会话无样本（比 = 1）——跨会话不继承旧模型的估算偏差
   agent._tok = null
   agent._tokRatio = 1
   agent.planMode = false
   agent.goal = null
-  agent._pendingReminders = []
+  agent._pendingInject = []
+  agent._inject = []
+  agent._retained = []
   agent._slot = null
   agent._slotMtime = null
   agent._slotEffort = null // 新会话无档位（§6.21 判据句 5：全新槽规范形 = `effort: null`）
-  agent._osReminderInjected = false
-  // §6.11（2026-09-08）：一次性注入标志换名——_restartReminderInjected 推断退役（F3——
-  // _sessionStart != null 伪触发）；/new 清零新标记——恢复武装/启动句标志不跨会话复活
-  agent._envResumed = false
+  // 会话头块随新会话清空（与 `_inject` ∥ `_retained` 同组：旧会话的环境文本不带进新会话；
+  // run 起点会重建一份）——写入口仍只有 `setSessionHead` 一个（设计 §1.1「写入面」），不就地写字段。
+  setSessionHead(agent, "")
+  // §6.11（2026-09-08）：/new 或切槽清零启动句标志——它不跨会话复活
   agent._processRestartPending = false
   agent._lastEngState = false
   // /new 或切换：记录存储解绑（新槽由 cmd-new / 首保存补绑重新挂载——§6.14 绑定与对账）
@@ -445,31 +485,26 @@ export function slotOccupancy(cwd, slot) {
 
 /** 打开态读数（SESSION.md §6.24 · 桌面残余批——恢复态播种的读数**单源**）：槽数据 ⇒ 状态行上下文
  *  读数百分数（整数）。与 `applySession` 后读数**同源同式**（四事同判——组合既有件，零新公式）：
- *  ① 线选 = `turns` 在场按同一投影重建（同 applySession 恢复权威顺序），否则 `contextHistory` 非空取之，
- *     两皆缺时 `history` 经 `stripTruncatedToolArgs` 回退（同 applySession）；
+ *  ① 线选 = `contextHistory` 非空取之（同 applySession 恢复权威顺序；两形态归一后逐条就是装回的那条线），
+ *     否则 `history` 经 `stripTruncatedToolArgs` 回退（同 applySession）；
  *  ② 回声归并 = `mergeAdjacentAssistantEchoes`（同 applySession 装线前一步）；
  *  ③ 渠道合并 = `providers` 命中 `data.activeProvider` ⇒ 槽模型（串值 `activeModel`；非串 ∕ 空串 = 未登记
  *     ⇒ 落链）∥ 无槽模型 ⇒ 现行模型链回落（`defaultModel` 属本渠道 ⇒ 其模型段；两档皆无 ⇒ `null`——
  *     `resolveChannelModel`，2026-10-09 清除批：渠道单值模型退场，零静默回落）；未命中 ⇒ `fallback`
  *     （支 ②「静默保持现状」的装配口径 = `loadConfig().provider`）；
  *  ④ 公式 = 核 `historyPercent`（= `historyReading` 的 `pct` 薄转口；与 CLI ∥ VSC 同一实现点的投影）；
- *     第三参 = 槽样本经 `sampleRatio` 取的校准比；第四参 = `opts.workMode`——**必填**（缺 ∥ 非法值由
- *     `historyPercent` 拒绝并点名 `workMode`）；本面只握槽数据与 provider、不握 agent，故档位由调用方
- *     **当参透传**（`docs/core/design/CONTEXT-COMPACTION.md` §2.3 缺参即拒）。
- *     本函数自己不读槽里的 `mode`（纯投影面：档位取哪一档由调用方定，这里不做第二次判定）。
- *     调用方取**会话自己的槽档**——`openingSeed` 传 `resolveSessionWorkMode(data, config.agent)`：槽里的 `mode`
- *     是会话级权威档（`docs/core/design/SESSION.md` §8「mode 是会话级 tiny/normal/engineering 权威值」），
- *     打开态分母与该会话实跑同一档，同一会话不出现两个分母。需求 §2「切换档位即生效与解除，不落盘、
- *     不跨会话带走」说的是**有效窗口本身不是持久状态、每次按档位现算**，不是「槽里的档不作数」。
+ *     第三参 = 槽样本经 `sampleRatio` 取的校准比。档位不是入参（§2.1 ∥ §2.3）：有效窗口恒等于模型窗口，
+ *     打开态分母因此只由渠道那一行决定，槽里的 `mode` 不参与读数。
  *  **零副作用**：`data` / `providers` / `fallback` / `defaultModel` 皆入参（不读盘、不写盘、不改任何进程态）；
  *  `data` 非对象 ⇒ `0`（与空历史同值——「非正 ⇒ 零节点」显示门归端侧，沿 `historyPercent` 空历史口径）。 */
-export function sessionReading(data, { providers, fallback, defaultModel, workMode } = {}) {
+export function sessionReading(data, { providers, fallback, defaultModel } = {}) {
   if (data === null || typeof data !== "object") return 0
   const full = Array.isArray(data.history) ? data.history : []
-  const ch = data.contextHistory
-  const fallbackLine = (Array.isArray(ch) && ch.length > 0) ? ch : full.map(stripTruncatedToolArgs)
-  // 与 `applySession` 同尺（SESSION §2 恢复权威顺序）：带 `turns` 的槽按同一投影读数。
-  const line = mergeAdjacentAssistantEchoes(restoreMachineFromTurns(data) ?? fallbackLine)
+  const ch = normalizeContextHistory(data.contextHistory)
+  const fallbackLine = ch.length > 0 ? ch : [{ messages: full.map(stripTruncatedToolArgs) }]
+  // 与 `applySession` 同尺（SESSION §2 恢复权威顺序）：打开态读的就是装回的那条线；
+  // 读数在拍平视图上算（外层条数是轮数，不是消息数）；归并与空串清账同 `applySession` 一趟。
+  const line = flattenHistory(fallbackLine.map((turn) => ({ messages: mergeAdjacentAssistantEchoes(turn.messages) })))
   const entry = data.activeProvider ? providers?.find((pr) => pr.name === data.activeProvider && hasKey(pr)) : null
   // #638：非串 ∕ 空串 `activeModel` 归一（与 applySession 模型合并支 ① 同判）——脏值不达 `historyPercent`；
   // 未登记 ⇒ 落现行模型链（`defaultModel` 属本渠段 ∥ `null`——渠道单值退场，2026-10-09 清除批）。
@@ -477,5 +512,5 @@ export function sessionReading(data, { providers, fallback, defaultModel, workMo
   const provider = entry
     ? { ...entry, model: slotModel ?? resolveChannelModel(entry, defaultModel ?? null) }
     : fallback
-  return historyPercent(line, provider, sampleRatio(data.estimateSample, provider), workMode)
+  return historyPercent(line, provider, sampleRatio(data.estimateSample, provider))
 }

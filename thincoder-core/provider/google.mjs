@@ -13,6 +13,8 @@ import { terminateBody } from "../stream-destroy.mjs"
 import { requestBudget } from "../config.mjs"
 import { DEFAULT_BODY_IDLE_MS } from "../config-defaults.mjs"
 import { assertPromptFits } from "./errors.mjs"
+// 推理回声的可空表示与累加（设计 = `docs/core/design/AGENT-LOOP.md` §5.4）——四条 transport 同一口径。
+import { appendReasoning } from "./reasoning-echo.mjs"
 
 /** OpenAI 语义 tool_choice → Gemini FunctionCallingConfig（2026-08-31 能力层）。 */
 function mapFunctionCallingConfig(choice) {
@@ -193,7 +195,7 @@ function mapGeminiFinishReason(reason) {
  * Format: data: {...}\n\n (each line is a complete JSON object)
  */
 export async function parseGeminiStream(response, { onToken, onReasoning, signal, idleMs = DEFAULT_BODY_IDLE_MS, firstChunkMs }) {
-  const result = { content: "", reasoning: "", toolCalls: [], usage: null, finishReason: null }
+  const result = { content: "", reasoning: null, toolCalls: [], usage: null, finishReason: null }
   const decoder = new TextDecoder()
   let buffer = ""
 
@@ -218,7 +220,7 @@ export async function parseGeminiStream(response, { onToken, onReasoning, signal
     const parts = candidate.content?.parts || []
     for (const part of parts) {
       if (part.thought === true && part.text) {
-        result.reasoning += part.text
+        result.reasoning = appendReasoning(result.reasoning, part.text)
         onReasoning?.(part.text)
       } else if (part.text) {
         result.content += part.text
@@ -240,7 +242,7 @@ export async function parseGeminiStream(response, { onToken, onReasoning, signal
   if (!response.body) throw new Error("No stream response body")
   // 2026-09-01 读侧 idle 超时（同 sse.mjs）：body 有数据流动即不超时；连续 `idleMs` 无新 chunk 判死
   // （首 chunk 之前改用首 chunk 窗，见下）
-  // 首 chunk 两态臂（TIMEOUT-DIGEST.md §2.4）：首个 body 字节前用 `firstChunkMs`，之后每次重挂用 `idleMs`
+  // 首 chunk 两态臂（TIMEOUT-DIGEST.md §1.2）：首个 body 字节前用 `firstChunkMs`，之后每次重挂用 `idleMs`
   let idleTimer = null
   let idleError = null
   let gotFirstChunk = false

@@ -23,6 +23,7 @@
  * `callbacks.onTurnEnd`（件 1「面板推送腿」行——旧循环 `src/agent.mjs` 逐字迁入）。
  */
 import { continueDecision } from "@thincoder/core/agent/continue-decision.mjs" // #677 · I10 续跑判定单源（#127 ④ 双写退役）
+import { ContinueError } from "@thincoder/core/agent.mjs" // 撞帽类（cap 行只在撞帽续跑 ∥ 撞帽收口两格落）
 import { hydrateRun, setupAgentRun } from "../agent/setup.mjs"
 import { agentState } from "../agent/run-helpers.mjs"
 import { syncToolDrivenDisplayState } from "../agent/agent-state.mjs"
@@ -159,7 +160,7 @@ export async function runTurnLoop(panel, deps) {
   const inherited = autoTurn ? null : (panel._guardCarry ?? null)
   if (inherited) panel._guardCarry = null
   // host 装配载荷（§2.3 件 1「ro 分流」）：`hydrateRun` 消费 mcpServers/images/history/fullHistory/
-  // engPersist/三段旗标并写回 `opts.turnDomainText` ∕ `opts.toolDecorate`（A3 ∕ 裁定①——B7 3b：
+  // engPersist/三段旗标并写回 `opts.turnDomainText` ∕ `opts.turnOverlayText` ∕ `opts.toolDecorate`（A3 ∕ 裁定①——B7 3b：
   // 尾块键退役）；`sessionSignal` → `agent._sessionSignal`（装配后落）；其余三键（distillSignal ∕ injections ∕
   // consumeQueuedInput）→ 核 opts 摘取键（见 `coreOpts`）；`distillState` ∕ `guardCarry` = 本函数自身面。
   const ro = {
@@ -192,6 +193,7 @@ export async function runTurnLoop(panel, deps) {
     consumeQueuedInput: ro.consumeQueuedInput,
     injections: ro.injections, // A1
     turnDomainText: null, // A3（装配写回）
+    turnOverlayText: null, // A3（装配写回——端 overlay 另住一格 `run-overlay`）
     distillSignal: ro.distillSignal, // B
     toolDecorate: undefined, // 裁定①（装配写回）
   }
@@ -224,11 +226,16 @@ export async function runTurnLoop(panel, deps) {
         attachToolDrivenLegs(agent, callbacks) // 件 1「面板推送腿」——核 `onTurnEnd` 缝
         // §2.5 A3 ∕ 裁定①：装配写回的两键转交核 opts（写回面 = `hydrateRun` ∕ `buildToolTable`）
         coreOpts.turnDomainText = ro.turnDomainText
+        // 端 overlay 同形转交（两格机制 = `AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」）：
+        // `coreOpts` 声明在续跑循环之外，续跑段带进核的就是首段写回的这一串。
+        coreOpts.turnOverlayText = ro.turnOverlayText
         coreOpts.toolDecorate = ro.toolDecorate
         runAgent = (await import("@thincoder/core/agent.mjs")).runAgent // 动态 import（核 agent 链静态达 node:sqlite——W8 契约②）
       }
       const content = await runAgent(agent, turnInput, callbacks, coreOpts)
       traceStop("runAgent: turn ended normally", panel._stopClickTs)
+      // 同步核收尾自动清理后的 `agent.tasks`（如全员 done 自动清表发生在末轮 onTurnEnd 之后）
+      if (Array.isArray(agent.tasks) && agent.tasks !== agent._tasks) agent._tasks = agent.tasks
       // 完成面（P4-I 断缝闭证）：核 loop 干净返回处补调（旧端 `src/agent.mjs` 同点同参）——干净回合槽回写
       // （`agentState`）+ webview `complete` 帧 + 会话列表刷新 +（非 digest）完成通知。
       callbacks.onComplete?.(content, agentState(agent))
@@ -238,20 +245,15 @@ export async function runTurnLoop(panel, deps) {
       // 续跑判定 = 核单源（#677 · I10——continueDecision；本端零第二分支——#127 ④ 双写退役）。
       // reason = 回合 controller 的 `signal.reason`（单源——与 CLI 同式 · #677 修正轮对齐；异信号窄边归一为 CLI 形，实证命中 ⇒ 二端同改另轮）。
       const abortReason = panel._abortController?.signal?.reason
-      const decision = continueDecision(e, { autoTurn, autoApprove: panel._autoApprove, reason: abortReason })
+      const decision = continueDecision(e, { autoApprove: panel._autoApprove, reason: abortReason })
       if (decision === "resume") {
         // Ctrl+I interrupt: the abort carries reason.interrupt — rebuild the controller and RESUME the
         // same turn (the interrupt message is already in history; the model continues from there).
+        // TURN-CAP-CONTINUE.md §2 D-TC20：AUTO 档撞帽也走本格——续跑前先落 `mode:"auto"` 的 cap 行
+        // （行帧 + 留档记录同点双动作），续期不再询问。
+        if (e instanceof ContinueError) postDigestCap(panel, "auto", e.turn)
         newTurnController(panel)
         continue
-      }
-      if (decision === "cap-stop") {
-        // TURN-CAP-CONTINUE.md §1 #7 / D-TC15 (2026-09-26): the digest path no longer self-resumes —
-        // an unattended tier has no one to answer, so the cap settles the turn (a partial digest
-        // stays in history — no lost reports).
-        postDigestCap(panel, "stop", e.turn) // §14 C-10：cap 行（stop——部分消化）
-        tLog.result = "stopped"
-        break
       }
       if (decision === "ask") {
         // Turn-cap exhaustion: offer to continue from the current context, NOT error
@@ -268,6 +270,8 @@ export async function runTurnLoop(panel, deps) {
           newTurnController(panel)
           continue
         }
+        // TURN-CAP-CONTINUE.md §2 D-TC20：手动档撞帽被拒 ⇒ 部分成果 + `mode:"stop"` 的 cap 行。
+        postDigestCap(panel, "stop", e.turn)
         panel._panel?.webview.postMessage({ type: "aborted" })
         tLog.result = "stopped"
         break

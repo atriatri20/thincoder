@@ -1,19 +1,21 @@
 aliases: 联网搜索, 网页搜索, 搜索
-DeepSeek results also carry a `date · authority (0-4) · rerank (0-3)` line and a long summary.
+**MCP 搜索优先**：如果工具表里已经挂了 MCP 搜索工具（如 `*_web_search*`、`*_search_prime`），技术排障、查已知 bug、查官方文档与一般核实**直接先调 MCP 搜索工具**，不要先调 `websearch`；只在未配置 MCP 搜索或它调用失败时，才回退到 `websearch`。
 
-Search goes to DeepSeek when a DeepSeek provider is configured, otherwise to Tavily when a key is set, otherwise to Bing - `websearch.backend: "local"` takes DeepSeek out of the chain.
+DeepSeek 的结果还带一行 `date · authority (0-4) · rerank (0-3)` 与一段长摘要。
 
-Use it for information that is not in the local codebase: current docs, release status, error messages, API references.
+配置了 DeepSeek 提供方时，搜索走 DeepSeek；否则在设了 key 时走 Tavily；再否则走 Bing —— `websearch.backend: "local"` 把 DeepSeek 从这条链里拿掉。
 
-Parameters:
-- `query` (required): the search query. DeepSeek operators pass through as given - `site:`, `lang:`, `after:` / `before:`, and quoted phrases.
-- `limit`: max results (default 8, max 20).
-- `engine`: a specific engine - `"bing"`. Omit it to search all engines and merge their results.
-- `page`: page number for pagination (1-based, default 1). Only used when `engine` is given.
-- `proxy`: `http://host:port`, an explicit proxy - pass it only when you mean to use one; no `proxy` argument means a direct connection. A proxy configured in config.json is NOT applied here: Bing and foreign sites usually need one passed explicitly, domestic targets do not.
+用它的场景是本地代码库里没有的信息：已知 bug / GitHub issue、当前文档、发布状态、错误信息、性能调优、API 参考。
 
-Notes:
-- Before searching the web, call the `memory` tool (action: search) first - you may already know the answer from a previous session. Reach for websearch only when memory comes up empty.
-- It runs synchronously: the call returns when the search finishes.
-- Follow up with `fetch` to read a result page in full.
-- **Weak engine warning**: Bing's index is noisy for technical queries. If a first websearch returns irrelevant, townhall-grade results, do NOT retry the same query - configure a search MCP tool (e.g. `glm-websearch` via the MCP config) and use it for technical lookups; websearch is the fallback.
+参数：
+- `query`（必填）：搜索查询。DeepSeek 的操作符原样透传 —— `site:`、`lang:`、`after:` / `before:`，以及带引号的短语。
+- `limit`：最多几条结果（默认 8，最多 20）。
+- `engine`：指定一个引擎 —— `"bing"`。省略它就搜所有引擎并合并结果。
+- `page`：分页页码（1 起算，默认 1）。只在给了 `engine` 时使用。
+- `proxy`：`http://host:port`，一个显式代理 —— 只在你确实要用代理时传；没有 `proxy` 参数意味着直连。config.json 里配置的代理不在这里生效：Bing 与境外站点通常需要显式传一个，境内目标不需要。
+
+注意：
+- 涉及本项目历史约定/过往踩坑时可顺手查 `memory`（action: search）；遇到外部软件/框架/社区已知问题直接上网搜，不要因为未查记忆而拖延搜索。
+- 它是同步跑的：搜索结束时调用才返回。
+- 之后用 `fetch`（或 MCP 网页阅读工具）读完整的那个结果页。
+- **弱引擎警告**：对技术查询，Bing 的索引很吵。第一次 websearch 返回无关结果时，**不要**用同一个查询重试 —— 立刻改用工具表里的 MCP 搜索工具（若未配置再考虑配置一个）；websearch 是回退。

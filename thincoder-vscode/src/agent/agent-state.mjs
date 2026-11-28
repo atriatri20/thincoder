@@ -10,6 +10,7 @@
 // = 核语义：门禁格式拒、不主动删）。`extractTokenUUID` 核无同名导出 ⇒ 本地一行式（uuid 段）。
 import { tokenExpired } from "@thincoder/core/token-ttl.mjs"
 import { clearPlanMode } from "@thincoder/core/agent-tools/plan.mjs"
+import { setInject } from "@thincoder/core/context-push.mjs"
 // §6.17.1 链二端面③：校准样本读回面单源 = 核 `restoreTokenSample`（四条校验与 CLI `applySession`
 // 同一函数，不分叉；不合格 ⇒ 回到未校准档、不抛——槽档是盘上用户数据）。
 import { restoreTokenSample } from "@thincoder/core/token-window.mjs"
@@ -32,11 +33,14 @@ export function resetRunState(agent) {
   agent._verifyRetries = 0
   agent._honestReminderInjected = false
   agent._lastPromptTokens = null
-  agent._usageAtLen = null
+  agent._usageAt = null
+  agent._usageFixedBase = null
   agent._compressFailures = 0
   agent._pendingCompact = null // F-CC2（§6.16.2）：模型主动压缩的排队槽回合级（同 _compressFailures 同点——上回合未被安全点消费的请求不得跨回合生效）
   agent._emptyRetries = 0
-  agent._taskPushbacks = 0 // 预算类同款（清单外补充——task 完成门每任务表态 ≤1 的回合级计数）
+  agent._turnsSinceTaskUpdate = 0
+  agent._taskStaleNudgeSent = false
+  agent._taskClosePushbacks = 0
   agent._advisorRound = 0
   agent._advisorSession = null
   agent._lastAdvisorOutput = null
@@ -44,10 +48,17 @@ export function resetRunState(agent) {
   agent._mutatedThisRun = false
   agent._inAutoTurn = false
   agent._sessionSignal = null
-  agent._runStartHistoryLen = 0
+  // 载体跨多次 run，位置留下、名字换掉（CONTEXT-COMPACTION §1.1 下标表）：它不是条数，就不能叫「长度」。
+  // 运行起点 = 本 run 起点 = 当前线尾（外层轮元素数 ∥ msg 0）——在 beginTurn 把这些消息接在链尾之前取。
+  agent._runStartAt = { turn: Array.isArray(agent.history) ? agent.history.length : 0, msg: 0 }
   agent._lastCompressInfo = null
   agent._lastEngState = false // eng 进出重通知语义——每 runAgent 重通知（现重建行为逐字对齐）
-  agent._pendingReminders = []
+  agent._pendingInject = []
+  // A 段（当前状态）**不每 run 清**：它的格位由各自的写入方覆盖——`time` 每回合、`peer` 每回合、`mode` 由 AUTO 提醒守着，
+  // `compaction-summary` ∥ `tasks` ∥ `plan` ∥ `work-state` 在压缩那一刻写。
+  // 会话内恒定的八项不在 A 段：它们住 `agent._sessionHead` 一个字符串，由 run 起点与压缩后各重写一次（会话头块）。
+  // 每 run 清空会让压缩摘要从第二个 run 起永远缺位（它的写入方不会重写）。
+  // 换会话（`applySlotSessionState` 的 restore 支）才清，并与核 `applySession` 同处置（含头块一并清）。
   return agent
 }
 
@@ -128,15 +139,23 @@ export function applySlotSessionState(agent, { slot, engState, planModeOverride 
   if (restore) {
     agent._tasks = Array.isArray(slot?.tasks) ? [...slot.tasks] : []
     agent._goal = slot?.goal ?? null
-    agent._pendingReminders = Array.isArray(slot?.pendingReminders) ? [...slot.pendingReminders] : []
-    // 轮记录读回（SESSION §2 · 台账 #2395）：端侧载荷把 `turns` 带出、本切片从槽读回（旧槽无
-    // 该键 ⇒ 空账，机载线继续沿 `contextHistory` 回退——旧槽零回归）。活动轮载体不跨进程
-    // 恢复（异常轮不折叠）：`_turnLedger` ∕ `_turnPending` 永不由槽播种。
+    // 待发队（B 段）：新键 `pendingInject`；旧键 `pendingReminders` 认一次（旧槽的纯字符串条目升级为消息）。
+    const queued = slot?.pendingInject ?? slot?.pendingReminders
+    agent._pendingInject = (Array.isArray(queued) ? queued : [])
+      .map((m) => (typeof m === "string" ? { role: "user", content: m } : m))
+      .filter((m) => m && typeof m === "object" && !Array.isArray(m))
+    // 轮记录读回（SESSION §2）：端侧载荷把 `turns` 带出、本切片从槽读回（旧槽无该键 ⇒ 空账，
+    // 机读线继续沿 `contextHistory` 回退——旧槽零回归）。活动轮载体不跨进程恢复
+    // （异常轮不做跨轮清理）：`_turnLedger` 永不由槽播种；轮元素由 `agent.history` 的外层结构给出。
     agent._turns = Array.isArray(slot?.turns) ? [...slot.turns] : []
     agent._turnLedger = null
-    agent._turnPending = null
-    agent._turnStartLen = null
-    agent._turnResponseEnd = null
+    // A 段（当前状态）不跨会话搬：新会话的首请求不得带着上一个会话的压缩摘要 ∥ 任务表 ∥ 工作状态块。
+    // 清场之后只播种**这个槽自己**的压缩摘要（与核 `applySession` 同处置）——否则重开一个压过的会话，
+    // 模型看到的是从中间开始的对话，没有那条「前面已被摘要」的框定。
+    // 槽键新旧两认（旧键 `note` 装回时也认一次，写只写新键——与核 `normalizeCheckpoint` 同判据）。
+    agent._inject = []
+    const checkpointSummary = slot?.compactCheckpoint?.compactionSummary ?? slot?.compactCheckpoint?.note
+    if (typeof checkpointSummary === "string" && checkpointSummary) setInject(agent, "compaction-summary", checkpointSummary)
     // §6.17.1 链二端面③：估算校准样本读回（与 CLI applySession 同函数、同四条校验）——
     // 恢复会话后首请求即按学到的比值判，不再从 1 起步（链二要杀的死锁就在这一面）。
     restoreTokenSample(agent, slot?.estimateSample, provider)

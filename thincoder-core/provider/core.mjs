@@ -15,6 +15,8 @@ import { abortError, annotateAbort, deathLine } from "../abort-provenance.mjs"
 import { recordChatTrace } from "../traces/trace-store.mjs"
 import { readSSE } from "./sse.mjs"
 export { readSSE } from "./sse.mjs"
+// 推理回声的可空拼接（设计 = `docs/core/design/AGENT-LOOP.md` §5.4）：续写 ∥ 重试拼接同一口径。
+import { appendReasoning } from "./reasoning-echo.mjs"
 import {
   RETRYABLE_STATUS, MAX_RETRIES, MAX_CONTINUATIONS,
   RATE_LIMIT_BACKOFF_MS, _rateHooks,
@@ -74,7 +76,7 @@ export function effectiveFetchTimeoutMs(provider) {
   return Number.isFinite(provider?.fetchTimeoutMs) && provider.fetchTimeoutMs > 0 ? provider.fetchTimeoutMs : 600_000
 }
 
-/** body 阶段读侧空闲超时（TIMEOUT-DIGEST.md §2.1 —— 唯一解析点，各消费点同读本函数）：
+/** body 阶段读侧空闲超时（TIMEOUT-DIGEST.md §1.1 —— 唯一解析点，各消费点同读本函数）：
  *  键 `agent.bodyIdleTimeoutMs` 经 loadConfig 提升为 `provider.bodyIdleTimeoutMs`；
  *  非法 ∥ 缺省 ⇒ 回退 DEFAULT_BODY_IDLE_MS（不抛错、不解释成「禁用」）。 */
 export function effectiveBodyIdleMs(provider) {
@@ -292,7 +294,7 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
     if (retryResult.finishReason !== "insufficient_system_resource") {
       // Merge any partial content from the failed attempt (streaming already showed it)
       result.content += retryResult.content
-      result.reasoning += retryResult.reasoning ?? ""
+      result.reasoning = appendReasoning(result.reasoning, retryResult.reasoning)
       mergeRetryToolCalls(result, retryResult.toolCalls)
       result.finishReason = retryResult.finishReason
       if (retryResult.usage) result.usage = retryResult.usage
@@ -327,7 +329,7 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
       break
     }
     result.content += continued.content
-    result.reasoning += continued.reasoning ?? ""
+    result.reasoning = appendReasoning(result.reasoning, continued.reasoning)
     mergeRetryToolCalls(result, continued.toolCalls)
     continuationRuns++
     result.finishReason = continued.finishReason

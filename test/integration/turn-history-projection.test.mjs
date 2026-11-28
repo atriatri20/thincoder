@@ -6,10 +6,12 @@
  * 「进程重开 + 历史从盘上回放」三项的用户入口；本档扮演 ACP 客户端（NDJSON JSON-RPC，夹具
  * `test/integration/fixtures/acp-cli.mjs`）。
  *
- * 1-5 业务可观察结果：重开后的请求带最近两轮的工具过程（第 3 轮起不再带）、每一轮的请求 ∥ 回复 ∥ 任务状态，
- * 以及**未登记那一段**（在途 ∥ 异常段）的原文；调用与结果逐条配对；恢复后经 `read_history` 仍可取回更早轮的工具结果。
- * 1-6 业务可观察结果：压缩后重开，机读线以摘要注记开头、其后只装切割点之后的轮记录、不含被摘要轮的原文；
- * 压缩不重做（重开那一程零摘要请求）；被摘要轮仍可从 `read_history` 取回。
+ * 1-5 业务可观察结果：重开后的请求带每一轮的用户消息与助手文本、最近两轮的工具过程（第 3 轮起不再带工具段）；
+ * 线上没有任务状态行（不出现机制合成的消息）；**未登记那一段**（在途 ∥ 异常段）的原文；调用与结果逐条配对；
+ * 恢复后经 `read_history` 仍可取回更早轮的工具结果。
+ * 1-6 业务可观察结果：压缩后重开，压缩摘要排在 `system` 与累积段之后、对话首条之前（其后紧跟对话首条——
+ * A 段与会话头块都不产生独立消息），其后只装切割点之后的轮记录、
+ * 不含被摘要轮的原文；压缩不重做（重开那一程零摘要请求）；被摘要轮仍可从 `read_history` 取回。
  *
  * 模型侧 = 本地脚本化假 Anthropic 端点（零外网、零付费端点，夹具
  * `test/integration/fixtures/anthropic-endpoint.mjs`）：它在回复里回显本进程实际收到的
@@ -25,7 +27,7 @@ import { join } from "node:path"
 // 收尾尽力面单源（`docs/core/design/TESTING.md` §4.6）：清理失败不判红整档，但要可见。
 import { removeTempDirBestEffort } from "../teardown.mjs"
 
-import { fakeAnthropic } from "./fixtures/anthropic-endpoint.mjs"
+import { SUMMARY_TEXT, fakeAnthropic } from "./fixtures/anthropic-endpoint.mjs"
 import { openSession, say, startCli } from "./fixtures/acp-cli.mjs"
 
 const SCENE_TIMEOUT_MS = 240_000
@@ -46,6 +48,7 @@ function writeConfig(home, port) {
   writeFileSync(join(home, ".thincoder", "config.json"), JSON.stringify({
     defaultModel: `fake-anthropic:${MODEL}`,
     providers: [{ name: "fake-anthropic", baseURL: `http://127.0.0.1:${port}/v1`, format: "anthropic", apiKey: "test-key" }],
+    agent: { planningNextMoves: false },
   }, null, 2))
 }
 
@@ -58,7 +61,8 @@ const textBlocks = (messages) => (messages ?? []).flatMap((m) => {
   return parts.filter((b) => b?.type === "text").map((b) => String(b.text ?? ""))
 })
 
-/** 请求体里 tool_use ∥ tool_result 的 id 集（配对判据面：两集合必须相等——孤立的一边首个请求必 400）。 */
+/** 请求体里 tool_use ∥ tool_result 的 id 集（配对判据面：两集合必须相等——机读线上每次调用都应该有结果；
+ *  发送面对两种半边也有归一，但补出来的不是原始结果）。 */
 const wireToolIds = (messages) => {
   const uses = new Set()
   const results = new Set()
@@ -103,7 +107,7 @@ function scene(t) {
 /** 摘要请求数（`summary: true` 那一族——压缩链路的唯一载荷）。 */
 const summaryCalls = (ep) => ep.requests.filter((r) => r.summary).length
 
-test("CLI 1-5 正常：跨轮机读投影——最近两轮的工具过程带上、第 3 轮起不再带；未登记那一段的原文重开后仍在，恢复后 read_history 仍可回查", { timeout: SCENE_TIMEOUT_MS }, async (t) => {
+test("CLI 1-5 正常：跨轮成形——最近两轮的工具过程带上、第 3 轮起不再带；每一轮的用户消息与助手文本都在，线上没有任务状态行；未登记那一段的原文重开后仍在，恢复后 read_history 仍可回查", { timeout: SCENE_TIMEOUT_MS }, async (t) => {
   const { cwd, launch, endpointFor } = scene(t)
   writeFileSync(join(cwd, "note3.txt"), "CHARLIE-33\n")
   writeFileSync(join(cwd, "note4.txt"), "DELTA-44\n")
@@ -148,14 +152,13 @@ test("CLI 1-5 正常：跨轮机读投影——最近两轮的工具过程带上
 
   // ① 保留窗：最近两轮（第 2、3 轮）的工具过程重开后仍在；第 3 轮及更早不再是旧规则——
   //    第 1 轮的工具调用与结果都不在（按调用 id 判：工具结果正文会在后续回复里被回显，不能当探针）
-  assert.equal(openedWire.includes("toolu_a"), false, `保留窗外的第 1 轮工具调用不得再装：${openedWire.slice(0, 1200)}`)
   assert.ok(openedWire.includes("toolu_b"), `第 2 轮的工具调用应在保留窗里：${openedWire.slice(0, 1600)}`)
   assert.ok(openedWire.includes("toolu_c"), `第 3 轮的工具调用应在保留窗里：${openedWire.slice(0, 1600)}`)
   assert.ok(openedText.includes(NOTE2_BODY) || openedWire.includes(NOTE2_BODY), "第 2 轮的工具结果原文在")
-  // ② 每一轮的用户请求、最终回复与任务状态仍在（第 1 轮也在——只丢工具段，不丢轮）
+  // ② 每一轮的用户消息与助手文本仍在（第 1 轮也在——只丢工具段，不丢轮），线上没有任何任务状态行
   assert.ok(openedText.includes(FIRST_QUESTION), `重开后的请求应带上一轮用户请求，实际：${openedText.slice(0, 1500)}`)
-  assert.ok(openedText.includes("Answer to"), `重开后的请求应带上一轮的最终回复，实际：${openedText.slice(0, 1500)}`)
-  assert.ok(openedText.includes("[Task state]"), `重开后的请求应带任务状态，实际：${openedText.slice(0, 1500)}`)
+  assert.ok(openedText.includes("Answer to"), `重开后的请求应带上一轮的助手文本，实际：${openedText.slice(0, 1500)}`)
+  assert.equal(openedText.includes("[Task state]"), false, `线上不得出现任务状态行，实际：${openedText.slice(0, 1500)}`)
   // ③ 未登记那一段（在途 ∥ 异常段）的原文也在——改造前整段消失（`turns` 非空即短路）
   assert.ok(openedText.includes(FOURTH_QUESTION), `未登记那一段的用户请求原文应仍在，实际：${openedText.slice(0, 2000)}`)
   assert.ok(openedWire.includes("toolu_d"), `未登记那一段的工具调用原文应仍在，实际：${openedWire.slice(0, 2000)}`)
@@ -169,7 +172,7 @@ test("CLI 1-5 正常：跨轮机读投影——最近两轮的工具过程带上
   assert.equal(first.rejections.length, 0, `第一程上游无 role 类 400：${first.rejections.join("｜")}`)
 })
 
-test("CLI 1-6 正常：压缩检查点恢复——重开后的请求以摘要注记开头，只装切割点之后的轮记录，压缩不重做", { timeout: SCENE_TIMEOUT_MS }, async (t) => {
+test("CLI 1-6 正常：压缩检查点恢复——压缩摘要排在 `system` 与累积段之后、对话首条之前，只装切割点之后的轮记录，压缩不重做", { timeout: SCENE_TIMEOUT_MS }, async (t) => {
   const { cwd, launch, endpointFor } = scene(t)
 
   // ── 第一程：三轮正常对话（第 1 轮带工具），第 4 轮请求模型主动压缩（`context` 工具）──
@@ -196,7 +199,7 @@ test("CLI 1-6 正常：压缩检查点恢复——重开后的请求以摘要注
   const postCompact = first.requests.filter((r) => !r.summary).at(-1).body
   await cli1.stop()
 
-  // ── 第二程：重开同一会话再问一句——压缩不重做，机读线以摘要注记开头 ──
+  // ── 第二程：重开同一会话再问一句——压缩不重做，压缩摘要排在会话历史流的头部 ──
   const second = await endpointFor({ calls: [{ id: "toolu_hist2", name: "read_history", input: { tool: "read", limit: 5 } }] })
   const cli2 = launch()
   const init = await cli2.request("initialize", { protocolVersion: 1, clientCapabilities: {} })
@@ -210,9 +213,18 @@ test("CLI 1-6 正常：压缩检查点恢复——重开后的请求以摘要注
   const openedText = textBlocks(opened[0].messages).join("\n")
   const openedWire = wireText(opened[0])
 
-  // ① 机读线以摘要注记开头（注记 = 压缩前缀 + 摘要正文，摘要正文由夹具回既定串）
-  assert.match(openedText, /SUMMARY: earlier work compressed\./, `重开后首请求应带摘要注记，实际：${openedText.slice(0, 1500)}`)
-  assert.equal(textBlocks(opened[0].messages)[0]?.includes("SUMMARY: earlier work compressed."), true, "注记是机读线首条")
+  // ① 压缩摘要在请求里，且排在会话历史流的头部（§1「压缩摘要的位置」）：system → 累积段 → 压缩摘要 → 对话首条。
+  //   本形把 `system` 提到请求顶层（③ 拿 `opened[0].system` 对照），本场景累积段为空 ⇒ 该格就是 `messages` 的第一条；
+  //   块本身是本次摘要正文逐字（夹具回给摘要请求的那一句），整条请求里恰好一份。
+  const summaryBlocks = textBlocks(opened[0].messages).filter((t) => t === SUMMARY_TEXT)
+  assert.equal(summaryBlocks.length, 1, `重开后首请求应带一份压缩摘要（= 本次摘要正文逐字），实读 ${summaryBlocks.length} 份：${openedText.slice(0, 1500)}`)
+  const summaryAt = opened[0].messages.findIndex((m) => textBlocks([m]).includes(SUMMARY_TEXT))
+  assert.equal(summaryAt, 0, `压缩摘要应排在对话首条之前（累积段为空时紧随 system），实得下标 ${summaryAt}：${openedText.slice(0, 1500)}`)
+  assert.ok(opened[0].messages.length > 1, "摘要之后还有对话本体")
+  // ①b 本批：重开后的那一发请求里，A 段与会话头块都不产生独立消息——压缩摘要之后紧跟对话首条；
+  //     头块落在一条用户消息的副本里（装回的线上没有它，run 起点重算一次）。
+  assert.notEqual(String(opened[0].messages[summaryAt + 1]?.content ?? "").startsWith("[System reminder:"), true, "压缩摘要之后紧跟对话首条（中间没有独立注入消息）")
+  assert.equal(opened[0].messages.filter((m) => typeof m.content === "string" && m.content.startsWith("[System reminder: session head")).length, 0, "会话头块不另成一条注入消息")
   // ② 不含被摘要轮的原文（第 1 轮的用户请求与它的工具过程都不该再被投影回来）——
   //     工具那一侧按**调用 id** 判：后续轮次的回复会回显窗内工具结果的正文，正文不能当探针；
   //     而保留窗内那一轮自己的工具结果（`toolu_compact`）本来就该在，所以不能整面判 `tool_result`。

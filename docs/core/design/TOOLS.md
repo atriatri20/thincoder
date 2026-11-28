@@ -4,11 +4,11 @@
 
 ## 1. 装配
 
-tools/index.mjs 与 agent-tools.mjs 提供核注册；family-tools.mjs 按 depth/mode/role 组合；宿主 extraTools 提供 ide 等结构差异。
+tools/index.mjs 与 agent-tools.mjs 提供核注册；family-tools.mjs 按 depth/mode/role 组合；宿主 extraTools 提供 ide 等结构差异。主链（`agent/setup.mjs`）与评审环（`advisor/loop.mjs`）在调用 `toOpenAISchema` 前按工具名 UTF-16 码点确定性排序（`sortToolsByName`），消除插件/MCP 注册顺序抖动导致的 KV Prefix Cache 失效。
 
 DESC(name) 从 tool-docs 加载唯一描述。schema 与描述按当前只读变体收窄。
 
-DESC 读的是母版原文，不清包含锚；分档展开在 schema 装配处发生：`toOpenAISchema(tool, mode)` 按 mode 拼接描述，完整档把锚替换成展开面，极简档移除锚。
+DESC 读的是母版原文，不清包含锚；分档展开在 schema 装配处发生：`toOpenAISchema(tool, mode)` 按 mode 拼接描述，完整档把锚替换成展开面，极简档把锚行原样留下、展开面正文不在场（`docs/core/design/PROMPT-SYSTEM.md` §2「完整档与知识单源」）。
 
 装配顺序是先在 schema 装配处展开锚、再跑 `applyPromptInjections`：注入值由端侧提供，顺序倒过来会把注入值当主题锚再展开一次。
 
@@ -27,17 +27,26 @@ mode 是必填参数：缺它或取值不在 tiny / normal / engineering 之内�
 | `thincoder-server/src/agent/chat-env-tools.mjs` 的 `createEnvTools` | `ENV_TOOL_NAMES.map((name) => core.toOpenAISchema(toolOf[name], "normal"))` | `normal` | 环境工具面不经极简装配，可见文本与改造前一致 |
 | `bench/check/toolcall.check.mjs` | `builtinTools.map((tool) => toOpenAISchema(tool, "normal"))` ∥ `toOpenAISchema(readImageTool, "normal")` | `normal` | 对照面 = 产品面实面逐字，对照文本 = 改造前全文 = 完整档装配 |
 | `bench/toolcall/variants.mjs` | `builtinTools.map((tool) => toOpenAISchema(tool, "normal"))` ∥ `tools.push(toOpenAISchema(readImageTool, "normal"))` | `normal` | 同上 |
-| `prompt-fixture/tools.mjs` | `.map((name) => toOpenAISchema(DECLARED_TOOLS[name], "normal"))` | `normal` | 同上 |
 
 consult 子代理与主链共用 prepareRun（`thincoder-core/agent-tools/consult.mjs` 以 `role: "consult"` 建子代理，再由 `thincoder-core/agent/run-start.mjs` 进同一条装配链），所以它的工具描述档位在 prepareRun 里按 `agent._role === "consult"` 取完整档，与系统提示词用的会话 mode 分开取——否则极简会话内的 consult 被极简档改写，就与 `requirements/PROMPT-SYSTEM.md` §9.1 当场矛盾。
 
-分档装配只覆盖主链工具面：consult 虽在主链装配，取的是完整档、不随会话档位变化；advisor、server 环境工具面、bench 与 prompt-fixture 的对照面同样不随会话档位变化。
+分档装配只覆盖主链工具面：consult 虽在主链装配，取的是完整档、不随会话档位变化；advisor、server 环境工具面、bench 的对照面同样不随会话档位变化。
 
 角色与模式收窄在 `thincoder-core/agent/family-tools.mjs` 组合。`tester` 的工具表 = 只读集 ∪ `{execute, bash}` 减 `{verify, advisor}`，表内无写工具（该档注释「tester's tool table (read-only set ∪ execute/bash − {verify, advisor}) holds no write tool」）。
 
 「只跑不改」是角色纪律，不是文件系统隔离——`bash` 仍能写，这是有意的。
 
-工程模式下 `task` 与 `plan` 都不入表（`engineering ? [timerTool, knowledgeTool, …] : [taskTool, planTool, …]`），模型看不见、零 token 税；追踪由批次记录与台账承担。
+工程模式固定段不带 `plan` 也不带 `task`，深度两支同结论（`engineering ? [timerTool, knowledgeTool, …] : [taskTool, planTool, timerTool, knowledgeTool, …]`）。
+
+守卫按 `engineering` 模式位判、不按深度判：工程子代理的该位同为真（`thincoder-core/agent-tools/subagent-spawn.mjs` 落 `engineering: true`，`thincoder-core/agent/setup.mjs` 原样交给 `assembleFamilyTools`），判模式位一次就覆盖两个深度。
+
+plan 留在工程模式之外：工程模式的计划面就是批次记录 §2 与设计档，表内再来一份计划，同一个问题就有两个答案。普通模式下的 `plan` 工具（`thincoder-core/agent-tools/plan.mjs`）提供结构化审批闭环：`action="enter"` 开启只读规划态并经 `syncPlanSlot` 写入 A 段 `plan` 稳态槽（`PLAN_MODE_POLICY`，不再每 2/5 轮往消息流刷 reminder，且工具 schema 保持不变以护住 KV Prefix Cache）；`action="exit"` 须携带以 `# <Title>` 起头的完整 Markdown `plan`，先经 `ctx.onOutput` 流式输出全文再走三端共用的 `ctx.onQuestion` 审批卡（`Approve & implement` / `Keep planning (revise)` / 自由修订意见 / 取消），仅用户明确批准时退出 `planMode` 并清空 `plan` 槽，退回修改、取消或无交互 UI 均保持只读不放行；Desktop `agent-bridge.mjs` 与 VSC `panel-turn-loop.mjs` 在工具结算后同步推送旗标刷新工具栏徽标。
+
+task 只在普通模式入表（tiny 与 normal 走同一支）：它是一份会话内的轻量进度与微步清单，追踪权威仍是批次记录与台账。运行期可见性、陈旧轻推、交卷前至多 1 次同步/清空提醒及全员 `done` 完工自动清表由 `thincoder-core/agent/task-lifecycle.mjs` 统一承接（见 `AGENT-LOOP.md` §6 与 §7.4）；刚记录且仅留 `pending` 的刻意交接仍不触发回推。工程模式已有批次记录 §2／§5 与台账三套权威记录，因此不提供 task。
+
+提示词面同此结论：`thincoder-core/prompts/discipline-engineering.md` 的追踪条只留批档与台账的权威；`thincoder-core/prompts/knowledge/tool-task.md` 的模式句写明工程模式不提供 task、普通模式可用。
+
+那句模式说明的读者是普通模式会话与维护者：该知识主题随 task 的工具描述装配（`thincoder-core/tool-docs/task.md` 的 `{{knowledge:tool-task}}` 锚），task 不入表时描述不进上下文。工程模式要读到它得主动用 `knowledge` 工具取这个主题，默认上下文里没有它。
 
 ### 1.1 宿主侧对描述母版的行级改写
 
@@ -63,11 +72,69 @@ consult 子代理与主链共用 prepareRun（`thincoder-core/agent-tools/consul
 
 口径不进公共段：tiny 档不加载工程纪律、写门也不生效，公共段会为一条用不上的规则付常驻开销；反过来参数行必须自带身份，极简档里没有工程纪律段可看。
 
+### 1.3 工具描述的书写口径
+
+工具描述有两个面，各写各的那份：
+
+- **工具描述母版**（`thincoder-core/tool-docs/<tool>.md`）说明用途、参数、路由、副作用、错误和限制；常驻面只写用途一句话，其余进展开面（需求 `docs/core/requirements/TOOLS.md` §1「通用契约」；装配面见本档 §1）。
+- **参数行 `description`** 只写这一笔要传什么，加一句填错的后果。写门两参的身份句只答「这一笔该传什么」，完整口径不进参数行（本档 §1.2）。
+
+**语言一律英文；协议字面与回执值分开处理。** 一次调用渲染多把工具、每把工具有多个参数，中英混排让同一次调用读起来像两套作者写的规则。描述面的散文一律英文；描述里引用的协议字面与运行时回执值保留原文——它们是模型必须逐字写出、或必须在回执里认出的值，翻译即改行为。保留面见下条登记。
+
+**句子短，一句一条规则。** 一个事实只说一次，规则写完不再举例复述。省字是副产品，目标是让模型一眼看出该填什么。不设字符数上限：句长按可读性判，一条规则说完即止；卡一条字符线只把一句话挤成两截。
+
+**祈使句优先，不复述参数名。** 写 `Must be a Unix timestamp`，不写 `The value of this field must be a Unix timestamp`。读者已经在看这个参数，`the xxx parameter` 只是重复。
+
+**不写引导语。** `note that`、`please`、`it is important to` 不改模型的动作，只占长度，一律删。
+
+**判据是「删掉这句，模型会不会填错」。** 会填错就留，不会就删。这条判据两头都约束：冗余句被删掉，拒绝条件因「删了就会填错」而必然留下。
+
+**协议字面与回执值保留原文，逐处登记。** 两类字面原样嵌进英文句并加反引号，句子的散文部分一律英文：
+
+| 保留面 | 单点 | 为什么留 |
+|---|---|---|
+| 段状态词与状态行形：`进行中` ∥ `已收口` ∥ `设计完成` ∥ `评审通过` ∥ `实施完成`、`**状态行**：`、`### 轮次 N（评审子代理）` | `thincoder-core/agent-tools/batch-segment-vocab.mjs` 的 `STATUS_WORDS` ∥ `STATUS_LINE_RE` | 工具要求调用者逐字写回，`batch` 按字面比对；译了，写出的值不再匹配 |
+| 台账六态与状态前缀：`待讨论` ∥ `待设计` ∥ `在途` ∥ `待核销` ∥ `已核销` ∥ `已废弃`、`收口 <YYYY-MM-DD>：` | `thincoder-core/ledger-db.mjs` 的 `PENDING_STATUSES`（`["待讨论", "待设计", "在途", "待核销"]`）所在闭集 | 状态值是调用者传入、按值过滤、按值迁移的字面 |
+| 批档表头字段名与写回值：`来源` ∥ `编制` ∥ `台账` ∥ `前情`、`无（独立批）` | `thincoder-core/agent-tools/batch-skeleton.mjs` 的骨架表头形 | 同上：写回记录的字段名 |
+| `全仓` ∥ `范围 K 档` | `thincoder-core/agent-tools/doc-graph.mjs` 的 `scope` 描述（原话 `the receipt's first field always says which of the two it did`） | `scan` 回执运行时打印这两个值；描述引它是教模型认回执首行，译了模型认不出 |
+| `旧｜新` | `thincoder-core/ledger-tools.mjs` 的 `evidence` 描述所引的回执拼接形 | 回执按这个字面把旧值与新值拼成一行，模型要认得出 |
+| 补关：段尾行 `**补关记录**：…` ∥ 回执标记 `[ledger repair]` | `thincoder-core/agent-tools/batch-closeout.mjs` 的 `repairTraceLine` 与同档补关回执段 | 工具按这两个字面往 §1 落行、往回执打印；模型要认得出这一批走的是补关 |
+| 收口分流出路句：`直接收口（活已做完、档未冻结）` | `thincoder-core/ledger-consistency.mjs` 的 `open-but-settled` 出路句（与 `UNKNOWN_RECORD_EXIT` 同处） | `check` 回执按这个字面给下一步；读者照它决定直接收口还是先修 §1 |
+| 被取代收口的段状态词形：`已收口 <date>（被取代）` | `thincoder-core/agent-tools/batch-supersede.mjs` 的 `updateSectionStatusLine` 调用值 | 冻结真值读取器按「已收口」读作 closed，括号里的词说明它因被取代而冻结 |
+
+未登记在这张表里的 CJK 段即缺陷；新增一处保留面 = 同轮在此表加一行。表是闭集，不是示例。
+
+**`enum` 已列的值不复列整串。** 枚举数组机器可读，provider 与模型都从它拿到取值全集；描述里按 `enum` 顺序连续复列同一份清单，是同一份清单的第二个副本，改一处漏一处就分叉。
+
+**点名个别耦合值不在此列。** 判的是整串复列，不是出现取值：`checkpointAction=rewind` 恢复操作前状态、`cat` 要 `checkpointId` 这类配对规则正是清单不表达的语义，必须留——删掉它们模型会填错。
+
+**schema 装不下的清单由描述承载。** `cookies` 的 `items.properties` 为空，字段名与可选标记只在描述里；这类清单是唯一规格，删了就无规格。
+
+**描述只写规则，不写来历。** 日期、工单号、决策号、版本注记与「建议这么用」的偏好句不进描述：它们是作者的路标，对模型是噪音，而读者会把注记当成当前约束。来历写进设计档与批次记录。
+
+### 1.4 参数级说明的存放面
+
+参数级说明住在工具定义文件里，与工具对象同一个档、同一个字面字符串。
+
+- **落点** = 工具对象 `parameters.properties.<名>.description` 的字面。`edit` 的八项在 `thincoder-core/tools/file.mjs` 的 `editTool`；`apply_patch` 的 `patch` 在 `thincoder-core/tools/patch.mjs`；`browser` 的 `cookies` 在 `thincoder-core/tools/browser.mjs`。
+- **工具级母版不是参数面**：`thincoder-core/tool-docs/edit.md`、`apply_patch.md`、`browser.md` 这一类母版由 `DESC("<tool>")` 读出、拼成工具级 `description`，只带一句简介与知识锚，参数正文不在其中，改参数说明也不进它。
+- **动作语义面**住知识主题 `tool-<tool>`（`thincoder-core/prompts/knowledge/tool-edit.md` 这一族），由 `thincoder-core/tool-docs/<tool>.md` 的 `{{knowledge:tool-<tool>}}` 锚在正常档展开；它写动作语义、调用形状、跨动作规则、回执形与失败形。
+
+**参数规则只在参数行，动作语义只在主题面。** 参数行由代码写出，是极简档唯一可见的参数面，参数的类型、缺省、上限与错值报错必须落在参数行；缺一条就是极简档缺规则。主题面不复述参数行已写下的规则——两面同时渲染给模型，复述的规则付两次上下文费，两拷贝还会各自漂移。
+
+**两面不得相反。** 并列读两处，一处说必填而另一处说可选、一处说拒而另一处说收，就是缺陷：模型拿不准该信哪一处。
+
+**同轮改的触发是规则变了，不是字变了。** 新增、删除或反转一条规则时，另一处同轮改到与它相符；只压掉复述与引导语而读者该填什么不变时，另一处不动。判据是并列读两面：两处说法一致即合规，宽窄不同不在此列。
+
+**描述与规格分写。** `description` 承载规则：该填什么、填错什么后果。类型、必填与枚举由 schema 字段承载；缺省值写进描述，位置与写法随句子走——参数行是极简档唯一可见的参数面，缺省不进描述，模型就不知道省略时取什么。两边不互相复制：描述复列已有 `enum` 的处置、schema 装不下的清单（`cookies` 的字段清单）如何承载，都归 §1.3，本节不复述。
+
+参数行同受 §1.3 的书写口径约束：协议字面与运行时回执值按该节的保留面表原样保留，表是闭集，未登记的 CJK 段即缺陷。
+
 ## 2. 调度
 
 dispatch 依次做参数、plan、工程写门、批次、权限、hooks 与执行。action 级分类覆盖 subagent/batch 等。
 
-这里的 `hooks` 是配置里的用户自定义生命周期命令（`thincoder-core/hooks.mjs` 的 `runHooks(event, ctx)`，事件取自 `config.hooks`），不是「写完跑 lint」那道工序——后者落在提示词面（`thincoder-core/prompts/discipline-normal.md`「After every write/edit: `lint`.」）。`verify` 只读调用者的声明、不代跑测试（VERIFY-REDESIGN 设计档 §1「command 只是声明，不由 verify 执行」）。
+这里的 `hooks` 是配置里的用户自定义生命周期命令（`thincoder-core/hooks.mjs` 的 `runHooks(event, ctx)`，事件取自 `config.hooks`），不是「写完跑 lint」那道工序——后者落在提示词面（`thincoder-core/prompts/discipline-normal.md`「每次写 / 改之后：对改过的文件 `lint`，不要 `full`。」）。`verify` 只读调用者的声明、不代跑测试（VERIFY-REDESIGN 设计档 §1「command 只是声明，不由 verify 执行」）。
 
 只读可并行，副作用保序；undo 快照在写前。结果经当前 offload，console 捕获有界。
 
@@ -103,7 +170,7 @@ bash async 使用当前后台池、日志与统一 digest。process kill 定向�
 
 websearch/fetch 在请求前执行 SSRF 规则。DeepSeek 后端资格、超时、重试、熔断和回落由核统一；本地后端不依赖第三方。工具描述不宣称未配置后端可用。
 
-搜索工具的先手顺序不在这条工具里：MCP 搜索工具优先，`websearch` 只在没有 MCP 工具时兜底（`thincoder-core/prompts/knowledge/tool-operations.md`「MCP search tools (`*_web_search*` / `*_search_prime` etc.) are PRIMARY for technical verification and general search」）。
+搜索工具的先手顺序不在这条工具里：MCP 搜索工具优先，`websearch` 只在没有 MCP 工具时兜底（`thincoder-core/prompts/knowledge/tool-operations.md`「搜索之前先看工具表：MCP 搜索工具（`*_web_search*`、`*_search_prime`）是技术核实与一般搜索的首选。」）。
 
 凭据熔断只认 401 / 402 / 403：404 是目标页面的状态，不是凭据失效，不触发熔断（`thincoder-core/tools/web-deepseek.mjs` 的 `TRIP_STATUS`，注释「404 = 目标页面的状态，不是凭据失效（D-WB3）」）。
 
@@ -138,15 +205,111 @@ DeepSeek 抓取在把 URL 交给第三方前，再用 `new URL` 和同一 `isPri
 
 ssh.mjs 管理 connect/send/read/secret_input/close/list/credentials/forget/put/get。
 
-密钥、agent、保存凭据和交互窗按当前顺序。密码经子进程安全输入面，绝不入模型历史。输出为清理后的有界文本窗。
+密钥、agent、保存凭据和交互窗按当前顺序。密码经子进程安全输入面，绝不入模型历史。交互窗提交凭据若遭服务端认证拒绝（`r.auth === true`，进程以 `close` 结算保证 stderr 读尽后再分类），`resolveSessionSecret` 在未中止前提下以 `ssh.credentialRetryPrompt` 与上次用户名预填自动重开凭据窗，至多尝试 `SSH_CREDENTIAL_MAX_ATTEMPTS`（3）次（`connect` 与 `put`/`get` 共用；非认证失败或取消立即中止，不重复弹窗）。输出为清理后的有界文本窗。
 
 SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get 经当前写门。
+
+### 6.1 会话池
+
+池帽与闲置回收是两个常量，不做配置项：`SSH_SESSION_MAX = 4`、`SSH_IDLE_MS = 600_000`（`thincoder-core/agent-tools/ssh-session.mjs`）。闲置到点自动关闭并投递一条注记。
+
+池满时显式拒并点名存活会话，不静默关旧：依据 `thincoder-core/agent-tools/ssh-session.mjs`「ssh session cap reached (${live.length}/${SSH_SESSION_MAX} live: ${live.map(idLabel).join(", ")})」。拒文那行既是拒因，也是回收时该关哪一条的清单（§6.3）。
+
+### 6.2 长等待的两种形态
+
+触发条件与「不得再发下一次同一观测」的条文住需求 §5「长等待不轮询」；换形态的理由是重复轮询既耗尽回合预算，又让回合以零文本收尾。本节定两件事：换到哪一面，以及凭什么这么分工。
+
+形态按认证面分工，两条互不通用：
+
+- **密钥 / agent 认证的主机**：走宿主后台任务（`bash` 的 `async` 形态），进程退出时 digest 自动开一轮，不占 ssh 会话。依据 `thincoder-core/prompts/knowledge/tool-bash.md`「- async：在后台运行（默认 false）—— 立即返回一个确认（bash#<id>、日志路径）；进程退出时结果以摘要送达。仅深度 0 可用。」
+- **密码认证的主机**：走 ssh 会话的一次长等待，`send` 带足够大的 `timeoutMs`，远端命令自带硬边界保证一定返回。这条形态靠两个既有事实成立：等待预算只夹下界、无上界（依据 `thincoder-core/agent-tools/ssh-transport.mjs`「const deadline = Date.now() + Math.max(1, Number(timeoutMs) || SSH_TIMEOUT_MS)」）；等待在设备转为等你输入时结束，一条安静下去的操作继续等而不半路交回（依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「就绪意味着设备在等你，不是输出停了：一个提示或应答提示（`--More--`、y/n、密码）结束等待，而一个安静下来的慢操作会继续等，而不是只返回一半输出。」）。
+
+后一条同时是这条形态的既有约束：`timeoutMs` 是上界、不是一段固定等待，所以远端命令必须自带硬边界——它安静下去就一直等，等到预算耗尽。
+
+**密码认证的主机上不得用宿主 shell 直连 ssh。** 宿主 shell 没有终端，也没有会话的 askpass 包装档，密码提示无处作答，进程会卡住。此条的依据是 `writeAskpassWrapper` 的调用面只有会话面与传输面（`thincoder-core/agent-tools/ssh-transport.mjs` 导出，调用点不含 `bash`）。
+
+认证面在第一次连接之后才可见，不在连接之前。密钥优先：密钥成功时连接不出凭据窗；出过凭据窗、或用上保存件的，是密码主机。依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「key 优先：key、你的 ssh 配置与 ssh-agent 总是先于任何已存凭据被尝试，所以 key 能用时，连接无需窗口即可成功。」
+
+尚未连过的主机因此没有已知认证面，第一次接触取会话形态的 `connect`——会话形态在任何主机上都成立，形态分工从它的下一次等待起生效。
+
+### 6.3 复用判据的来源
+
+规则本体住需求 §5「会话复用与回收」；本节只定判据与 id 从哪取。
+
+`list` 的行由 `listSsh` 自建，与各动作的冠行 `statusLine` 是两形。`list` 形为 `[ssh (ssh#N) <host>[ user <u>] — <state> · idle <Ns>]`，`user <u>` 只在登录用户已知时出现；依据 `thincoder-core/agent-tools/ssh-session.mjs`「e.user ? ` user ${e.user}` : ""」。
+
+冠行形为 `[ssh (ssh#N) <host> — <state> · idle <Ns>]`，无 `user` 段，定义在 `thincoder-core/agent-tools/ssh-transport.mjs`；`connect` / `send` / `read` / `secret_input` / `close` 与传输回执的首行用它。两形的 `ssh#N` 都是 `send` / `read` / `secret_input` / `close` / `put` / `get` 的 `id`。
+
+`list` 出两种存活状态，两者都占池帽一格。`ready` 是可发送的复用对象；`connecting` 表示该主机的连接正在进行，因此不得再为同一主机开第二个。`connecting` 行不能当 `send` 的接收端：状态不是 `ready` 时 `sendSsh` 拒并点名状态（依据 `thincoder-core/agent-tools/ssh-session.mjs`「is not ready (state: ${entry.state})」）。
+
+判据因此分三支：同主机有 `ready` 行 ⇒ 用它；只有 `connecting` 行 ⇒ 等它转为 `ready`，不新建；`list` 里没有该主机 ⇒ `connect`。会话号丢失时从同一份回执取回，不重新连接。
+
+回收的清单来自 §6.1 的拒文：它逐条点名存活会话的 `ssh#N`，按清单 `close` 一条即可继续，重试只会再撞同一条拒。
+
+复用排在新建之前，因为池帽按会话计、不按主机计（§6.1）：每次新建占一格，池满之后所有主机都连不上。
+
+### 6.4 轮次收尾与子代理上抛
+
+零文本收官那句规矩的本体住 `thincoder-core/prompts/persona-engineering.md`「每一轮都以面向用户的文字或明确的等待态收尾。」，条文住需求 §5「轮次收尾」。ssh 主题只写它与长等待的关系：长等待不是这句的例外，等不到结果时照样以一句面向用户的等待态收尾并写明唤醒通道。收尾规则不复述到 ssh 主题，两处并列读不得相反。
+
+子代理**有** `ssh` 工具（`depth>0` 只排除 `question`，`thincoder-core/agent/helpers.mjs` 的 `SUBAGENT_TOOL_EXCLUSIONS`）。
+
+它开出来的会话住自己的 `_sshSessions` 池——懒建、挂在子代理自己身上，与主会话那 4 格互不相干。子代理结清时排空（`discardSshSessions`：四条路径五个调用点，异步 spawn 的 `finally`、阻塞路的 `finally`、同步飞刀的收尾与 `catch`、异步飞刀的 `finally`），退出即杀，不留父会话看不见的远程连接。
+
+密码主机在子代理里走凭据窗的无 UI 分支，返回可读错、不挂起。`bash` 的后台形态仍只在 `depth 0` 提供（`thincoder-core/prompts/knowledge/tool-bash.md` 的 `async` 行「Depth-0 only」）；子代理遇长等待上抛父级，不在自己那层轮询。
+
+### 6.5 教学落在提示词面
+
+以上各条是模型的行为规则，落点是 ssh 工具的动作语义面 `thincoder-core/prompts/knowledge/tool-ssh.md`。工具级母版 `thincoder-core/tool-docs/ssh.md` 只带一句简介与该主题锚，不承载规则。规则不进工具签名，也不进参数行。
+
+提示词母版三端同源，改这一份即三端生效；理由与装配面见本档 §1。
+
+工程模式的工具面里这段文本与 `thincoder-core/prompts/persona-engineering.md` 的轮次收尾句同场并列读；收尾规则的本体在那档与需求 §5，ssh 主题只写关系（§6.4）。
+
+路由表里「一次性命令 → `bash ssh host <command>`」一行同轮收窄：它只对密钥 / agent 主机成立，密码主机按 §6.2 走会话长等待。
 
 ## 7. 专门工具
 
 VERIFY-REDESIGN、CONTEXT-COMPACTION、BATCH-RECORD、LEDGER、DOC-CHECK、DOC-GRAPH、BROWSER-TOOL 和各编辑专题文档负责其详细契约，本档不复制。
 
 配置键的消费点落在各自的工具面上，写入口是 `settings` 工具：`set` 把值写进 `config.json` 并对当前会话热应用，`list` ∥ `get` 只读。一个键没有消费点时它不该存在——配置项与消费它的那段代码同批落地。
+
+### 7.1 检索与浏览类工具的过程层默认排除
+
+`grep` · `glob` · `ls` · `tree` · `peek` 五个检索与浏览工具带 `includeProcessDocs`；`doc_search` 与 `read` 不带。规则与语义（判据、取回、两处不排除）住 `docs/core/design/DOC-SYSTEM.md` §3.2，本节只定工具面的形态。
+
+grep 结果只供定位路径和行号。显示文本不是字节原文：特殊字符会显示成 `??`，不得当作 `edit` 的 `old_string`。要改的原文从 `read` 抄。
+
+- 层标识的位置：`grep` · `glob` · `doc_search` 的档结果行以 `[<层键>]` 起首；`ls` 与 `tree` 的标识跟在条目标名之后（`DOC-SYSTEM.md [design]`），因为这两行的字形与列宽本身是结构。`ls` 与 `tree` 的目录行都不带标识。
+- `grep` 行首已是既有过程档前缀时，层标识紧随其后：`[process doc: not a design basis] [design] path:line: text`。
+- 参数 `includeProcessDocs` 进这四个工具的 schema，**不写 `default` 键**：省略即排除是该规则的语义，不是代码替调用方选值。
+- `tree` 的排除按条目名过滤，不过滤目录节点；先过滤再排版，`├──` ∥ `└──` 的末项字形不会落在被排除的条目上。
+- 排除在结果截断之前生效，被排除的档不占配额：`grep` 的命中上限、`glob` 与 `ls` 的条目上限、`tree` 的条目计数与 `…（更多项已省略）` 的触发点，都按留下来的条目算。否则只堆过程档的目录会把输出挤成空，而报数行还说着排除了多少。报数的 N 按本次输出被判为过程档的行（`grep`）或条目（`glob` · `ls` · `tree`）计。
+- 报数行在结果集内过程档行数大于零时追加，为零时不加行：
+  - 排除模式：`[process docs: N of this output's rows come from process docs — excluded by default; pass includeProcessDocs=true to include them]`
+  - 取回模式：`[process docs: N of this output's rows come from process docs — included by request]`
+- `doc_search` 不带该参数：文档索引的语料本身不含过程档，它没有可排除可取回的行。
+- `read` 带层标识、不带该参数，理由见 `docs/core/design/DOC-SYSTEM.md` §3.2「两处不参与默认排除」。
+
+模型面的文字分两处：工具 schema 的参数 `description` 与知识主题 `tool-<tool>` 的展开面。两处的职责划分、不得相反与何时必须同轮改，见本档 §1.4。
+
+### 7.2 轻量微循环工具面（`peek`、`task` 与 `step`）
+
+普通模式日常微循环跑在主会话内，不靠机械写盘拦截、也不靠轮次 `[System reminder]` 唠叨，而是由三件轻量工具托住节拍：
+
+- **`peek`（只读内置工具，单源 = `thincoder-core/tools/peek.mjs`，CLI 与 VSC 共装）**：纯本地毫秒级多文件探查工具，覆盖三种形态——默认结构骨架（Markdown 提取 H1–H4 标题树、行数、表头与首句；代码提取顶注与导出/顶层声明签名）、按标题关键词跨档抽取 Markdown 章节正文、按符号名跨档抽取代码定义体。遵循 §7.1 过程层默认排除与层标识，用于快速探路而不灌入多份全文。
+- **`task`（普通模式微步清单，单源 = `thincoder-core/agent-tools/task.mjs`）**：向后兼容整表覆写 `items`（含 `title` / `status` 与可选微步字段 `targets` / `evidence` / `verify` / `result`），并支持低摩擦增量操作——`complete`（1 起编号 `"1"`、标题子串或 `"all"`）、`start`（切当前 `in_progress`）、顶层 `result`（附于本批完成项）以及 `clear: true`（或 `items: []` 一键清表）；空参 `{}` 返回显式错误而不误清清单。每次更新复位陈旧计数并在回执中紧凑回显当前活跃微步与带 1 起编号的未闭项列表，多个 `in_progress` 仅温和提示；工程模式照 §1 仍不入表。
+- **`step`（分叉上下文微步执行器，单源 = `thincoder-core/agent-tools/step.mjs`，设计详见 `docs/core/design/STEP-FORK.md`）**：按模式互斥装配于主会话（`depth === 0`）：普通模式挂全量 `stepTool`（`readonly: true` 免写审批并同轮并行，默认 `false` 串行写盘），工程模式挂只读变体 `stepReadTool`（schema 仅留 `goal`/`maxTurns`、`readonly: true` + `parallel: true`、运行期硬锁只读且 `dispatch.mjs` 写闸覆盖 `_forkedStep`）；子代理（`depth > 0`）均不装配。从主会话实时上下文分叉独立多轮微循环（默认 25 轮，上限 40），通过逐字节复用 `systemPrompt` / `toolSchemas`、以 `role: "tool"` 闭合悬空调用及冻结 `time` 槽保住 KV Prefix Cache；过程历史仅留分叉内，仅返回最终结果并回流磁盘写足迹。
+
+### 7.3 交互提问工具（`question`）单题与多题表单
+
+`question`（单源 = `thincoder-core/tools/question.mjs`，仅 `depth === 0` 装配，子代理按 `SUBAGENT_TOOL_EXCLUSIONS` 排除）面向交互会话的盘中澄清，向后兼容两形输入：
+
+- **单题形**：`{ question, options? }`（`question.length <= 100`，`options.length <= 4` 纯字符串；超限机械拒回模型、不调 `ctx.onQuestion`），调用 `ctx.onQuestion(question, options)`。
+- **多题表单形**：`{ questions: [{ question, options? }, ...] }`（1–4 题，每题同享 `<= 100` 字与 `<= 4` 选项的机械上限）；仅 1 题时直落单题通道免多余提交步；2–4 题时调用 `ctx.onQuestion(summary, [], { questions })`（前两参保留编号摘要与空选项作兼容降级，第三参 `meta.questions` 供 CLI / Desktop / VSC / Server 渲染表单卡或分步提问）。
+- **每题自由输入不变式**：无论单题还是多题表单，也无论是否给出预设选项，四端 UI 均为每道题提供自定义自由输入通道（GUI 核卡 `renderQuestionCard` 每题常驻 `.question-input`，CLI 选项表尾追加 `QUESTION_CUSTOM`「✍ Custom answer…」并在自由输入态支持 `Esc` 回退选项列表）。
+- **回传形稳定**：多题表单提交后统一按 `formatMultiQuestionAnswers` 格式化为逐题编号 Q&A 字符串（未填项记 `(skipped)`），沿既有 `answer: string | null` 回执契约返回（取消为 `null` / 空串），三端既有 IPC / Webview / Server 应答校验无需增新通道。
+- **跨模式提示词口径统一**：普通模式（`persona-normal.md`）、工程模式（`persona-engineering.md`）、工具路由（`knowledge/tool-operations.md`）、查文档规则（`knowledge/doc-lookup.md`）、提问知识面（`knowledge/tool-question.md`）与规划步（`planning-next-moves.md`）共享同一口径——有已确认范围内的可行默认时走不阻塞在飞提问；常规确认闸走普通文本；遇新范围、互斥路线取舍或无安全默认值的业务分叉（含子代理上抛待裁项）时，在主会话（`depth === 0`）用 `question` 单题或 `questions` 2–4 题表单盘中问清。
 
 ## 8. 验证
 

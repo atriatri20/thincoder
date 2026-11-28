@@ -23,7 +23,7 @@ export const fileOpsTool = {
   parameters: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["move", "copy", "rename"], description: "move | copy | rename" },
+      action: { type: "string", enum: ["move", "copy", "rename"], description: "The action to run." },
       source: { type: "string", description: "Source path, relative to cwd or absolute" },
       dest: { type: "string", description: "Destination path" },
       ledger: { type: "string", description: LEDGER_PARAM_DESC },
@@ -60,7 +60,7 @@ export const processTool = {
       action: { type: "string", enum: ["list", "kill"], description: "list (default) — show running processes; kill — terminate a process tree (target: pid) or a background task (target: id)" },
       name: { type: "string", description: "Optional name substring filter for list (case-insensitive)" },
       pid: { type: "number", description: "kill target: process id — the whole tree is terminated (taskkill /T /F on win32; POSIX group kill)" },
-      id: { type: "number", description: "kill target: background task id — a bash#N (bash async ack) or browser#N (browser async ack): bash ⇒ its process tree is terminated; browser ⇒ a queued task is dropped, a running one is aborted (the browser itself is not killed); either way the entry leaves the pool and no digest will arrive." },
+      id: { type: "number", description: "kill target: background task id — the N from a `bash#N` or `browser#N` ack, as a number. bash ⇒ its process tree is terminated. browser ⇒ a queued task is dropped, a running one aborted (the browser itself is not killed). Either way the entry leaves the pool and no digest arrives." },
     },
   },
   // #9：动作分级——list 保持只读分类（dispatch-gates `isReadonlyAction`：planMode 放行/

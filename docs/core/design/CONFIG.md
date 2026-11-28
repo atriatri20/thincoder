@@ -1,7 +1,7 @@
 # 配置系统（CONFIG）· 设计
 
 > 需求 = `docs/core/requirements/CONFIG.md`。
-> 最近先例：`docs/core/design/SETTINGS-TOOL.md` 的原子写和热应用。对齐 = 同一配置文件、同一写链；偏离 = 本档负责装载与迁移，不复制 settings 工具契约。
+> 相邻设计档：`docs/core/design/SETTINGS-TOOL.md` 的原子写和热应用。对齐 = 同一配置文件、同一写链；偏离 = 本档负责装载与迁移，不复制 settings 工具契约。
 > 勘察证据：已读当前 CONFIG / SETTINGS-TOOL 文档，并核对 `manifest-schema.mjs` 与配置工具描述的现行键面。相关 = 配置分层与声明边界。
 
 ## 1. 模块归属
@@ -92,7 +92,7 @@ team 段由 `team.mjs` 的登录和退出流程写入。通用 settings 不写�
 
 ### 5.4 互斥工作模式
 
-DEFAULTS.agent.mode = normal。装载器先读取合法 agent.mode；只有该键缺席时，才把旧 agent.engineering 布尔值迁移为 engineering 或 normal。
+DEFAULTS.agent.mode = normal。装载器读取合法 agent.mode；该键缺席时取 normal，不再把旧 agent.engineering 布尔读成 engineering。恢复会话时模式取会话历史（槽 mode），`/new` 从当前会话槽取，两者都不取配置默认。旧布尔只作运行期派生视图，读取面忽略。
 
 旧值 `minimal` 是 `tiny` 的历史写法：`resolveWorkMode` 与 `resolveSessionWorkMode` 读到它返回 `tiny`，不因为不在枚举内而回落 `normal`。写入面只产 `tiny`，不再把 `minimal` 当合法值。
 
@@ -107,6 +107,12 @@ settings 的 agent.mode 写值只接受 tiny、normal、engineering。CLI、VSC�
 只改键不改值，用户看见的仍是旧名：键与值是同一件事的两半，改名时两者同轮改。
 
 配置保存的是新会话默认值；会话槽保存既有会话模式。恢复和运行期切换见 SESSION 与 PROMPT-SYSTEM。
+
+### 5.5 embedding 键合并
+
+embedding 键的保存只补缺口、不改既有值：`embeddingPatch` 在磁盘 raw 上写入 `apiKey`，`baseURL` / `model` 仅在原值缺席（null / undefined）时回填默认值，本地 / Ollama 类自定义端点与模型因此不会被覆盖。默认值是唯一来源，调用方不各自硬编码。
+
+并发池三键按同一口径读取：非正整数或缺失才回落默认值。写入一律经 `writeConfigAtomic`（mtime 门控 + `.bak` + 冲突放弃），本模块不另开第二条写路。
 
 ## 6. 端侧适配
 
@@ -124,7 +130,7 @@ settings 的 agent.mode 写值只接受 tiny、normal、engineering。CLI、VSC�
 - 档位选项的标签由值派生（`settings.agent.mode${Mode}` 一形），故 i18n 键随值改：`toolbar.modeMinimal` → `toolbar.modeTiny`、`settings.agent.modeMinimal` → `settings.agent.modeTiny`、`slash.desc.minimal` → `slash.desc.tiny`。推理强度的 `reasoning.minimal` 是另一个值域，键名与同面的英文值 `Minimal` 都不动。
 - 英文值随档名走：`settings.agent.modeTiny` 显示 `Tiny`，`slash.desc.tiny` 是 `toggle tiny ↔ normal work mode`；非词表的内联说明同改，共两处：`thincoder-cli/src/tui/slash-commands.mjs` 的 `/tiny` 行，以及 `thincoder-cli/src/tui/cmd-config.mjs` 的档位选项文案 `tiny — compact prompts with on-demand knowledge`（同项的 `action` 也是值域取值）。
 - 源码注释里陈述值域的写法同改（`thincoder-core/config-defaults.mjs` 的一行、`thincoder-render-core/composer/controls.mjs` 的一行、`thincoder-cli/src/tui/cmd-eng.mjs` 的文件头注）：注释不改也跑得过测试，改后它教的是旧名。
-- 档位按钮缩写 `toolbar.modeTiny` 的值保持 `MIN`：它与 `NORMAL` ∥ `ENG` 同排，是宽度缩写，随排版而不随档名。
+- 档位按钮缩写 `toolbar.modeTiny` 的值是 `TINY`（2026-11-28 用户裁决改 `MIN` → `TINY`：档名 `minimal` → `tiny` 后缩写随档名，不再保留旧名的 `MIN`）。它与 `NORMAL` ∥ `ENG` 同排。
 - 中文值不动（`极简`）。
 
 ## 7. 关键决策

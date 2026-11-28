@@ -1,7 +1,7 @@
 # 子代理工具与装配（AGENT-LOOP-SUBAGENT）· 设计
 
 > 需求 = `docs/core/requirements/AGENT-LOOP.md`；工程规格 = `ENGINEERING-MODE-V2-SPEC-DELEGATION.md`。
-> 最近先例：`ADVISOR-CONVERGENCE.md` §4.2 的 fresh session（每轮重建会话、旧 read 输出不进新会话）与 `BATCH-RECORD.md` §4.2 的档绑定（装配点 = `subagent-spawn.mjs` 的 `batchBound` / `child._batchDoc`）。对齐 = 参数门与调度事实分离：门只判参数形态，装配读绑定后的调度事实。
+> 相邻设计档：`ADVISOR-CONVERGENCE.md` §4.2 的 fresh session（每轮重建会话、旧 read 输出不进新会话）与 `BATCH-RECORD.md` §4.2 的档绑定（装配点 = `subagent-spawn.mjs` 的 `batchBound` / `child._batchDoc`）。对齐 = 参数门与调度事实分离：门只判参数形态，装配读绑定后的调度事实。
 > 勘察证据：已读本仓参考系 `thincoder-core/agent-tools/subagent-spawn.mjs`（`buildSpawnChild` 的 `spawnBlocks` 收集序）∥ `subagent.mjs`（async 参数形与拒文）∥ `spawn-gates.mjs`（`ENGINEERING_ROLES`、任务书参数门）∥ `audit-block.mjs`（`buildAuditBlock`）∥ `subagent-async.mjs`（`ASYNC_POOL_LIMITS`、`poolDomainOf`）∥ `batch-skeleton.mjs`（段界正则）。外部源码档 = 已查，无相关：本档机制全在本仓代码内。
 
 ## 1. 角色
@@ -67,7 +67,12 @@ batchDoc 与 round 必填。eng-coder 另需匹配 designId/designToken。
 
 ### 3.2 非工程角色
 
-goal、knownFacts、scope、acceptance、reportFormat 必填且为非空白字符串。task/context 只是可选补充。
+非工程角色任务书按读写分层：
+
+- 只读轻派单角色（`explore`）：`goal`、`scope` 必填且为非空白字符串；`knownFacts`、`acceptance`、`reportFormat` 为可选补充（传入时按固定序拼入任务书）；另支持可选 `thoroughness`（`quick` / `medium` / `thorough`）拼入任务书。普通模式开放 `explore` / `coder` / `tester`——`plan` 子代理角色已退役，普通模式规划在主会话通过 `peek` + `task` 微步轻量完成（或通过 `plan` 工具进入只读规划态）；需要继承主会话上下文并复用 KV Prefix Cache 的隔离微循环改由 `step` 工具承担（见 `docs/core/design/STEP-FORK.md`）。
+- 写盘/执行角色（`coder` / `tester`）：`goal`、`knownFacts`、`scope`、`acceptance`、`reportFormat` 五项必填且为非空白字符串。
+
+`task`/`context` 均为可选补充。
 
 ### 3.3 门序
 

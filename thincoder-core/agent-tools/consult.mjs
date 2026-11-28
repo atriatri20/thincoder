@@ -28,18 +28,18 @@ import { createAgent, runAgent, excludeSubagentTools } from "../agent.mjs"
 import { deriveReadonlyTools } from "../agent/helpers.mjs"
 import { readonlyActionTest } from "../agent/dispatch-gates.mjs"
 import { resolveChildProvider } from "./subagent.mjs"
-import { pushReal } from "../context.mjs"
+import { pushInject, pushRecord } from "../context.mjs"
 import { offloadToolResult, escapeXml } from "../agent/helpers.mjs"
 import { logEvent, errText } from "../log.mjs"
 import { deathLine } from "../abort-provenance.mjs"
 import { makeRelay, wrapChildCallbacks, runWithContinue, ensureChildApiKey, clampEffort } from "../agent/spawn-child.mjs"
-// TUI-OOM-ROOTCAUSE·AGENT-LOOP.md §6.15：子代理人读线窗口常量（单源——store 零依赖）。
+// TUI-OOM-ROOTCAUSE·AGENT-LOOP.md §9.2：子代理人读线窗口常量（单源——store 零依赖）。
 import { RECORD_WINDOW_MESSAGES } from "../session-store.mjs"
 // ASYNC-RESULT-CONTAINER.md D2/D3/D6：pending 单容器停靠 + settle 公共收尾 + child signal 单点
 import { bindChildController, buildChildSignal, settleAsyncEntry } from "./async-settle.mjs"
 import { registerTurnCapCheckpoint } from "./checkpoint.mjs"
 import { drainInjectedQueue } from "./subagent-run.mjs"
-import { digestBudgetOver, persistOverflowReport } from "./digest-budget.mjs" // B5（群 B 批 AGENT-LOOP.md §6.14 D-DG2）：digest 注入预算单源
+import { digestBudgetOver, persistOverflowReport } from "./digest-budget.mjs" // B5（群 B 批 AGENT-LOOP.md §9 D-DG2）：digest 注入预算单源
 // #15 描述外置：描述文本单点 = tool-docs/{consult_start,consult_stop,main_history}.md（DESC 单解析面，缺档抛错语义不变）
 import { DESC } from "../tools/shared.mjs"
 
@@ -188,7 +188,7 @@ export function composeConsultDigest(session) {
  */
 export async function injectConsultResult(agent, entry) {
   const full = String(entry?.report ?? "(no consultation result)")
-  // §6.14 D-DG3（群 B 批 B5）：计入预算的 raw = 报告正文（标签行不计）——首行标签拆出；超限
+  // §9 D-DG3（群 B 批 B5）：计入预算的 raw = 报告正文（标签行不计）——首行标签拆出；超限
   // 路径保留族标签行（与 VSC 镜像同形）；落盘内容 = raw（与其余三族同口径）。
   const at = full.indexOf("\n")
   const label = at === -1 ? "" : full.slice(0, at + 1)
@@ -196,10 +196,13 @@ export async function injectConsultResult(agent, entry) {
   const over = digestBudgetOver(agent, raw.length)
   const saved = over ? await persistOverflowReport(raw, { tag: `consult-${entry?.id ?? "session"}` }) : null
   const preview = saved ? `${label}${saved}` : await offloadToolResult(full, `consult-${entry?.id ?? "session"}`)
-  pushReal(agent, {
+  const msg = {
     role: "user",
     content: escapeXml(preview),
-  })
+  }
+  // B 段：一次性投递走待发队，持久写入只落人读线（机读线零触）。
+  pushInject(agent, msg)
+  pushRecord(agent, msg)
 }
 
 /** Per-child settle 路由（consult 同族收齐批 · 2026-09-30 · 台账 #748）：settle 一律发
@@ -292,7 +295,7 @@ async function runConsultChild(ctx, session, id, m, problem, ctrl) {
       // role "consult" (overlay + base would concatenate it twice).
       role: "consult",
     })
-    // TUI-OOM-ROOTCAUSE·AGENT-LOOP.md §6.15：子代理人读线窗口（四处创建点同置）——consult 会话跨回合驻留，
+    // TUI-OOM-ROOTCAUSE·AGENT-LOOP.md §9.2：子代理人读线窗口（四处创建点同置）——consult 会话跨回合驻留，
     // 不置窗则 _fullHistory 仍无界（F-O1 覆盖 depth>0 全部创建点）
     child._historyWindow = RECORD_WINDOW_MESSAGES
     // SUBAGENT-UPSTREAM-CHANNEL 补赋（TURN-CAP-CONTINUE.md §3.1）：会诊 = 后台族（consult_start

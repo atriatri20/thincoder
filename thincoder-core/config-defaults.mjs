@@ -31,12 +31,15 @@ export const DEFAULTS = {
     subagentModel: null,  // default subagent model: "provider:model" | model name (parent provider); null = inherit parent provider
     subagentModels: {},   // per-type override: { explore, plan, coder, "eng-coder" } — priority: subagent tool model arg > this[role] > subagentModel > parent provider
     goalTurns: 200,
-    // body 阶段读侧空闲超时（毫秒，TIMEOUT-DIGEST.md §2.1）：长生成只要有数据流动就不超时，
+    // body 阶段读侧空闲超时（毫秒，TIMEOUT-DIGEST.md §1.1）：长生成只要有数据流动就不超时，
     // 连续该值无新 chunk 才断。登记进 DEFAULTS 是为了 `settings list` 可见（判据 A3）——
     // 与 `agent.fetchTimeoutMs`（只被 config 提升、不进本表）不同的一处偏离，理由即此。
     bodyIdleTimeoutMs: DEFAULT_BODY_IDLE_MS,
-    // compactThreshold: 键缺省 = auto（CONTEXT-COMPACTION.md §6.17 三档落值）——无默认值：留着默认值
+    // compactThreshold: 键缺省 = auto（CONTEXT-COMPACTION.md §2.2 三档落值）——无默认值：留着默认值
     // 会让每份配置看着都像显式。派生线只进 agent.compactThresholdResolved（内存面，不落盘）。
+    // keepToolTurns: 键缺省 = 全部保留（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）——这里同样不添默认值：
+    // 缺省即「一条工具过程也不删」，而补一个 2 就把「未配置」静默改成保留两轮，方向与这条键的缺省相反。
+    // 这条注记本身就是那件要说的事——没有它，下一位维护者会把空位当成漏项补回来。
     verifyGuard: false,  // push model back to verify when files were mutated but verify not run (opt-in)
     // Multi-model consultation ("会诊") + escalate ("飞刀") — CLI parity with the VS Code plugin.
     // consultModels: candidate pool for BOTH consult and escalate ({ provider, model, effort? }, up to 5).
@@ -46,7 +49,7 @@ export const DEFAULTS = {
     streamRules: [],      // time-traveling stream rules: [{ pattern: "regex", message: "reminder", action: "abort"|"warn", repeat: "always"|"once" }]
     advisor: { guard: false },  // code review is always available; guard: true pushes completion back until reviewed (opt-in). Also accepts provider/model/thinking/reasoningEffort/timeoutMs overrides. Deprecated: enabled (2026-08-21)
     autoThink: false,     // auto-classify task difficulty and set reasoning effort per-turn
-    mode: "normal",       // sole work-mode authority for new sessions: tiny | normal | engineering
+    mode: "normal",       // config-level work-mode default: tiny | normal | engineering — a new session starts from its slot, not from this key (SESSION.md §8)
     engineering: false,   // derived runtime compatibility view only: mode === "engineering"
     // Async pool limits (AGENT-LOOP-ASYNC-POOL.md §6.10 D-24a/R14 + R13 — POOL-CONFIG-
     // UNIFIED 2026-09-09): { engCoder, other, advisor } — eng-coder pool / other-role
@@ -70,6 +73,22 @@ export const DEFAULTS = {
     injectDocs: true,
     injectProjectRules: true,
     injectMemories: true,
+    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（normal/engineering 生效，tiny/子代理自动跳过）；
+    // model / reasoningEffort 为空时复用当前会话 provider 与 KV 前缀缓存，可单独配强模型或更高思考力度。
+    planningNextMoves: {
+      enabled: true,
+      onStart: true,
+      onAdvisor: true,
+      onMilestone: true,
+      intervalTurns: 2,
+      probeThreshold: 3,
+      errorThreshold: 2,
+      onCompaction: true,
+      maxPerRun: 50,
+      minCooldownTurns: 0,
+      model: null,
+      reasoningEffort: null,
+    },
   },
   memory: {
     dbPath: join(configDir, "memory.db"),

@@ -92,7 +92,7 @@ export async function executeToolCalls(agent, toolByName, toolCalls, callbacks, 
     // DESIGN-TOKEN-SETTLEMENT D3（2026-09-08）：资格判据 = 权威槽"任一活槽存在"
     // （anyLiveDesignSlot——查内存 Map，miss 回读槽文件——单值镜像 `_engDesignToken`
     // 已退役，门禁不再读镜像——AC4）。
-    if (agent.config?.agent?.engineering && depth === 0
+    if (agent.config?.agent?.engineering && (depth === 0 || agent._forkedStep)
         && !anyLiveDesignSlot(agent)
         && FILE_MUTATORS.has(toolCall.name)) {
       const paths = toolTouchPaths(tool, args)
@@ -258,8 +258,9 @@ export async function executeToolCalls(agent, toolByName, toolCalls, callbacks, 
   // ---- B7 3a JIT 缝（相位一末 ∕ 相位二前——原 VSC「派发前」语义；`depth === 0` 门）--------
   // 作用域规则注入：打点 = `prepared` 非拒项 `{tool, args}`（即将执行集）；注入源 = 本 run 尾块
   // 读点缓存 `agent._rules.scoped`（核 `prepareRun` 同点写入），去重域 = 会话。子代不注入。
+  // 暂停注入（设计档 §7.1「暂停注入」）：注入本体不再执行；`history` 形参已退场（线上不再有可写处）。
   if (depth === 0) {
-    injectScopedRules(agent, agent.history, prepared.filter((p) => p.tool && p.args).map(({ tool, args }) => ({ tool, args })))
+    injectScopedRules(agent, prepared.filter((p) => p.tool && p.args).map(({ tool, args }) => ({ tool, args })))
   }
 
   // ---- Phase 2: order-preserving execution ----
@@ -276,7 +277,7 @@ export async function executeToolCalls(agent, toolByName, toolCalls, callbacks, 
     // parallel flag): it flushes the batch and runs alone in call order (AGENT-LOOP-SUBAGENT.md §6.7 —
     // spawn stays parallel; status classifies as readonly and batch freely).
     if (item.tool && !item.tool.readonly
-        && (!item.tool.parallel || isSubagentEscalateAction(item.tool.name, item.args))) {
+        && (!(item.tool.parallel || item.tool.isParallelAction?.(item.args)) || isSubagentEscalateAction(item.tool.name, item.args))) {
       await flush()
       results.push(await runPreparedItem(item, agent, depth, signal, callbacks))
     } else {

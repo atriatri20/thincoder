@@ -13,8 +13,9 @@
  * - 保存面（用户裁定 A+B · 台账 #1602）：⑩ 身份面（`identityFile` / `auth` 随 ⑨ 记录）∥ ⑪ 保存件读写 /
  *   解密 / `lastUsedAt` / fail-soft / 窗内勾选 ⇒ 单点 `agent-tools/ssh-vault.mjs`；⑫ `credentials` / `forget`。
  * - 生命周期：闲置 600 s 自动关（digest 注记）· `close` = stdin 结束 → 1.5 s 宽限 → 杀树 · 回合中断存活
- *   （F2 豁免）· 会话中止逐条杀 + 清池（`agent-tools/async-discard.mjs` `SSH_SPEC`）· depth>0 排除
- *   （`agent/helpers.mjs` `SUBAGENT_TOOL_EXCLUSIONS`）。
+ *   （F2 豁免）· 会话中止逐条杀 + 清池（`agent-tools/async-discard.mjs` `SSH_SPEC`）· depth>0 **提供**
+ *   （排除面只剩 `question`，`agent/helpers.mjs` `SUBAGENT_TOOL_EXCLUSIONS`）：子代理自建池、结清时由
+ *   `discardSshSessions` 排空——调用面四条路径五个点，见该导出。
  * 模块图：→ ssh-transport.mjs（运行面）· ssh-vault.mjs（保存件单点）· agent/helpers.mjs（轮转清理）·
  * tools/process-tree.mjs（树杀）· context.mjs（pushReal）· async-settle.mjs（池 ∥ 载体 ∥ 墓碑 ∥ 控制器链）·
  * subagent-scheduler.mjs（取号 ∥ 令牌 ∥ 入池守卫）——叶子向、无环。
@@ -22,7 +23,7 @@
 import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { cleanupOldToolResults } from "../agent/helpers.mjs"
-import { pushReal } from "../context.mjs"
+import { pushInject, pushRecord } from "../context.mjs"
 import { t } from "../i18n.mjs"
 import { killProcessTree } from "../tools/process-tree.mjs"
 import {
@@ -115,6 +116,28 @@ function hardClose(entry, state, status) {
   finalize(entry, { state, status })
 }
 
+/** 子代理结清：把该 agent **自己**的 ssh 池逐条硬关并清空。
+ *  子代理的池是懒建的、挂在自己身上（`sshPool`），父池不受影响；idle 600 s 只是保底，
+ *  退出即清才是真语义——不留一条父会话不知道、却还活着的远程连接。
+ *  取值走 `getAsyncPool(agent, "ssh")`（同档 `findEntry` / `listSsh` / `finalize` 三处同源），
+ *  不直读 `_sshSessions`：换一个只挂 `history` 的载体形态时，直读会静默返回 0 而会话照旧活着。
+ *  调用面 = 四条路径、五个点，成功与失败都清：
+ *    ① `subagent-run.mjs` async spawn 的 `finally`（撞帽挂起除外）
+ *    ② `subagent.mjs` 阻塞路 `finally`（sync 族无撞帽挂起）
+ *    ③ `subagent-actions.mjs` 同步飞刀的收尾
+ *    ④ `subagent-actions.mjs` 同步飞刀的 `catch`
+ *    ⑤ `escalate-async.mjs` 异步飞刀 `flight().finally`（撞帽挂起除外） */
+export function discardSshSessions(agent) {
+  const pool = getAsyncPool(agent, "ssh")
+  if (!(pool instanceof Map) || pool.size === 0) return 0
+  let closed = 0
+  for (const entry of [...pool.values()]) {
+    try { hardClose(entry, "closed", "discarded"); closed++ } catch { /* 尽力面 */ }
+  }
+  pool.clear()
+  return closed
+}
+
 /** 闲置自动关闭（§6.22 ④）：关闭 + 注记（注入面照异步结算先例）。 */
 function armIdle(entry) {
   clearIdle(entry)
@@ -123,10 +146,13 @@ function armIdle(entry) {
     const parent = entry.parent
     hardClose(entry, "closed", "consumed")
     if (parent?.history) {
-      pushReal(parent, {
+      const msg = {
         role: "user",
         content: `[System reminder: ssh session ${idLabel(entry)} (${escapeLite(entry.host)}) was closed after ${idleS}s idle (no send/read). Open a new session if you still need it.]`,
-      })
+      }
+      // B 段：一次性投递走待发队，持久写入只落人读线（机读线零触）。
+      pushInject(parent, msg)
+      pushRecord(parent, msg)
     }
   }, idleMs())
   entry.idleTimer.unref?.()
@@ -201,7 +227,7 @@ function saveHostRecord(host, port, user, { identity = null, auth = null } = {})
  * @returns {{ text?: string, error?: string }}
  */
 export async function connectSsh(parent, ctx, { host, user, port, label, promptPattern, identityFile } = {}) {
-  if (!parent) return { error: "no agent context — ssh sessions need a session-level pool (depth-0 only)" }
+  if (!parent) return { error: "no agent context — ssh sessions need a session-level pool" }
   if (typeof host !== "string" || !host.trim()) return { error: "connect requires host" }
   const pool = sshPool(parent)
   const live = [...pool.values()].filter((e) => e.state === "connecting" || e.state === "ready")
@@ -240,8 +266,9 @@ export async function connectSsh(parent, ctx, { host, user, port, label, promptP
     return { reason, waitedMs: Date.now() - t0 }
   }
   /** 起跑（探连 ∥ 带密会话同径；`-i` 两径同带——追加候选身份，不夺既有尝试序列）。
-   *  每次起跑前清该轮缓冲：分类 / 沉降只看**本次连接**的输出（探连错误的残渣不得误判下一次尝试）。 */
+   *  每次起跑前先冲涮遮蔽尾缓冲再清该轮缓冲：分类 / 沉降只看**本次连接**的输出（探连或前次错误凭据的残渣不得误判下一次尝试）。 */
   const spawn = (sessionUser, secret) => {
+    entry.mask.flush()
     entry.buf = ""
     entry.bufDropped = false
     return spawnSession(entry, { user: sessionUser, port, secret, identityFile: identity, keepAliveMs: keepAliveMs() })
@@ -293,6 +320,9 @@ export async function connectSsh(parent, ctx, { host, user, port, label, promptP
       const stopped = out.state === "cancel" || out.state === "empty" || (out.phase === "probe" && (r.reason === "aborted" || r.reason === "timeout"))
       hardClose(entry, "closed", stopped ? "consumed" : "connect-failed")
       if (out.state === "cancel") {
+        if (out.attempts > 0) {
+          return { error: `ssh connect to ${entry.host} cancelled after ${out.attempts} rejected credential attempt(s)` }
+        }
         return { error: `ssh connect to ${entry.host} cancelled — no credential was provided (no connection was attempted with one)${out.failNote ? ` (${out.failNote}; the credential window was shown)` : ""}` }
       }
       if (out.state === "empty") return { error: "ssh connect cancelled — an empty password is never submitted (submit a password or cancel the window)" }
@@ -429,15 +459,19 @@ export { _setSshBinaryForTest, _setSshConfigDirForTest } from "./ssh-transport.m
 export { credentialsSsh, forgetSsh } from "./ssh-vault.mjs"
 // ─── 凭据判定单源（D-TO25：`connect` ∥ 传输面两处共用）─────────────────────────
 
+/** 凭据窗认证失败时的最大尝试次数（含首次，对齐 OpenSSH 默认 3 次交互重试上限；用户随时可取消）。 */
+export const SSH_CREDENTIAL_MAX_ATTEMPTS = 3
+
 /**
  * 凭据判定（§6.22 ⑩ / ⑪ + 裁定 A 预探路）——`connect` 与 `put` / `get` 两处共用的**顺序**：
- * 探连（密钥 ∥ agent）→ 密文库 → 凭据窗。保存件**恒不先于探连**（S6 / N6 / B7——密钥可用则零读取）。
+ * 探连（密钥 ∥ agent）→ 密文库 → 凭据窗（认证被拒时带失败提示与上次用户名预填重试，至多 `maxAttempts` 次）。
+ * 保存件**恒不先于探连**（S6 / N6 / B7——密钥可用则零读取）。
  * `attempt(secret, user)` = 调方的起跑 + 沉降 + 分类，回 `{ ok:true, … }` 或 `{ ok:false, auth, failure }`
- * （`auth` = 服务端拒绝认证 ⇒ 才继续往下一条来源；`failure` = 该来源失败的可读句）。
+ * （`auth` = 服务端拒绝认证 ⇒ 才继续往下一条来源或在凭据窗重试；`failure` = 该来源失败的可读句）。
  * @returns {Promise<{state:"ok", secret:string|null, user:string|null, source:"key"|"vault"|"window", r:Object, notes:string[]}
- *   | {state:"fail", phase:"probe"|"vault"|"window", r:Object} | {state:"cancel"|"empty", failNote?:string}>}
+ *   | {state:"fail", phase:"probe"|"vault"|"window", r:Object} | {state:"cancel"|"empty", failNote?:string, attempts?:number}>}
  */
-export async function resolveSessionSecret({ ctx, host, port, user, sessionId, offerSave = false, attempt }) {
+export async function resolveSessionSecret({ ctx, host, port, user, sessionId, offerSave = false, maxAttempts = SSH_CREDENTIAL_MAX_ATTEMPTS, attempt }) {
   const notes = []
   let r = await attempt(null)
   if (r.ok) return { state: "ok", secret: null, user: user ?? null, source: "key", r, notes }
@@ -463,24 +497,36 @@ export async function resolveSessionSecret({ ctx, host, port, user, sessionId, o
     else if (got.state === "unavailable") failNote = "saved credentials are not available on this platform"
     // missing ⇒ 静默（正常首连态）
   }
-  // 凭据窗（值只走回调返回路 + 子进程环境——NS4：零入参 ∥ 零入结果 ∥ 零落盘）。
-  const input = await askCredential(ctx, { host, user, port, sessionId, offerSave })
-  if (!input) return { state: "cancel", failNote }
-  if (!String(input.password ?? "").length) return { state: "empty" }
-  const asUser = input.user || user || null
-  r = await attempt(input.password, asUser)
-  if (!r.ok) return { state: "fail", phase: "window", r }
-  // 认证成功后才写（opt-in——严格布尔；写失败不影响连接：增益面语义）
-  if (input.save === true && asUser) {
-    const saved = await saveEntry(host, port, { user: asUser, value: input.password })
-    notes.push(saved.ok
-      ? "the credential was saved for this host (encrypted with this Windows user account)"
-      : "the credential could not be saved (the connection is unaffected)")
-  } else if (input.save === true) {
-    notes.push("the credential was not saved (no login user was given for this host)")
+  // 凭据窗（值只走回调返回路 + 子进程环境——NS4：零入参 ∥ 零入结果 ∥ 零落盘）：
+  // 仅在服务端明确拒绝认证（`r.auth === true`）且未中止时重开凭据窗，保留用户上次填入的 `user` 预填并切重试提示词。
+  const limit = Math.max(1, Math.floor(Number(maxAttempts) || SSH_CREDENTIAL_MAX_ATTEMPTS))
+  let currentUser = user ?? null
+  for (let tries = 1; tries <= limit; tries++) {
+    const promptKey = tries === 1 ? "ssh.credentialPrompt" : "ssh.credentialRetryPrompt"
+    const input = await askCredential(ctx, { host, user: currentUser, port, sessionId, offerSave, promptKey })
+    if (!input) return { state: "cancel", failNote, attempts: tries - 1 }
+    if (!String(input.password ?? "").length) return { state: "empty" }
+    const asUser = input.user || currentUser || null
+    currentUser = asUser
+    r = await attempt(input.password, asUser)
+    if (r.ok) {
+      // 认证成功后才写（opt-in——严格布尔；写失败不影响连接：增益面语义）
+      if (input.save === true && asUser) {
+        const saved = await saveEntry(host, port, { user: asUser, value: input.password })
+        notes.push(saved.ok
+          ? "the credential was saved for this host (encrypted with this Windows user account)"
+          : "the credential could not be saved (the connection is unaffected)")
+      } else if (input.save === true) {
+        notes.push("the credential was not saved (no login user was given for this host)")
+      }
+      if (failNote) notes.unshift(`${failNote}; the credential window was shown`)
+      return { state: "ok", secret: input.password, user: asUser, source: "window", r, notes }
+    }
+    if (!r.auth || tries >= limit || ctx?.signal?.aborted) {
+      return { state: "fail", phase: "window", r }
+    }
   }
-  if (failNote) notes.unshift(`${failNote}; the credential window was shown`)
-  return { state: "ok", secret: input.password, user: asUser, source: "window", r, notes }
+  return { state: "fail", phase: "window", r }
 }
 
 /** 传输面取会话记录（§6.22 ⑬ ②：主机 / 用户 / 端口 / 身份面全取会话记录值——S10「不另填主机 / 凭据」）。

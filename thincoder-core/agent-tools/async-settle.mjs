@@ -23,7 +23,7 @@
  * escalate-async/consult）单向 import 本模块；scheduler 反向 import 本模块（getAsyncPool）
  * 与既有 scheduler ↔ subagent-async 同款惰性环——无求值期依赖。
  *
- * S1 续轮第二批（2026-09-14——异步机械族 VSC 侧并入，AGENT-LOOP.md §2.3 载体口径）：
+ * S1 续轮第二批（2026-09-14——异步机械族 VSC 侧并入，AGENT-LOOP.md §9.1 载体字段）：
  * - #94 载体吸收：`carrierField`（父对象字段优先 / 回退 `history`——VSC 形跨 runAgent
  *   载体）+ 墓碑三函数单点（`writeTombstoneTo` / `writeTombstone` / `tombstoneOf`，
  *   原核内 3 处 inline 写全部收口）；`getAsyncPool` / `parkAsyncPending` 走吸收。
@@ -31,19 +31,19 @@
  *   `bindChildController` = 链结单点（原 4 处逐字同构，interrupt 不逐链中止）。
  */
 import { logEvent, errText } from "../log.mjs"
-import { pushReal } from "../context.mjs"
+import { pushInject, pushRecord } from "../context.mjs"
 import { escapeXml } from "../agent/helpers.mjs"
 import { TURN_CAP_MARK } from "../agent/spawn-child.mjs"
 import { dependentLabels, maybeRefillAsync, refreshQueuedTokens } from "./subagent-scheduler.mjs"
 // ED-4（2026-09-16）：advisor 排队补位——同 scheduler ↔ 本模块惰性环（函数声明提升——无求值期依赖）
 import { refillAdvisorQueue } from "./advisor-async.mjs"
 
-// ─── #94 载体吸收（VSC 侧并入——AGENT-LOOP.md §2.3 载体五字段）───────────────
+// ─── #94 载体吸收（VSC 侧并入——AGENT-LOOP.md §9.1 载体字段）───────────────
 
 /**
  * 载体字段读取吸收（#94——「VSC 的跨 runAgent 存活载体面按核内结构归一」）：
- * §2.3 载体口径 = `_asyncSubagents` · `_asyncAdvisors` · `_consultSessions` ·
- * `_pendingAsyncResults` · `_suspended`（AGENT-LOOP.md §2.3 seam 表）；#9 后台任务池
+ * §9.1 载体口径 = `_asyncSubagents` · `_asyncAdvisors` · `_consultSessions` ·
+ * `_pendingAsyncResults` · `_suspended`（AGENT-LOOP.md §9.1）；#9 后台任务池
  * `_bgTasks` 同列（写侧父字段 + 借用/别名 history——见 `bash-async.mjs` `ensureBgPool`）。
  * CLI 形：字段直接挂 agent（跨 run 存活）；VSC 形：字段挂 depth-0 `history`
  * （agent per-run 重建——run 起始把 history 容器绑到 agent 字段，绑定不变式）。
@@ -171,7 +171,7 @@ export function buildChildSignal(parent, ctx) {
 // ─── D3 settle 共享 helper ───────────────────────────────────────────────────
 
 /**
- * AGENT-LOOP.md §6.15 消化窗口持有释放（TUI-OOM-ROOTCAUSE——D-SM2 表 2 候选 1）：注入完成后置空条目
+ * AGENT-LOOP.md §9 消化窗口持有释放（TUI-OOM-ROOTCAUSE——D-SM2 表 2 候选 1）：注入完成后置空条目
  * 对子代理对象的引用（`childAgent`/`report`——条目前此从不显式释放，挂起期 = 分钟级驻留）。
  * 幂等（重入不抛）；池内/挂起未消化窗口语义零变（settle 时刻不释放——表 2 候选 2 否决：
  * status/observe 在窗口内仍读 child 摘要）。三消费点（回合尾收集 / run 起始 pending 注入 /
@@ -267,25 +267,31 @@ export function settleAsyncEntry(parent, entry, opts = {}) {
     ctx?.callbacks?.onToken?.(`${entry.relayPrefix}⟦ev⟧stopped\x1e0\x1e0\x1estopped\x1e`)
     if (role === "advisor") {
       // ②-6b：评审取消——token 未签发提醒（settleAdvisorRun 不消费预算）。
-      pushReal(parent, {
+      const msg300 = {
         role: "user",
         content: `[System reminder: async advisor review #${escapeXml(String(entry.id))} cancelled — the review did not settle; token not issued (评审已取消——token 未签发)]`,
-      })
+      }
+      pushInject(parent, msg300)
+      pushRecord(parent, msg300)
     } else if (role === "escalate") {
-      pushReal(parent, {
+      const msg275 = {
         role: "user",
         content: `[System reminder: async escalate #${entry.id} (${entry.tag}) cancelled by user — partial changes not merged/audited]`,
-      })
+      }
+      pushInject(parent, msg275)
+      pushRecord(parent, msg275)
     } else {
       // §6.9 D-SD5：running 依赖取消——提醒列出依赖者（供模型决策）。
       const dependents = dependentLabels(parent, String(entry.id))
       const autoNote = parent.autoApprove
         ? " — AUTO session: they auto-start on slot availability (round2 #3)"
         : " — they stay queued until you cancel them or an AUTO session starts them"
-      pushReal(parent, {
+      const msg285 = {
         role: "user",
         content: `[System reminder: subagent ${escapeXml(role)}#${entry.id} cancelled by user — partial changes not merged/audited${dependents.length > 0 ? `; queued dependents ${dependents.join(", ")} marked "dependency cancelled"${autoNote}` : ""}]`,
-      })
+      }
+      pushInject(parent, msg285)
+      pushRecord(parent, msg285)
     }
   } else if (!aborted) {
     // 族记账 hook（advisor 陈旧判定/token D1 落盘；escalate 三分类 merge 决策；subagent/

@@ -38,20 +38,24 @@ export { DEFAULTS }
 // Model capability table + spec lookup live in model-specs.mjs (2026-08-31
 // extract — config.mjs had grown past the 300-line advisory). Re-exported here
 // so the 23 existing importers keep their import paths.
-import { specForModel, providerSpec, providerSpecResolution, specMatch, formatContextK, assistantToolCallMessage, setModelOverrides, getModelOverrides, effortDefaultFor, overrideKeyFor } from "./model-specs.mjs"
-export { specForModel, providerSpec, providerSpecResolution, specMatch, formatContextK, assistantToolCallMessage, setModelOverrides, getModelOverrides, effortDefaultFor, overrideKeyFor }
+import { specForModel, providerSpec, providerSpecResolution, specMatch, formatContextK, assistantEchoMessage, assistantTextMessage, setModelOverrides, getModelOverrides, effortDefaultFor, overrideKeyFor } from "./model-specs.mjs"
+export { specForModel, providerSpec, providerSpecResolution, specMatch, formatContextK, assistantEchoMessage, assistantTextMessage, setModelOverrides, getModelOverrides, effortDefaultFor, overrideKeyFor }
+// 有效思考模式的单点判定住 `think-off.mjs`（与 `thinkOffPath` 同档：off 形族与 off 路径本是一件事）。
+// 转口给核内五个构造点调用方——`isThinkingRequest` 只有一个所有者，本档不复制判据。
+import { isThinkingRequest } from "./think-off.mjs"
+export { isThinkingRequest }
 // 上下文解析链的取值校验单点（PROVIDER.md §6.15）：装载归一与读面共用一个谓词。
 import { positiveInt, warnContextOnce } from "./model-context.mjs"
 
 
 // 预算族（`outputReserve` ∥ `usableWindow` ∥ `requestBudget` ∥ `policyBudget` ∥ `effectiveWindow` ∥
-// `resolveCompactThreshold` ∥ `INJECT_HEADROOM_TOKENS` ∥ `RETAIN_CAP_TOKENS`）居 `window-policy.mjs`——`CONTEXT-COMPACTION.md` §2.1 ∥
+// `resolveCompactThreshold` ∥ `COMPACT_RATIO` ∥ 两个注入余量常量）居 `window-policy.mjs`——`CONTEXT-COMPACTION.md` §2.1 ∥
 // §2.2 把「窗口事实」与「窗口策略」两件事分开，本档越 500 行硬限按设计给的候选线抽出；以下 re-export
 // 保既有导入面（同 `model-specs.mjs` 拆分形态）。`resolveCompactThreshold` 在本档装载期自用
-// （auto 档派生 `compactThresholdResolved`——按本会话档位现算，tiny 档随之落在有效窗口上），故先 import 再转口。
-import { resolveCompactThreshold } from "./window-policy.mjs"
+// （auto 档派生 `compactThresholdResolved`——按在用渠道的模型窗口现算），故先 import 再转口。
+import { nonNegativeIntValue, resolveCompactThreshold } from "./window-policy.mjs"
 export {
-  TINY_WINDOW_CAP, INJECT_HEADROOM_TOKENS, RETAIN_CAP_TOKENS, effectiveWindow, outputReserve, usableWindow, requestBudget, policyBudget, resolveCompactThreshold,
+  COMPACT_RATIO, INJECT_HEADROOM_MAX_TOKENS, INJECT_HEADROOM_RATIO, effectiveWindow, outputReserve, usableWindow, requestBudget, policyBudget, resolveCompactThreshold,
 } from "./window-policy.mjs"
 
 /**
@@ -102,6 +106,21 @@ export { sanitizeSubagentModel, sanitizeSubagentModels, normalizeProxy, normaliz
 
 /** Module-level one-time warn dedupe for invalid providers[].context (PROVIDER.md §15 D-C1). */
 const warnedContextProviders = new Set()
+
+/**
+ * 计数值配置键的装载期一次性告警（§1「保留窗与跨轮清理」∥ §2.2）：去重键 = 键名，一个进程内同一个键只响一条。
+ * 报文点名键名、取值与该项的缺省语义——读的人要能据此改对文件，而不是只被告知「有一个值不对」。
+ * 只报不管：清键由调用点做（那一处才知道该键的缺省语义落到哪个值上），本函数不碰配置对象。
+ */
+const warnedConfigCounts = new Set()
+function warnConfigCountOnce(key, raw) {
+  if (warnedConfigCounts.has(key)) return
+  warnedConfigCounts.add(key)
+  const semantics = key === "compactThreshold"
+    ? "留空或 0 = 按当前窗口派生压缩线"
+    : "留空或 0 = 全部轮次保留"
+  console.warn(`[config] agent.${key} must be a non-negative integer — got ${JSON.stringify(raw)} — ignored: ${semantics}`)
+}
 
 /**
  * Find provider by name in providers[].
@@ -205,6 +224,13 @@ export function loadConfig() {
   // only when mode is absent. The old boolean remains a derived runtime view, never a second authority.
   merged.agent.mode = resolveWorkMode(config.agent)
   merged.agent.engineering = merged.agent.mode === "engineering"
+  // 独立「Planning next moves」规划步配置归一：支持布尔 false 简写或局部字段覆写（未写字段继承 DEFAULTS）。
+  const rawPlan = config.agent?.planningNextMoves
+  merged.agent.planningNextMoves = rawPlan === false
+    ? { ...DEFAULTS.agent.planningNextMoves, enabled: false }
+    : rawPlan && typeof rawPlan === "object" && !Array.isArray(rawPlan)
+      ? { ...DEFAULTS.agent.planningNextMoves, ...rawPlan }
+      : { ...DEFAULTS.agent.planningNextMoves }
 
   // 丢弃要看得见（同节「丢弃要看得见 · 数据面载体」）：载体只在有丢弃时有值（无丢弃 ⇒ undefined，
   // 与 `[]` 同义）。一条一句挂数据层；出词归消费面——本批唯一消费方 = `/model` L1 列表首行
@@ -320,24 +346,41 @@ export function loadConfig() {
     ? null
     : plan.reason ?? defaultModelReason(merged.providers, merged.defaultModel)
 
-  // Compaction threshold 三档落值（CONTEXT-COMPACTION.md §6.17）：数值在场 = 显式（原样，不猜来源）；
-  // 不在场 = auto——派生值只进 compactThresholdResolved，永不写 agent.compactThreshold、不落盘。
-  const explicitThreshold = config.agent?.compactThreshold
-  if (explicitThreshold != null) {
-    merged.agent.compactThreshold = explicitThreshold
-    merged.agent.compactThresholdResolved = explicitThreshold
-    merged.agent.compactThresholdAuto = false
+  // Compaction threshold 三档落值（CONTEXT-COMPACTION.md §2.2）：过同一个取值域谓词与同一个解析函数——
+  // 「显式」= 有限正数。正数 ⇒ 原样落 `compactThreshold`；0 ∥ 缺省 ∥ 手改的非法值 ⇒ auto 支，
+  // 键清出内存镜像（`delete`，与下面 `keepToolTurns` 同一做法），派生值只进 `compactThresholdResolved`、不落盘。
+  // 非法值（负数 ∥ 小数 ∥ 非数字）与 0 在内存镜像里同形（键不存 + `auto: true`），另告警一条点名键与取值：
+  // 磁盘上的 0 是用户的选择，磁盘上的 -1 是笔误，两者取值相同但只有后者该被说出来。
+  const rawThreshold = config.agent?.compactThreshold
+  const thresholdValue = nonNegativeIntValue(rawThreshold)
+  const thresholdResolved = resolveCompactThreshold(thresholdValue, merged.provider)
+  if (thresholdResolved.auto) delete merged.agent.compactThreshold
+  else merged.agent.compactThreshold = thresholdResolved.value
+  merged.agent.compactThresholdResolved = thresholdResolved.value
+  merged.agent.compactThresholdAuto = thresholdResolved.auto
+  if (rawThreshold != null && rawThreshold !== "" && thresholdValue === null) warnConfigCountOnce("compactThreshold", rawThreshold)
+
+  // 保留窗宽（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）：合法值归一成数字写回内存镜像，一个字节不动磁盘；
+  // 空值（缺省 ∥ `null` ∥ 空串）= 全部轮次保留，键不进镜像；非法值（负数 ∥ 小数 ∥ 非数字）清出镜像并按缺省
+  // 语义取值（0 = 全部保留），同一条一次性告警。进程不因手改文件的笔误被挡在门外。
+  const rawKeep = config.agent?.keepToolTurns
+  if (rawKeep == null || rawKeep === "") {
+    delete merged.agent.keepToolTurns
   } else {
-    merged.agent.compactThreshold = undefined
-    merged.agent.compactThresholdResolved = resolveCompactThreshold(null, merged.provider, merged.agent.mode).value
-    merged.agent.compactThresholdAuto = true
+    const keep = nonNegativeIntValue(rawKeep)
+    if (keep === null) {
+      delete merged.agent.keepToolTurns
+      warnConfigCountOnce("keepToolTurns", rawKeep)
+    } else {
+      merged.agent.keepToolTurns = keep
+    }
   }
 
   // Write back to merged for convenient access by upper layers
   // fetch 超时可配置（2026-09-01：agent.fetchTimeoutMs——provider/core.mjs effectiveFetchTimeoutMs 消费）
   merged.provider.fetchTimeoutMs = Number.isFinite(merged.agent?.fetchTimeoutMs) && merged.agent.fetchTimeoutMs > 0
     ? merged.agent.fetchTimeoutMs : undefined
-  // body 阶段空闲超时同形提升（TIMEOUT-DIGEST.md §2.1 —— provider/core.mjs effectiveBodyIdleMs 消费）：
+  // body 阶段空闲超时同形提升（TIMEOUT-DIGEST.md §1.1 —— provider/core.mjs effectiveBodyIdleMs 消费）：
   // 非法 ∥ 缺省 ⇒ undefined ⇒ 回退 DEFAULT_BODY_IDLE_MS（不静默禁用保护）
   merged.provider.bodyIdleTimeoutMs = Number.isFinite(merged.agent?.bodyIdleTimeoutMs) && merged.agent.bodyIdleTimeoutMs > 0
     ? merged.agent.bodyIdleTimeoutMs : undefined

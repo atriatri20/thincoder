@@ -16,19 +16,29 @@ AI coding CLI。唯一第三方运行时依赖 = `electron-updater`（桌面自�
 ## Commands
 
 ```bash
-# CLI
-cd thincoder-cli && npm test                # full suite (node test/run.mjs)
-cd thincoder-cli && node bin/thincoder.cjs  # start CLI
+# Verification by face — run the one that matches what you changed (do NOT run full suites during iteration)
+node --test <unit-or-case>.test.mjs                             # code face — targeted unit / single integration test
+node scripts/prompt-refs-check.mjs                              # prompt ∥ doc face — document references (baseline is already red: keep the hit count from rising)
+# doc face: doc_check(mode:"gate", docs=[...]) through the tool, per-batch changed region
 
-# VS Code extension
-cd thincoder-vscode && npm test
+# Start CLI
+cd thincoder-cli && node bin/thincoder.cjs
+
+# Full suites — closeout / release gates only
+cd thincoder-cli && npm test                # CLI full suite (node test/run.mjs)
+cd thincoder-vscode && npm test             # VS Code extension full suite
 ```
 
 ## Coding Conventions
 
 - **ESM only**: `.mjs` extension, `import`/`export` syntax
 - **Imports**: `node:` prefix for standard library; the in-repo `@thincoder/core` is the one declared dependency. Sole exception: `electron-updater` (desktop auto-update face).
-- **Commit messages**: `type: summary` (feat/fix/release/docs), single English line
+- **Commit messages**: `type: summary`, single English line. `type` is a closed set of four — no other type is used:
+  - `feat` — new or changed capability (including behaviour changes caused by prompt edits)
+  - `fix` — correcting existing state: bugs, cleanup, performance, wording drift
+  - `docs` — documentation only; wins whenever nothing but documents change (wording-drift fixes and `CHANGELOG.md` prose included — no `fix` / `release` for those)
+  - `release` — version bump, changelog, packaging, release tags
+  - Out-of-set types (`chore`, `prompt`, `perf`, …) are folded in by the rules above: `perf` → `fix`; `prompt` → `feat` if it changes capability, else `fix`; `chore` → `release` when it produces version, changelog or packaging artifacts, else `fix`.
 
 ## Where the rules live
 
