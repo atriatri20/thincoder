@@ -61,6 +61,8 @@ sha1(normalizeCwd(root)).slice(0, 16)
 
 工具面以上下文规定的会话锚为边界；其他读导出可使用自己的目标边界。多项目工作区无根时报告候选，不猜。
 
+以上是 `scope` 缺席（缺省 `project`）时的口径。工具面 `query` / `count` 另接显式 `scope`：`project`（缺省）或 `family`。`family` 时范围 = `discoverFamily` 的发现序（工作区锚 → 锚下已注册直接子目录；项目根锚 → 本项 + 其同级已注册项目），一次拿全工作区各项目台账。`family` 分支不走无根断言（无根不是拒因，范围由族枚举承担，空族 ⇒ 空集回执）；锚界之外的兄弟项目与不可读项目都落 `skipped` 并点名，不给空行冒充无账（§7.3）。
+
 
 ### 2.2 变体迁移与审计
 
@@ -184,7 +186,7 @@ batch close 与 status→已收口共用：
 
 ### 7.1 查询字段与过滤
 
-query 按 status、kind、board、trigger、task_book 等值过滤；count 只按 task_book 过滤，其余不接。query 返回 items 持久字段加 §5 的计算读数。
+query 按 status、kind、board、trigger、task_book 等值过滤；count 只按 task_book 过滤，其余不接。query 返回 items 持久字段加 §5 的计算读数。范围另由 `scope` 选（`project` 缺省 ∥ `family` 跨项目——见 §2.1）。
 
 **状态过滤**：`status` 接受单值，也接受状态集合（集合按 `IN` 取）。工具层在 `status` 缺席时注入未决四态（`LIVE_STATUSES`）；不给 `status` 时，query 只回未决四态（待讨论 · 待设计 · 在途 · 待核销）。归档两态（已核销 · 已废弃）要 `includeArchived: true` 才回。显式 `status` 恒胜——`includeArchived` 在 `status` 在场时无效。
 
@@ -196,9 +198,13 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 尾行给出总数、本页位次和下一页调用。下一页命令必须保留本页过滤条件。分页不承诺跨写操作快照一致。
 
+`scope:"family"` 时不接受 `cursor`：跨项目没有单一 keyset 序，硬造一个只会把「翻页」变成无意义的顺序。给 `cursor` 即拒并说明；族模式每项只回首页、尾行只报读数、**不产出 `cursor` 命令**（超出首页的行要读完，改用 `scope:"project"` 对该项目分页）。
+
 ### 7.3 可见面
 
 状态标记按当前项目或工作区范围汇总需求与技术待办。显示老化、待处置和执行者信息时复用同一读数。
+
+`scope:"family"` 的工具面回执按项目分组列出各项目行集；无法给出行集的项目（不可读、或落锚界之外）在 `skipped` 里点名，不以空 `rows` 冒充无账。
 
 没有可动作项时不增加噪音。项目或数据库不可读时明确降级，不把未知显示成零。
 

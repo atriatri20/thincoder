@@ -93,7 +93,7 @@ export function buildPlanningTaskHint(tasks, turnsSinceTaskUpdate = 0, { trigger
 
   if (info.allDone) {
     if (!canSyncTask) return ""
-    return `\n当前任务清单（${info.done}/${info.total} 已全部 done）：若无后续延续步骤，可在规划笔记末尾另起一行输出 \`<task_sync>{"clear":true}</task_sync>\` 静默清空（仍禁止调用任何工具）；若要展开新一阶段，可输出 \`<task_sync>{"items":[...]}\</task_sync>\`。`
+    return `\n当前任务清单（${info.done}/${info.total} 已全部 done）：先对照本轮会话上下文核对是否仍有未反映的延续步骤 —— 若无，在本条规划笔记末尾另起一行输出 \`<task_sync>{"clear":true}</task_sync>\` 静默清空（仍禁止调用任何工具）；若要展开新一阶段，输出 \`<task_sync>{"items":[...]}\</task_sync>\`。`
   }
 
   if (!canSyncTask) {
@@ -101,10 +101,10 @@ export function buildPlanningTaskHint(tasks, turnsSinceTaskUpdate = 0, { trigger
   }
 
   if (trigger === "start") {
-    return `\n当前任务清单（${info.done}/${info.total} done${staleNote}）：${info.summary} —— 请结合本轮用户输入视情况决定：若是跨多轮继续推进同一任务，可保持不动或在规划笔记末尾另起一行附 \`<task_sync>{"complete":["1"],"start":"2"}</task_sync>\` 同步进度；若旧清单已完结或本轮切换为无关新任务，可附 \`<task_sync>{"clear":true}</task_sync>\` 清空或 \`{"items":[...]}\` 重建（切勿机械清空未完成的跨轮任务，且严禁调用任何工具）。`
+    return `\n当前任务清单（${info.done}/${info.total} done${staleNote}）：${info.summary} —— 请先对照本轮会话上下文与实际进展逐条核对：哪些条目工作实际已完成、哪些已开始而未标 \`in_progress\`；凡与实际不符，必须在本条规划笔记末尾另起一行附 \`<task_sync>{"complete":["<已完成条号>"],"start":"<正在进行条号>"}</task_sync>\` 静默更正。若旧清单已完结或本轮切换为无关新任务，附 \`<task_sync>{"clear":true}</task_sync>\` 清空或 \`{"items":[...]}\` 重建（切勿机械清空未完成的跨轮任务，且严禁调用任何工具）。`
   }
 
-  return `\n当前任务清单（${info.done}/${info.total} done${staleNote}）：${info.summary} —— 若某步已完成、状态落后于实际进展或全部完工，可在规划笔记末尾另起一行附 \`<task_sync>{"complete":["1"],"start":"2"}</task_sync>\` 或 \`<task_sync>{"clear":true}</task_sync>\` 静默同步（支持 \`complete\`/\`start\`/\`items\`/\`clear\`，严禁调用任何工具）；若任务尚在进行且状态准确，则不输出该标签。`
+  return `\n当前任务清单（${info.done}/${info.total} done${staleNote}）：${info.summary} —— 请先对照你可得的会话上下文逐条核对：哪些条目工作实际已完成、哪些已开始而未标 \`in_progress\`；凡条目实际已完成而清单未标、或计划与实际不符，必须在本条规划笔记末尾另起一行输出 \`<task_sync>{"complete":["<已完成条号>"],"start":"<正在进行条号>"}</task_sync>\` 静默更正，不得以「状态准确」为由跳过（支持 \`complete\`/\`start\`/\`items\`/\`clear\`，严禁调用任何工具）。确已全部准确且无任何偏差时，才不输出该标签；无从判断的条目留原状，不得臆造完成。`
 }
 
 /**

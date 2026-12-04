@@ -164,3 +164,13 @@
 | 63-1 | 工程模式夹具建一本批档（`batch create`），读回执与盘上 §1；再经 `batch append segment="§1"` 追加一条 `- **自动推进**：已授权 · 范围 = … · 用户原话「…」` | 建批回执含 `授权行：未授权（本批尚无批级授权）`，盘上 §1 段体恰一条 `- **自动推进**：未授权 · 本批尚无批级授权`（读面 = `none`，不是读不到）；追加那一笔的回执含 `授权行：已授权（范围 = …）`，盘上读面 = `granted`——取段内最后一条 | — | `test/integration/batch-go-ahead-state.test.mjs` |
 | 63-2 | 同一本批档再追加一条 `- **自动推进**：未授权 · 结束原因 = 用户叫停 · 时间 = …` | 回执含 `授权行：未授权（结束原因 = 用户叫停）` 与结束语 `自动推进授权结束 · 结束原因 = 用户叫停`，**不含**「授权任务已全部完成」（用户叫停时任务没做完，不替用户宣布完成）；盘上读面 = `none`；同一份已落盘文本再喂一次结束语判据 ⇒ 空串（只出声一次） | — | `test/integration/batch-go-ahead-state.test.mjs` |
 | 63-3 | 六段齐备、§1 已有一条 `已授权` 的夹具批档走 `batch close`（`completed` + `closeEvidence`） | 收口那一笔在 §1 段尾落一条 `- **自动推进**：未授权 · 结束原因 = 该批收口 · 时间 = <日期>`（`close` ∥ `status` 两通路同源），回执含 `授权行：未授权（结束原因 = 该批收口）` + 用户原话整句「授权任务已全部完成，自动推进授权结束」；§1 的授权行总数 = 原有 1 条 + 收口 1 条（末条已是 `未授权` 时不重复追加），盘上读面 = `none` | — | `test/integration/batch-go-ahead-state.test.mjs` |
+
+## CLI 74. 台账工具面族范围查询：一条命令看全工作目录下各项目台账
+
+> 目的：会话锚是多根工作区（自身无档、下辖带档项目）时，模型调 `ledger({action:"query"|"count", scope:"family"})` 一次拿到各项目的行与计数，而不是逐个 `cwd` 指到子项目；锚是项目根时，锚界外的兄弟项目如实点名（不拿空行冒充无账）。
+> 节注：回指 = `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-LEDGER.md` 功能点 6（查询与写入）∥ 验收；机制 ∥ 判据单源 = `docs/core/design/LEDGER.md` §2.1（无根处置）∥ §7.1（查询字段与过滤）∥ §7.2（分页）∥ §7.3（可见面）；交互组件 = 工具面 `query` / `count` 分支（`thincoder-core/ledger-tools.mjs`）⟷ 族后端 `ledgerQueryFamily` / `ledgerCountFamily`（`thincoder-core/ledger-read.mjs`，动态 import 避环）⟷ 族发现 `discoverFamily`（`thincoder-core/ledger.mjs`）⟷ 键控库读；进入口 = 模型调 `ledger({action:"query"|"count", scope:"family"})`，会话锚 = 多根工作区；三态（行序）= 74-1 正常 ∥ 边界 ∥ 错误（同一条：族读两项 ∥ 锚界外兄弟落 skipped ∥ 无 scope 仍抛无根 · 非法 scope 被拒 · family+cursor 互斥）。
+
+| 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
+|---|---|---|---|---|
+| 74-1 | 夹具 = 多根工作区（根无 `PROJECT-MANIFEST.json`、下辖带档项目 A（两行）∥ B（一行）），会话锚 = 工作区根：① 调 `ledger({action:"query", scope:"family"})`；② 调 `ledger({action:"count", scope:"family"})`。边界半幅 = 会话锚换成项目根 A 再调 `query`；错误半幅 = 同一锚下无 `scope` 调 `query`、非法 `scope`、`family` 携 `cursor` | ① 恰两项（A 两行 · B 一行）、`skipped` 空；② 逐项计数 A=2 · B=1、`total` = 各项之和。边界半幅：只 A 可读、B 落 `skipped`（`why = 界外`）、B **不以空 `rows` 混进 `projects`**。错误半幅：无 `scope` 仍抛 `未找到项目根`、非法 `scope` 被参数守卫拒（取值域 `{project, family}`）、`family`+`cursor` 拒 | 无 | `test/integration/ledger-family-scope.test.mjs` |
+

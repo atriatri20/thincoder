@@ -13,6 +13,8 @@ aliases: 台账, 只读, 待办查询
 - `trigger` —— 技术债的触发。
 - `task_book` —— 任务书指针，也就是从行到批次的查找。
 
+**范围 `scope`**：`project`（缺省）= 拥有会话锚的那个项目；`family` = 一次看全工作目录下各项目台账（工作区锚 → 锚下已注册子目录；项目根锚 → 本项 + 同级）。`family` 时回执是 `{ projects: [{root, name, rows, tail}], skipped: [{root, name, why}] }`：`projects` 逐项列行，`skipped` 点名读不到、或落在锚界外的项目（不以空 `rows` 冒充无账）。`family` 不支持 `cursor`（跨项目无单一分页序 —— 给了即拒），每项只回首页、尾行只报读数。
+
 行每页回来 10 条，带不带过滤器都一样 —— 过滤器收窄的是哪些行有资格，不是一页装多少条。
 - 每一页都以一行尾部结束，给出总数、本页的名次范围，以及还有下一页时取它的命令：`ledger({action:"query"<the filters in force>, cursor:"<cursor>"})`。整行照抄执行：它重复了本页的过滤器，只拷 `cursor` 就把过滤器丢了。首页省略 `cursor`；畸形的一个被拒绝，绝不当作第一页。
 - `count` 与 `query` 同口径：两者都只数未决四态。要看归档行就对 `query` 传 `includeArchived: true`。
