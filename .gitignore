@@ -23,6 +23,9 @@ ACCOUNTS.local.md
 .thincoder/index/
 .thincoder/tmp/
 .thincoder/tmp*
+# 评测运行产物（时间戳/模型名/分数——运行时状态，不是交付物）
+.thincoder/user-directive-eval-*.json
+.thincoder/user-directive-prompt-*.json
 
 # 仓库根临时分析脚本（调试产物——不提交）
 tmp-*.mjs

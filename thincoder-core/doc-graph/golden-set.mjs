@@ -46,6 +46,15 @@ export const GOLDEN_QUERIES = [
     expect: "必读包必须含目标档本身（否则模型会漏读正在改的档）",
   },
   {
+    id: "context-pack-includes-project-standards",
+    kind: "context",
+    // 标准层的档讲通用方法论、不点名具体源码，靠 `doc-covers` 边永远带不出它们（2026-12-04 实测缺失）。
+    // 锁的是行为：任一源码档的必读包里要出现标准层档，而不是某个具体的 standards 文件名（仓长大、标准档增删都正常）。
+    query: "thincoder-core/doc-graph/context-pack.mjs",
+    readingPackIncludes: ["docs/core/standards/METHODOLOGY.md"],
+    expect: "项目标准层（docRoot.standards）必须进必读包 —— 不能只靠 doc-covers 边（那会整层漏掉）",
+  },
+  {
     id: "impact-lists-authoritative-doc",
     kind: "impact",
     query: "thincoder-core/doc-graph/store.mjs",

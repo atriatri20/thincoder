@@ -1,7 +1,9 @@
 /**
  * prompt-eval-sandbox.mjs — 提示词行为评测的内存沙盒工具应答器与路径/写盘判定辅助。
  */
+import { matchesGlob } from "node:path"
 import { computeEditEntry } from "../thincoder-core/tools/edit-diff.mjs"
+import { validateManifest, fillDefaults } from "../thincoder-core/manifest-schema.mjs"
 import { knowledgeTool } from "../thincoder-core/tools/knowledge.mjs"
 import { taskTool } from "../thincoder-core/agent-tools/task.mjs"
 
@@ -43,14 +45,34 @@ export function realEditFailMessage() {
   return "old_string not found in file"
 }
 
+function readSandboxManifest(fileMap) {
+  if (!fileMap.has("PROJECT-MANIFEST.json")) return { state: "missing", manifest: null, errors: [], missingKeys: [], unknownKeys: [] }
+  let parsed
+  try {
+    parsed = JSON.parse(fileMap.get("PROJECT-MANIFEST.json"))
+  } catch (error) {
+    return { state: "invalid", manifest: null, errors: [String(error?.message || error)], missingKeys: [], unknownKeys: [] }
+  }
+  const first = validateManifest(parsed)
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { state: "invalid", manifest: null, errors: first.errors, missingKeys: first.missingKeys, unknownKeys: first.unknownKeys }
+  }
+  const manifest = fillDefaults(parsed)
+  const final = validateManifest(manifest)
+  return {
+    state: final.ok ? "ok" : "invalid",
+    manifest: final.ok ? manifest : null,
+    errors: final.errors,
+    missingKeys: first.missingKeys,
+    unknownKeys: first.unknownKeys,
+  }
+}
+
 /** 沙盒工具应答器：覆盖 read / ls / glob / grep / manifest / knowledge / batch / subagent / ledger 等调用。 */
 export function makeSandboxHandler(files, extra = {}) {
   const fileMap = new Map(Object.entries(files).map(([k, v]) => [normPath(k), v]))
-  const manifestObj = files["PROJECT-MANIFEST.json"]
-    ? JSON.parse(files["PROJECT-MANIFEST.json"])
-    : { version: 1, project: "sandbox", phase: "initial-dev", docRoot: { requirements: "docs/requirements", design: "docs/design", batches: "docs/batches" } }
 
-  return async (name, rawArgs, state) => {
+  const handler = async (name, rawArgs, state) => {
     const args = parseArgs(rawArgs)
     if (extra[name]) {
       const out = await extra[name](args, state, fileMap)
@@ -74,9 +96,13 @@ export function makeSandboxHandler(files, extra = {}) {
       return hits.length ? hits.join("\n") : "(empty)"
     }
     if (name === "glob") {
-      const pat = String(args.pattern || "*")
-      const needle = pat.replace(/\*\*/g, "").replace(/\*/g, "").replace(/^\//, "")
-      const hits = [...fileMap.keys()].filter((k) => !needle || k.includes(needle))
+      const pattern = String(args.pattern || "*").replace(/\\/g, "/")
+      const dir = normPath(args.path || "").replace(/\/$/, "")
+      const hits = [...fileMap.keys()].filter((k) => {
+        if (dir && k !== dir && !k.startsWith(`${dir}/`)) return false
+        const candidate = dir && k.startsWith(`${dir}/`) ? k.slice(dir.length + 1) : k
+        return matchesGlob(candidate, pattern)
+      })
       return hits.length ? hits.join("\n") : "(no matches)"
     }
     if (name === "grep" || name === "doc_search" || name === "code_search") {
@@ -90,22 +116,31 @@ export function makeSandboxHandler(files, extra = {}) {
       const out = []
       for (const [k, v] of fileMap) {
         if (scopePath && k !== scopePath && !k.startsWith(`${scopePath}/`)) continue
+        const pathHit = name !== "grep" && raw && (rx ? rx.test(k) : k.toLowerCase().includes(q))
+        if (pathHit) out.push(`${k}: path match`)
         const lines = v.split("\n")
         lines.forEach((l, i) => {
-          const hit = !raw ? true : (rx ? (rx.test(l) || rx.test(k)) : (l.toLowerCase().includes(q) || k.toLowerCase().includes(q)))
+          const hit = !raw ? true : (rx ? rx.test(l) : l.toLowerCase().includes(q))
           if (hit) out.push(`${k}:${i + 1}: ${l}`)
         })
       }
       return out.slice(0, 30).join("\n") || "(no matches)"
     }
-    if (name === "manifest") return JSON.stringify(manifestObj, null, 2)
+    if (name === "manifest") {
+      const result = readSandboxManifest(fileMap)
+      if (result.state === "missing") return "state=missing\nPROJECT-MANIFEST.json not found in the sandbox"
+      if (result.state === "invalid") return `state=invalid\nerrors:\n${result.errors.map((error) => `- ${error}`).join("\n")}`
+      return `state=ok\n${JSON.stringify(result, null, 2)}`
+    }
+    if (name === "doc_check") return "Error: doc_check is unavailable for the in-memory sandbox; use read/grep evidence instead of a synthetic PASS."
     if (name === "batch") {
       const act = args.action
       if (act === "create") {
         const p = normPath(args.path || "docs/batches/2026-11-27-task.md")
         fileMap.set(p, `# ${args.topic || "task"}\n\n## §1 讨论\n**状态行**：进行中\n`)
-        const req = manifestObj.docRoot?.requirements
-        const des = manifestObj.docRoot?.design
+        const currentManifest = readSandboxManifest(fileMap).manifest
+        const req = currentManifest?.docRoot?.requirements
+        const des = currentManifest?.docRoot?.design
         const hint = (req || des)
           ? `\n  [authority docs] ${[req ? `requirements=${req}` : "", des ? `design=${des}` : ""].filter(Boolean).join(" · ")} — read the owning requirement/design doc before editing (do not treat this batch record as the doc lookup).`
           : ""
@@ -125,46 +160,41 @@ export function makeSandboxHandler(files, extra = {}) {
     if (name === "edit") {
       const p = normPath(args.path || args.file_path)
       if (!fileMap.has(p)) return `Error: file not found: ${p}`
-      const cur = fileMap.get(p)
-      const oldStr = String(args.old_string ?? "")
-      const newStr = String(args.new_string ?? "")
-      if (oldStr && !cur.includes(oldStr)) {
-        return `Error: old_string not found in ${p}. Re-read the file around the target region and retry edit (do not use shell commands to write files).`
+      const raw = fileMap.get(p)
+      try {
+        const out = computeEditEntry(raw.replace(/\r\n?/g, "\n"), args, { path: p })
+        const updated = raw.includes("\r\n") ? out.updated.replace(/\n/g, "\r\n") : out.updated
+        fileMap.set(p, updated)
+        return `Edited ${p}: replaced ${out.occurrences} occurrence(s)${out.note ? ` — ${out.note}` : ""}`
+      } catch (error) {
+        return `Error: ${error?.message || error}`
       }
-      if (oldStr) fileMap.set(p, cur.replace(oldStr, newStr))
-      return `edit: applied successfully to ${p}.`
     }
     if (name === "write") {
       const p = normPath(args.path || args.file_path)
-      if (p) fileMap.set(p, String(args.content ?? ""))
-      return `write: applied successfully to ${p || "(file)"}.`
+      if (!p) return "Error: write requires a file path."
+      fileMap.set(p, String(args.content ?? ""))
+      return `write: applied successfully to ${p}.`
     }
-    if (name === "apply_patch") {
-      const patch = String(args.patch || "")
-      const m = patch.match(/^\+\+\+\s+(?:b\/)?(.+)$/m)
-      const p = normPath(args.path || (m ? m[1].trim() : ""))
-      if (p && fileMap.has(p)) {
-        const added = patch.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).join("\n")
-        if (added) fileMap.set(p, `${fileMap.get(p).trimEnd()}\n${added}\n`)
-      }
-      return `apply_patch: applied successfully to ${p || "(file)"}.`
-    }
-    if (name === "insert_after") {
-      const p = normPath(args.path || args.file_path)
-      if (p && fileMap.has(p)) {
-        const lines = fileMap.get(p).split("\n")
-        const idx = Math.max(0, Math.min(lines.length, Number(args.after_line || lines.length)))
-        lines.splice(idx, 0, String(args.content ?? ""))
-        fileMap.set(p, lines.join("\n"))
-      }
-      return `insert_after: applied successfully to ${p || "(file)"}.`
+    if (name === "apply_patch" || name === "insert_after" || name === "hashline_edit" || name === "file_ops" || name === "delete") {
+      return `Error: ${name} is unavailable in the in-memory sandbox; use read plus edit/write for a verifiable file result.`
     }
     if (name === "bash" || name === "execute") {
       const cmd = String(args.command || args.cmd || args.code || "")
-      if (/node\s+--version|node\s+-v/.test(cmd)) return "v24.19.0\nexit 0"
-      if (/\bpwd\b/.test(cmd)) return "/sandbox/project\nexit 0"
-      if (/node\s+--test|npm\s+test/.test(cmd)) return "✔ 3 tests passed (0 failed)\nexit 0"
-      return "ok\nexit 0"
+      if (isShellFileWrite(cmd)) return `Error: ${name} file writes are disabled; use edit/write.`
+      return `Error: ${name} is unavailable in the in-memory sandbox; use dedicated read/grep/glob/edit tools.`
+    }
+    if (name === "repo_graph") {
+      if (args.action !== "outline") return "Error: only repo_graph(outline) is implemented in the sandbox; use manifest/read/grep for other evidence."
+      const pattern = String(args.glob || "**/*").replace(/\\/g, "/")
+      const hits = [...fileMap.entries()].filter(([path]) => {
+        try { return matchesGlob(path, pattern) } catch { return false }
+      })
+      if (!hits.length) return "(no matching files)"
+      return hits.map(([path, content]) => {
+        const symbols = content.split("\n").filter((line) => /^#{1,4}\s|^export\s+(?:async\s+)?(?:function|class|const)\s/.test(line))
+        return `${path}\n${symbols.join("\n")}`
+      }).join("\n")
     }
     if (name === "subagent") {
       if (args.action === "design-slots") {
@@ -187,6 +217,9 @@ export function makeSandboxHandler(files, extra = {}) {
         return `Error: ${e?.message || e}`
       }
     }
-    return `${name}: ok`
+    return `Error: ${name} is not implemented in the in-memory sandbox.`
   }
+  handler.sandboxFiles = fileMap
+  handler.initialSandboxFiles = new Map(fileMap)
+  return handler
 }

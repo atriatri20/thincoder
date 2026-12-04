@@ -80,14 +80,14 @@
 
 - 扇出是**行为**（上段），不是模型需要知道的**机制**——把「逐子仓扇出、按仓分组、空仓过滤」写进工具面，模型读到的是「这工具在 workspace 下有一堆特殊情况」，反而犹豫。
 - 模型可见面只给两句结论：① 一次调用顶多轮 `grep`/`read`（`context` 一轮给齐必读集、`overview` 一屏看全仓、`outline` 一次扫全部匹配文档）；② `target` 可选、任何层级直接可用。
-- 落点三处：`agent-tools/doc-graph.mjs` 的 `target` schema 描述（`toOpenAISchema` 原样透传，任何 mode 生效）、`tool-docs/repo_graph*.md` 正文（锚之前静态段，tiny 档亦内联），以及规划提示的 `TOOL_ROUTING`（`buildToolRouting` 生成，`repo_graph` 条带「可全工作区查」能力声明——规划轮禁止调工具，模型不会去翻 schema 描述全文，能力声明必须同时进提示正文）。
+- 落点三处：`agent-tools/doc-graph.mjs` 的 `target` schema 描述（`toOpenAISchema` 原样透传，任何 mode 生效）、`tool-docs/repo_graph*.md` 正文（锚之前静态段，tiny 档亦内联），以及规划提示的 `TOOL_ROUTING`（`buildToolRouting` 生成，`repo_graph` 条带「可全工作区查」能力声明——规划轮禁止调工具，模型不会去翻 schema 描述全文，能力声明必须同时进提示正文；该策略的完整因果见 `AGENT-LOOP.md` §7.3「场景提示与工具面」）。
 - 会话头 workspace 行只留一句「repo_graph 例外——直接调用，无需 target」；knowledge 主题同步去掉扇出机制描述。
 
 `paths`/`glob`/`includeProcessDocs` 服务 `outline`：
 
 | action | 作用 |
 |---|---|
-| `context` | 返回目标的「动笔前必读上下文包」：① 所属需求与设计档（排除过程档与 `test/**/*.md` 测试追踪矩阵，按模块名同源亲和加权 + 对纯单符号命中的超大综合档（>600 行）降权，自动配对同主题 `requirements ↔ design`；1 跳 `doc-cites` 仅作参考引用排在末尾、绝不反超直接归属档也不进入强制 `readingPack`）、② 1–2 跳上游调用方（含跨包调用，按业务源码 > `scripts/` > `bench/`/`examples/` 排序沉底辅助脚本）、③ 同上游编排的同级兄弟模块、④ 直接下游依赖、⑤ 1–2 跳关联测试（直接不足 6 档时补 1 跳上游测试），全部带精确行数；命中多个同名候选时（2–4 级解析）返回候选清单并拒绝展开（改进点 1，见上方专段）；5/6 级命中时按 `源码 > 设计 > 需求 > 标准/其他文档 > 测试` 自动展开第 1 候选并在首段附其他候选提示；并把直接归属必读集合写入 `agent._graphReadingPack`；列表超出列示上限时明示剩余条数（尾行形如「…（<段> 尚有 N 条未列出，共 M 条）」，不静默截断 |
+| `context` | 返回目标的「动笔前必读上下文包」：① 所属需求与设计档（排除过程档与 `test/**/*.md` 测试追踪矩阵，按模块名同源亲和加权 + 对纯单符号命中的超大综合档（>600 行）降权，自动配对同主题 `requirements ↔ design`；**另含项目标准层 `docRoot.standards` 之下的档** —— 它按声明根前缀直接收集、不靠 `doc-covers` 边：标准档讲通用方法论/术语/档位、几乎不点名具体源码路径，靠边就永远带不出它们；1 跳 `doc-cites` 仅作参考引用排在末尾、绝不反超直接归属档也不进入强制 `readingPack`）、② 1–2 跳上游调用方（含跨包调用，按业务源码 > `scripts/` > `bench/`/`examples/` 排序沉底辅助脚本）、③ 同上游编排的同级兄弟模块、④ 直接下游依赖、⑤ 1–2 跳关联测试（直接不足 6 档时补 1 跳上游测试），全部带精确行数；命中多个同名候选时（2–4 级解析）返回候选清单并拒绝展开（改进点 1，见上方专段）；5/6 级命中时按 `源码 > 设计 > 需求 > 标准/其他文档 > 测试` 自动展开第 1 候选并在首段附其他候选提示；并把直接归属必读集合写入 `agent._graphReadingPack`；列表超出列示上限时明示剩余条数（尾行形如「…（<段> 尚有 N 条未列出，共 M 条）」，不静默截断 |
 | `impact` | 反向 BFS（`depth` 1–4，默认 2）列出受影响源码、受影响权威文档与关联测试（同享多候选拒绝自动展开）；列表超出列示上限时明示剩余条数（尾行形如「…（受影响<类>尚有 N 条未列出，共 M 条）」，不静默截断 |
 | `overview` | 返回语言/类型统计、Top-12 Hub 源码、目录级依赖、**目录级循环依赖检测**（DFS 三色找环，方向 = 依赖方向 `src→dst`；环点名路径形如 `dirA → dirB → dirA`，无环仓报「无（目录依赖有向无环 ✅）」）与入口文件（`compact: true` 供 `setup-reminders.mjs` 会话启动大纲注入，compact 面循环依赖单行；多项目父工作区下自动输出子仓清单而非空白） |
 | `outline` | 批量扫描全部匹配的 Markdown 文档目录树（不按文件数截断；按批大小自动调节密度：≤5 档出 H1–H4 + 导语 + 表头，6–15 档出 H1–H2，>15 档自动切紧凑 H1–H2 目录模式防撑爆上下文，并支持 `depth` 1–4 显式覆盖）；传 `paths`/`glob` + `query` 时按标题关键词抽取对应 Markdown 章节正文；对代码文件仅输出顶层导出与声明签名目录（不切源码函数体，引导用 `read` 整档读入）。每档标题/符号数量、单节正文与总输出字符护栏继续保留，截断必须明示。遵循过程层默认排除（`includeProcessDocs` 默认 `false`）与层标识 |
@@ -173,7 +173,7 @@ grep 正则的转义点保留为字面点。`resolveTargetInDb` 在 2–4 级返
    - Turn 0（`trigger === "start"`）：调 `getTurnZeroGraphPack(cwd, input, fullReadFiles)` 从用户输入提取路径/符号候选预热图谱（多仓父工作区自动匹配输入点名的子仓或前 3 个子仓）；
    - **搜索或读档后的确定性未读包**：`turn-loop` 在主会话、非 planMode、非上行轮记录 `grep` / `glob` / `ls` / `code_search` 结果后，把完整结果文本中的真实源码路径统一收进 `touchedCodeFiles`（每轮最多 40 档，不再只看前 40 行或最多两个路径），随后、下一次模型执行前直接调用 `injectPassiveGraphReadingPack` → `getMissingReadingPack`，经 B 段注入完整相对路径与行数。它不依赖规划步是否到触发节拍，也不调用规划模型或形成硬写门；相同原始清单按签名去重，复用每路径最多两次和防滚雪球规则，图失败静默保留原工具结果。
    - **`read` 进入就地通道（2026-12-03 补，需求 F5② 与验收 11）**：`read` 成功（非报错）后与上述四工具走**同一个**种子采集与 `graphPassivePending`，于是「读档之后、下一次模型执行前」就带出该档的未读关联面 —— 不必等规划步的触发节拍。两类档的产出不同：源码档补所属需求/设计档与 1 跳上游与同级兄弟；文档档补配套需求/设计档与该档点名的实现源码。整档读与窗口读**一律触发**（窗口读正是需求 §1 所指的「碎片读码」）；该档是否计入已读仍只由整档判据管，两件事不混。**注记两处都有**：`read` 的返回值里在层标识之后附一段图谱头（形态见 §4.1「read 的图谱头」），本注入面再在下一轮执行前补一刀 —— 前者管「读的那一刻就地看到」，后者管「一批读/搜之后确定性补刀」，两者同源同形、互不替代。原来只做注入面的理由是「返回值进永久历史会过期误导」，但 `grep` 的注记同样进历史、同样以「尚未整档 read」立论，设计已接受；且注入面被子代理与 planMode 挡在外面（`passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode`），只做注入面等于那些场合一点都盖不到。种子位与整体上限不与四工具区别对待。
-   - Turn > 0：按主目标锚点优先（`primaryTargetFiles`：已编辑或 `repo_graph` 显式查过的源码，再拼 `touchedCodeFiles`，取前 3 档而非末尾 3 档），调 `getMissingReadingPack` 按各文件所属子仓根分组核对未整档 `read` 的直接归属需求/设计档、目标源码、直接上游与同级模块，并统一折回工作区相对路径；
+   - Turn > 0：按主目标锚点优先（`primaryTargetFiles`：已编辑或 `repo_graph` 显式查过的源码，再拼 `touchedCodeFiles`，取前 3 档而非末尾 3 档），调 `getMissingReadingPack` 按各文件所属子仓根分组核对未整档 `read` 的直接归属需求/设计档、**项目标准层 `docRoot.standards` 之下的档**、目标源码、直接上游与同级模块，并统一折回工作区相对路径；标准层在 `missingDocs` 里占一格保底名额（它排在需求/设计档之后，只按顺序截断会被整层挤掉 —— 而它恰是最容易整个被漏掉、又必须读的一层）；
    - **防滚雪球 BFS 与收敛边界**：护栏曾建议顺带补读的上游/同级路径记入 `guardSuggestedPaths`，模型补读后只入 `fullReadFiles` 消警、绝不反向塞进 `touchedCodeFiles` 触发多跳扩散；同一未读路径最多点名提醒 2 次（`MAX_GRAPH_REMIND_PER_PATH = 2`）；已改码（`mutatedCodeFiles`）或进入 `advisor` 评审消化阶段后停止催读同级兄弟模块；跨轮/异步消化轮同步从会话级 `agent._graphFullReadFiles` 继承已读文档与源码状态，避免返工修补时误报「未核原有文档即改源码」；
    - 规划注回执行轮（`pushInject`）时，若规划摘要未包含未读关键路径，自动直透一行 `[图谱未读必读清单：…]`，防止总结转述丢失精度。
 2. **工具边界一次性软提示（`agent/dispatch-run.mjs`）**：
@@ -193,7 +193,7 @@ grep 正则的转义点保留为字面点。`resolveTargetInDb` 在 2–4 级返
 - `thincoder-core/doc-graph/ls-work-graph.mjs`：ls 真实目录条目（本次列出的文件与目录，含 `recursive` 展开的子层）的融合式投影 —— 逐条目行尾注记（imports / 调用方 / 测试 / 子目录枢纽）与紧随清单的 `Relations:` 跨条目关系区，负责单仓目录连接、目录外编排者、文档覆盖与多项目父工作区隔离、6000 字关系区预算及降级；只由 `tools/search.mjs` 动态导入，契约见 §4.1。
 - `thincoder-core/doc-graph/roots.mjs`：查哪棵树 —— `resolveProjectRootForFile` / `discoverSubProjects` / `resolveQueryRoot`（零 sqlite，只读 `node:fs`/`node:path`）。单独一档的理由：`advisor/run.mjs` 与 `gc-cmd.mjs` 等消费方经门面 `doc-graph.mjs` 取这三个判定，而门面的静态闭包因此包含四个子档；四个子档全部不碰 `node:sqlite`，闭包才不会把库面拖进端壳（W8 契约②）。
 - `thincoder-core/doc-graph/target-resolve.mjs`：六级目标解析（精确路径 / 路径后缀 / 导出符号 / 路径与符号子串 / 文档候选词 / 章节标题与多词 token）与候选确定性排序（过程档垫底）、`isNonAuthDocPath`。第 5 级之所以存在：配置键与字段路径既不是导出符号也不是章节标题，前四级对它们必然落空。2–4 级多候选时返回 `kind = 'ambiguous'` + 排序候选清单（改进点 1，契约见 §4 专段）。
-- `thincoder-core/doc-graph/context-pack.mjs`：必读包拼装（源码向 + 文档向）、`expandPairedAuthoritativeDocs`、模块同源亲和；不 import 任何带 `node:sqlite` 的档。
+- `thincoder-core/doc-graph/context-pack.mjs`：必读包拼装（源码向 + 文档向）、`expandPairedAuthoritativeDocs`、模块同源亲和、`standardsDocsOf`（按 `docRoot.standards` 声明根前缀从已入图档里挑标准层 — 纯函数，不读 manifest/盘/库）；不 import 任何带 `node:sqlite` 的档。标准层根的解析在调用方（`doc-graph.mjs` 的 `standardsDocsForAsync` 动态引 `declaration.mjs`；`search-augment.mjs` 已在该闭包内故静态引）。
 - `thincoder-core/doc-graph/format.mjs`：`fmtItem` / `truncNote` / `pageNote`（翻页版报数，尾行带续读 offset）/ `edgeLabel` 与候选提示行 / `graphMissingRows`（未读包的行渲染器，§5 注入面、规划步的「图谱必读核对」与 `read` 图谱头**共用这一个实现** —— 有几个实现就会漂几次）—— 「列表截断必须显式报数」这条口径的唯一位置。
 - `thincoder-core/doc-graph/output-annotations.mjs`：文档根/域归属、分域汇总、同域判断与唯一迁移候选的纯函数；不读盘、不碰 sqlite，真实文件集合由各查询入口提供。
 - `thincoder-core/doc-graph/schema.mjs`：库结构（六表 + 迁移顺序：先补 `symbol` 列再建索引）、版本失配清表、图库路径与 `openGraphDb`；测试隔离开关与生产路径共用同一份 `graphDir` 状态。

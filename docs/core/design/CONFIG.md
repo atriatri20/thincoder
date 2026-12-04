@@ -164,7 +164,7 @@ VSC：面板写支 `saveAgentSettingsFromPanel` 以 `positiveIntValue` 逐键判
 
 写面各走本端通道：CLI `saveProxy` 直写；VSC `saveAgentSettingsFromPanel` 经 `positiveIntValue` 判值域（空控件不回写，非正整整载荷零写并点名该键）；桌面 `settings:agent` 单键 patch，主进程 `POSITIVE_INT_PATHS` 判值域（`null` = 回缺省）。三面的读面都回装后整表。
 
-值域：`enabled` 与触发面各键为布尔；`intervalTurns` / `probeThreshold` / `errorThreshold` / `maxPerRun` 为正整数，`minCooldownTurns` 为非负整数；`model` / `reasoningEffort` 为空或字符串（空 = 继承会话模型）。装载期支持 `false` 简写与对象局部覆写两种盘形，归一单源 = `config-normalize.mjs` 的 `normalizePlanningNextMoves(raw)`（`loadConfig` 与 VSC `hydrateRun` 共用）。
+值域：`enabled` 与触发面各键为布尔；`intervalTurns` / `probeThreshold` / `errorThreshold` 为正整数，`minCooldownTurns` 为非负整数；`model` / `reasoningEffort` 为空或字符串（空 = 继承会话模型）。装载期支持 `false` 简写与对象局部覆写两种盘形，归一单源 = `config-normalize.mjs` 的 `normalizePlanningNextMoves(raw)`（`loadConfig` 与 VSC `hydrateRun` 共用）。每 run 不设触发次数上限（2026-12-04 用户裁定：成本从不是拒绝规划的考量依据，出错成本更高）——规划步只受事件与节拍约束。
 
 **三端装配面必须真的把这个键送进 `agent.config.agent`**（2026-11-30 端差修复）：
 

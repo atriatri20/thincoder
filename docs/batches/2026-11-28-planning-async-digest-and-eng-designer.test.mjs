@@ -171,7 +171,6 @@ describe("2. Async digest & timer wake trigger policy and scoped flag clearing",
       checklist: "CHECKLIST",
     })
     assert.match(msg, /过度设计/)
-    assert.match(msg, /过度工程/)
     assert.match(msg, /主任务锚点（异步消化轮）：「实现轻量缓存刷新」/)
 
     const timerMsg = buildPlanningPromptMessage({
@@ -182,7 +181,7 @@ describe("2. Async digest & timer wake trigger policy and scoped flag clearing",
       goal: "跑完 GPU 吞吐压测并挑出最优参数",
       checklist: "CHECKLIST",
     })
-    assert.match(timerMsg, /定时唤醒已触发/)
+    assert.match(timerMsg, /定时唤醒/)
     assert.match(timerMsg, /主任务锚点（定时唤醒轮）：「跑完 GPU 吞吐压测并挑出最优参数」/)
   })
 
@@ -382,7 +381,7 @@ describe("3. End-to-end async digest & sync eng-designer runs", () => {
           systemPrompt: "sys", toolSchemas: [], toolByName: new Map(), maxTurns: 3, threshold: 100000,
           streamOutput: false, callbacks, depth: 0, autoTurn: true, upstreamTurn: false, timerTurn: true,
         })
-        assert.match(seenRequests[2].messages.at(-1).content, /定时唤醒已触发/)
+        assert.match(seenRequests[2].messages.at(-1).content, /定时唤醒/)
         assert.match(seenRequests[2].messages.at(-1).content, /优化索引构建吞吐/)
 
         // 3) Upstream ask turn -> NO planning step

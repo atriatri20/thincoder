@@ -98,10 +98,11 @@ async function runTurnLoopBody(agent, {
     : []
   agent._deliveredAsyncItems = []
   agent._deliveredAdvisorReviews = []
-  // 三档主会话（tiny/normal/engineering）一律生效，不再按 mode 特判；子代理 / plan 模式 / 上行问询轮
-  // 分别由 depth、agent.planMode、upstreamTurn 排除。曾经传过的 `mode` 实参已随特判拆除而删除（形参从未接收它）。
+  // 三档主会话（tiny/normal/engineering）与全部子代理一律生效，不再按 mode 特判；plan 模式 / 上行问询轮
+  // 分别由 agent.planMode、upstreamTurn 排除（子代理自 2026-12-03 批，台账 #142 起不再由 depth 排除）。
+  // 曾经传过的 `mode` 实参已随特判拆除而删除（形参从未接收它）。
   const planningCfg = resolvePlanningConfig(agent, {
-    depth, autoTurn, upstreamTurn, timerTurn,
+    autoTurn, upstreamTurn, timerTurn,
   })
   // 撞帽续跑段（`resume: true`）：`run-start.mjs` 在非续跑链起点才清 `agent._planningRunState`，
   // 续跑段直接沿用上一段已读/护栏/修改记忆，防止第 2 段失忆误报切片读码或重启图谱催读。
@@ -241,7 +242,7 @@ async function runTurnLoopBody(agent, {
     await injectTurnReminders(agent, { depth })
 
     // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：按触发节点插入 1 轮受控规划，
-    // 默认复用前缀缓存 + 不设 toolChoice:"none"，输出流向三端 Planning next moves 块并经 B 段注入下轮执行。
+    // 默认复用前缀缓存 + 不设 toolChoice:"none"，输出流向三端 Planning next moves 块（主会话）或子代理块（子代理：端侧先按 relay 前缀分流）并经 B 段注入下轮执行。
     const planTrigger = pickPlanningTrigger(planningState, planningCfg, { turn, input: initialUserInput })
     if (planTrigger) {
       await runPlanningStep(agent, {
@@ -505,6 +506,8 @@ async function runTurnLoopBody(agent, {
     // 有工具调用 ⇒ 有进展：goal 无进展计数归零（设计 = docs/core/design/GOAL.md §3「无进展」）。
     if (agent.goal?.status === "active") agent.goal.noProgressTurns = 0
 
+    // 注意：本条护栏与规划步的生效面**不同**——规划步自 2026-12-03 批（台账 #142）起对子代理生效，
+    // 而本条（搜索后确定性未读包，不占模型轮）仍只在 depth === 0 生效，两条不是同一条机制。
     const passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode
     if (planningCfg || passiveGraphGuard) {
       recordPlanningTurnOutcome(planningState, {

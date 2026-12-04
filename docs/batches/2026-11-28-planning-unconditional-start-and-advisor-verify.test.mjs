@@ -162,29 +162,29 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
     assert.equal(pickPlanningTrigger(state, { ...cfg, onAdvisor: false }, { turn: 2 }), "compaction")
   })
 
-  it("resolvePlanningConfig skips normal autoTurn, but enables advisorOnly mode when async advisor digest is delivered", () => {
+  it("resolvePlanningConfig admits normal autoTurn and async advisor digest alike (advisorOnly lock removed)", () => {
     const agent = { config: { agent: { mode: "normal", planningNextMoves: { enabled: true } } } }
 
-    const normalAuto = resolvePlanningConfig(agent, { depth: 0, autoTurn: true, hasAdvisorDelivery: false })
-    assert.equal(normalAuto, null)
+    const normalAuto = resolvePlanningConfig(agent, { autoTurn: true, hasAdvisorDelivery: false })
+    assert.ok(normalAuto)
+    assert.equal(normalAuto.enabled, true)
 
-    const advisorAuto = resolvePlanningConfig(agent, { depth: 0, autoTurn: true, hasAdvisorDelivery: true })
+    const advisorAuto = resolvePlanningConfig(agent, { autoTurn: true, hasAdvisorDelivery: true })
     assert.ok(advisorAuto)
     assert.equal(advisorAuto.enabled, true)
-    assert.equal(advisorAuto.advisorOnly, true)
 
     const state = createPlanningState({ advisorReviewTypes: ["code"] })
     assert.equal(pickPlanningTrigger(state, advisorAuto, { turn: 0, input: "" }), "advisor")
 
-    // After advisor verification runs, advisorOnly mode does not fire start or interval triggers
+    // After advisor verification runs its evidence is consumed；当轮不再重复触发 advisor
     state.advisorReviewTypes = []
-    state.turnsSincePlan = 5
-    assert.equal(pickPlanningTrigger(state, advisorAuto, { turn: 0, input: "something" }), null)
-    assert.equal(pickPlanningTrigger(state, advisorAuto, { turn: 3 }), null)
+    assert.equal(pickPlanningTrigger(state, advisorAuto, { turn: 0, input: "" }), null)
 
     // Respects explicit onAdvisor: false even on async advisor delivery
     const disabledAdvisorAgent = { config: { agent: { mode: "normal", planningNextMoves: { enabled: true, onAdvisor: false } } } }
-    assert.equal(resolvePlanningConfig(disabledAdvisorAgent, { depth: 0, autoTurn: true, hasAdvisorDelivery: true }), null)
+    const noAdvisor = resolvePlanningConfig(disabledAdvisorAgent, { autoTurn: true, hasAdvisorDelivery: true })
+    assert.ok(noAdvisor)
+    assert.equal(noAdvisor.onAdvisor, false)
   })
 
   it("buildPlanningPromptMessage warns against swallowing advisor findings whole and names design/code scope", () => {
@@ -196,8 +196,7 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
       checklist: "CHECKLIST",
     })
     assert.match(designPrompt, /文档\/设计评审/)
-    assert.match(designPrompt, /严禁囫囵吞枣/)
-    assert.match(designPrompt, /核实/)
+    assert.match(designPrompt, /逐条核实/)
     assert.match(designPrompt, /误判或越界/)
 
     const codePrompt = buildPlanningPromptMessage({
@@ -208,8 +207,7 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
       checklist: "CHECKLIST",
     })
     assert.match(codePrompt, /代码评审/)
-    assert.match(codePrompt, /严禁囫囵吞枣/)
-    assert.match(codePrompt, /核实/)
+    assert.match(codePrompt, /逐条核实/)
   })
 
   it("runPlanningStep emits dynamic scope label via onReasoning(phase:'planning') and clears advisorReviewTypes after running", async () => {
@@ -248,7 +246,7 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
         assert.equal(chunks[0].meta.trigger, "advisor")
         assert.equal(chunks[0].text, "**[文档/设计评审结论核实规划]**\n")
         assert.match(seenRequests[0].messages.at(-1).content, /文档\/设计评审/)
-        assert.match(seenRequests[0].messages.at(-1).content, /严禁囫囵吞枣/)
+        assert.match(seenRequests[0].messages.at(-1).content, /逐条核实/)
       },
     )
   })
@@ -304,7 +302,7 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
         assert.equal(seenRequests.length, 2)
         assert.deepEqual(planningHeaders, [{ trigger: "advisor", text: "**[代码评审结论核实规划]**" }])
         assert.match(seenRequests[0].messages.at(-1).content, /代码评审/)
-        assert.match(seenRequests[0].messages.at(-1).content, /严禁囫囵吞枣/)
+        assert.match(seenRequests[0].messages.at(-1).content, /逐条核实/)
         assert.equal(out, "已先核实代码现状再做处理。")
       },
     )
@@ -370,7 +368,7 @@ describe("2. Dedicated advisor review planning trigger & anti-rubber-stamping gu
           { trigger: "advisor", text: "**[代码评审结论核实规划]**" },
         ])
         assert.match(seenRequests[2].messages.at(-1).content, /代码评审/)
-        assert.match(seenRequests[2].messages.at(-1).content, /严禁囫囵吞枣/)
+        assert.match(seenRequests[2].messages.at(-1).content, /逐条核实/)
         assert.equal(out, "已核实完毕，完成回复。")
       },
     )

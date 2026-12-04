@@ -130,7 +130,7 @@ export function advanceTaskUpdateTurns(agent, { depth = 0, results = [] } = {}) 
 }
 
 /**
- * 流式过滤规划步正文中的 `<task_sync>...</task_sync>` 机器标签，避免原始 JSON 闪现到三端规划块。
+ * 流式过滤规划步正文中的 `<task_sync>...</task_sync>` 机器标签，避免原始 JSON 闪现到呈现面（主会话三端规划块 / 子代理块）。
  * 任意分片粒度（含单字符分片）均安全；未闭合尾部在 `flush()` 时丢弃。
  */
 export function createTaskSyncStreamFilter(emit) {

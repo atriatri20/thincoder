@@ -119,7 +119,27 @@ function expandPairedAuthoritativeDocs(db, seedDocs, byPath, isProc) {
     })
 }
 
-export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc) {
+/** 从已入图文件表里挑出**项目标准层**的档（`docRoot.standards` 声明的根前缀之下）。
+ *  纯函数：只读 `byPath` 与传入的根前缀表，不读 manifest、不碰盘、不查库。
+ *  为什么按前缀筛而不是靠 `doc-covers` 边：标准档讲的是通用方法论/术语/档位，几乎不点名具体源码路径，
+ *  因此**不会**产生指向本源码的 `doc-covers` 边 —— 靠边就永远带不出它们（这正是实测缺失的原因）。
+ *  为什么调用方传前缀而不是这里读声明：本档不 import `declaration.mjs`（它的静态闭包经 `memory/*` 达
+ *  `node:sqlite`），前缀由已经持有根信息的调用方解析后传入。 */
+export function standardsDocsOf(byPath, standardsRoots = []) {
+  const roots = (standardsRoots ?? []).map((r) => slash(r).replace(/\/$/, "")).filter(Boolean)
+  if (roots.length === 0) return []
+  const out = []
+  for (const f of byPath.values()) {
+    if (f.kind !== "doc") continue
+    const p = slash(f.path)
+    if (!roots.some((r) => p === r || p.startsWith(`${r}/`))) continue
+    out.push({ path: f.path, lines: f.lines ?? 0 })
+  }
+  out.sort((a, b) => a.path.localeCompare(b.path))
+  return out
+}
+
+export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, standardsDocs = []) {
   // 1. 所属需求与设计档（排除批档/过程档与 test/**/*.md 测试追踪矩阵）
   const docSeed = new Map()
   const addDocSeed = (p, score, reason, { isDirectCover = false } = {}) => {
@@ -248,7 +268,7 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc) 
     }
   }
 
-  // 构造给 Planning next moves 对账用的核心必读清单（仅收直接归属文档，不把 1 跳参考引用塞进强制必读）
+  // 构造给 Planning next moves 对账用的核心必读清单（仅收直接归属文档，不把 1 跳参考文档塞进强制必读）
   const readingPack = []
   const pushPack = (path, lines, role) => {
     if (!path || readingPack.some((x) => x.path === path)) return
@@ -257,6 +277,9 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc) 
   const strongDirectDocs = directDocs.filter((d) => !d.weak)
   const packDocs = strongDirectDocs.length > 0 ? strongDirectDocs.slice(0, 3) : directDocs.slice(0, 1)
   for (const d of packDocs) pushPack(d.path, d.lines, "doc")
+  // 项目标准层（`docRoot.standards`）：不是「某份档提到了本源码」才能进——它是这个项目自己的规范，
+  // 动这份源码前就该在视野里。清单由调用方按项目声明解析后传入（本档不碰 manifest / 不碰盘）。
+  for (const d of standardsDocs.slice(0, 3)) pushPack(d.path, d.lines, "standards")
   pushPack(target.path, target.lines, "target")
   for (const c of callers1.slice(0, 4)) pushPack(c.path, c.lines, "caller")
   for (const s of siblings.filter((x) => x.sameDir).slice(0, 3)) pushPack(s.path, s.lines, "sibling")
@@ -271,6 +294,9 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc) 
           ...truncNote(directDocsAll, docs.length, "所属文档尚有"),
         ]
       : ["  - （未检测到直接覆盖本文件的需求/设计档；建议用 doc_search 或 manifest 复核）"]),
+    ...(standardsDocs.length > 0
+      ? [`  - 项目标准层（` + "`docRoot.standards`" + `，动这份源码前先读）：${standardsDocs.slice(0, 3).map((d) => `${d.path}${d.lines ? ` (${d.lines} 行)` : ""}`).join("、")}${standardsDocs.length > 3 ? `（另有 ${standardsDocs.length - 3} 档未列出）` : ""}`]
+      : []),
     "",
     "2. 上游调用方（谁调用本文件）：",
     ...(callers1.length > 0

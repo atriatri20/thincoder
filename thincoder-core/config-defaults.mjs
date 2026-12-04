@@ -89,7 +89,7 @@ export const DEFAULTS = {
     injectDocs: true,
     injectProjectRules: true,
     injectMemories: true,
-    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（tiny/normal/engineering 三档主会话均生效，子代理与 plan 模式跳过）；
+    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（tiny/normal/engineering 三档主会话与全部子代理均生效；非 planMode、非子代理上行问询轮 upstreamTurn 时生效；2026-12-03 批，台账 #142）；
     // model / reasoningEffort 为空时复用当前会话 provider 与 KV 前缀缓存，可单独配强模型或更高思考力度。
     planningNextMoves: {
       enabled: true,
@@ -101,7 +101,6 @@ export const DEFAULTS = {
       errorThreshold: 2,
       onCompaction: true,
       onQueuedInput: true,
-      maxPerRun: 50,
       minCooldownTurns: 0,
       model: null,
       reasoningEffort: null,

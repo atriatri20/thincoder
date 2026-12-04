@@ -24,7 +24,7 @@
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, resolve, relative } from "node:path"
 
-import { buildCodeContextPack, buildDocContextPack } from "./doc-graph/context-pack.mjs"
+import { buildCodeContextPack, buildDocContextPack, standardsDocsOf } from "./doc-graph/context-pack.mjs"
 import { edgeLabel, fmtItem, formatAmbiguousNote, formatOtherCandidatesNote, pageNote, truncNote } from "./doc-graph/format.mjs"
 import { buildDocDistribution, formatDocDistribution, uniqueMigrationCandidate } from "./doc-graph/output-annotations.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
@@ -35,6 +35,21 @@ import { normKey, resolveTargetInDb } from "./doc-graph/target-resolve.mjs"
 export { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
+
+/** 解析 `absRoot` 项目声明的标准层根（根相对），筛出已入图的 standards 档。
+ *  `declaration.mjs` 的静态闭包经 `memory/*` 达 `node:sqlite`，故**动态** import（与 `store.mjs` 同一条 W8 契约②）。
+ *  取不到声明（无 manifest / 未声明 standards / 读失败）时返回 `[]` —— 很多仓没有这一层，静默即可，不是错误。 */
+async function standardsDocsForAsync(absRoot, byPath) {
+  try {
+    const { loadProjectDeclaration } = await import("./declaration.mjs")
+    const decl = loadProjectDeclaration(absRoot)
+    const roots = decl?.docRoot?.standards
+    if (!Array.isArray(roots) || roots.length === 0) return []
+    return standardsDocsOf(byPath, roots)
+  } catch {
+    return []
+  }
+}
 
 /** One external operation's per-root sync/db lease. Never shared across operations. */
 export function createGraphLease(syncGraphImpl = null) {
@@ -107,7 +122,7 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
     const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates } = resolved
     const pack = file.kind === "doc"
       ? buildDocContextPack(db, file, byPath, isProc)
-      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc)
+      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc, await standardsDocsForAsync(absRoot, byPath))
     const notes = []
     if (matchedHeading) notes.push(`> 命中章节：${matchedHeading.title} (L${matchedHeading.line})`)
     // 候选词命中必须自报身份：它答的是「哪份文档谈到这个词」，**不是**「符号定义在这里」。
@@ -529,7 +544,14 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
 
     if (merged.size === 0) return null
     const items = [...merged.values()]
-    const missingDocs = items.filter((x) => x.role === "doc").slice(0, 3)
+    // 标准层（role="standards"）与需求/设计档同归 `missingDocs`：对护栏消费者它们都是「动笔前该读的权威文档」，
+    // 分成两段只会让每个消费点各写一次合并逻辑（`graphMissingRows`、`getEditGraphNote`、规划步对账都一样）。
+    // 标准层给一格保底名额：它排在需求/设计档之后，若只按顺序 slice(0,3) 会被三份 design 全挤掉
+    // （实测本仓 planning-step.mjs 正是如此）—— 而它恰恰是「最容易整个被漏掉、又必须读」的一层。
+    const allDocs = items.filter((x) => x.role === "doc" || x.role === "standards")
+    const stdDocs = allDocs.filter((x) => x.role === "standards").slice(0, 1)
+    const restDocs = allDocs.filter((x) => !stdDocs.includes(x))
+    const missingDocs = [...restDocs.slice(0, Math.max(0, 3 - stdDocs.length)), ...stdDocs].slice(0, 3)
     const missingTargets = items.filter((x) => x.role === "target").slice(0, 2)
     const missingCallers = items.filter((x) => x.role === "caller").slice(0, 3)
     const missingSiblings = items.filter((x) => x.role === "sibling").slice(0, 2)

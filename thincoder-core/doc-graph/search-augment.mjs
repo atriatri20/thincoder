@@ -17,7 +17,8 @@
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep, win32 } from "node:path"
 
-import { buildCodeContextPack, buildDocContextPack } from "./context-pack.mjs"
+import { buildCodeContextPack, buildDocContextPack, standardsDocsOf } from "./context-pack.mjs"
+import { loadProjectDeclaration } from "../declaration.mjs"
 import { fileInboundWithRefs } from "./dir-signals.mjs"
 import { processDocPredicate } from "./process-docs.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./roots.mjs"
@@ -34,6 +35,20 @@ const REFS_SHOW = 3
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
 const absPath = (p, base) => resolve(isAbsolute(String(p)) ? String(p) : resolve(base, String(p)))
+
+/** `root` 项目的标准层档（`docRoot.standards` 声明根之下、已入图者），供 `context-pack` 纳入必读。
+ *  `declaration.mjs` 静态引本档已在 `node:sqlite` 闭包内（本档静态引 `store.mjs`），故可静态引；
+ *  取不到声明 / 未声明 standards / 读失败 ⇒ `[]`（很多仓没有这一层，静默即可）。 */
+function standardsDocsForRoot(root, byPath) {
+  try {
+    const decl = loadProjectDeclaration(root)
+    const roots = decl?.docRoot?.standards
+    if (!Array.isArray(roots) || roots.length === 0) return []
+    return standardsDocsOf(byPath, roots)
+  } catch {
+    return []
+  }
+}
 /** 文件身份不等于大小写不敏感的查询词：仅 Windows 默认折叠大小写。 */
 export const pathKey = (p, platform = process.platform) => {
   if (platform !== "win32") return posix.resolve(p)
@@ -183,7 +198,7 @@ function addPackCandidates(pack, add, anchor) {
   }
 }
 
-function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null) {
+function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null, standardsDocs = []) {
   // 与 repo_graph(context) 同一边界：多候选需要调用方精化，不能把排序前几名冒充相关知识。
   if (resolved.kind === "ambiguous") return
   if (resolved.kind !== "file" || !resolved.file) return
@@ -194,7 +209,7 @@ function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null
   expanded.add(file.path)
   const pack = file.kind === "doc"
     ? buildDocContextPack(db, file, resolved.byPath, isProc)
-    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc)
+    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc, standardsDocs)
   addPackCandidates(pack, add, anchor)
 }
 
@@ -228,6 +243,7 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
       rootHits.push(abs)
     }
     const byPath = new Map(db.prepare("SELECT path, kind, lines FROM files").all().map((f) => [f.path, f]))
+    const standardsDocs = standardsDocsForRoot(root, byPath)
     const directRecs = new Map()
     // 完整展开仍只走前三个命中档；直接权威文档、配对档与直接测试则覆盖全部命中档，且不按文档跨档去重。
     for (const abs of rootHits) {
@@ -264,11 +280,11 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
     for (const abs of rootHits.slice(0, MAX_ANCHORS_PER_ROOT)) {
       const rel = slash(relative(root, abs))
       const resolved = resolveTargetInDb(db, rel, isProc)
-      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs))
+      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs), standardsDocs)
     }
     for (const term of terms) {
       const resolved = resolveTargetInDb(db, term, isProc)
-      expandResolved(db, resolved, term, add, expanded, isProc, null)
+      expandResolved(db, resolved, term, add, expanded, isProc, null, standardsDocs)
     }
     const rowNotes = new Map()
     const docAnchors = []

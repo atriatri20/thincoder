@@ -181,6 +181,11 @@ export function stripEventTokensForCapture(text) {
  * - onToken 先剥伪造的 ⟦ev⟧ 哨兵（D7），再带前缀转发。
  * - onToolOutput 带**已加前缀**的 name 走父 onToolOutput（name 形如
  *   "coder#1/bash"，消费端剥前缀路由进对应区块；chunk 对象/裸串原样透传）。
+ * - onReasoning 带前缀转发并**透传第二参 `meta`**（2026-12-03 批，台账 #142）：规划步发的是
+ *   `onReasoning(chunk, { phase: "planning", trigger })`。此前第二参被丢弃；补齐后 meta 能到达端侧，
+ *   但**三端均先按 relay 前缀分流、再判 `phase`**（CLI `routeSubReasoning` / VSC `relaySubagentContentChunk`
+ *   / desktop `subChunkOf` 三元均在前），前缀命中时读 `meta` 那一支不执行 ⇒ **子代理的规划仍进它自己的
+ *   子代理块**的 thinking 格（与它自己的普通推理同一格），对块的分流无效果（见 AGENT-LOOP.md §7.3）。
  * - onUsage 不带前缀、原值上行：状态行计整会话总流量（TUI.md §4），usage 是载荷不是文本。
  *   父有则包，父没有就留 null。
  * 父回调缺省时不包装（headless 嵌入）。
@@ -195,7 +200,7 @@ export function wrapChildCallbacks(relayPrefix, parentCallbacks = {}) {
       ? mark((t) => parentCallbacks.onToken(relayPrefix + stripEventToken(String(t))))
       : null,
     onReasoning: parentCallbacks.onReasoning
-      ? mark((t) => parentCallbacks.onReasoning(relayPrefix + t))
+      ? mark((t, meta) => parentCallbacks.onReasoning(relayPrefix + t, meta))
       : null,
     onToolCall: parentCallbacks.onToolCall
       ? mark((name, args) => parentCallbacks.onToolCall(relayPrefix + name, args))
