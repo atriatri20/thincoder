@@ -30,7 +30,7 @@
 
 - 始终禁止递归 `step`，以及父会话专属控制/交互工具：`question`、`subagent`、`advisor`、`eng`、`plan`。
 - 禁止 `batch` 的生命周期写动作：`create`、`close`、`supersede`（保留只读与记录追加）。
-- 当 `readonly: true` 时，对一切 `!tool.readonly && !isReadonlyAction(name, args)` 的调用返回明确拒绝信息。
+- 当 `readonly: true` 时，对一切 `!tool.readonly && !isReadonlyAction(name, args)` 的调用返回明确拒绝信息。**`bash` 与 `execute` 一律被拦**：两者 `tool.readonly = false`，且 `isReadonlyAction` 名单里都没有它们的动作级分支 —— 故只读 step 内**无任何 shell/脚本通道**，也**不做命令级白名单**（命令组合、管道、一次性脚本写不完边界，白名单不可行）。可用的是本就只读的工具（`read`/`grep`/`glob`/`repo_graph`/`code_search`/`doc_search`）与自带动作级只读分类的工具（`git` 的 `log`/`diff`/`status`/`show`/`blame` 等、`memory search/list`、`settings get`、`manifest read`、`batch read/check`、`process list`）。**因此「需要跑命令/脚本的查探」是否派只读 step，必须在派单前由主 agent 判断** —— 要跑代码/脚本的活不派只读 step（自己做，或派 `readonly: false` 的 step，代价是串行 + 过写审批）。
 
 ### 2.3 悬空 `tool_calls` 以 `role: "tool"` 闭合，绝不追加 `role: "user"`
 主会话 `turn-loop.mjs` 在调用 `executeToolCalls` 前，已把当轮含 `tool_calls` 的 `assistant` 消息写入 `parent.history.at(-1).messages`。分叉克隆 `parent.history` 后，对这条悬空 `assistant` 消息中的每一个 `tool_call_id` 补齐对应的 `role: "tool"` 消息：
@@ -70,5 +70,5 @@
 
 1. **字节级前缀等价**：`assembleRequestMessages(forkAgent, { systemPrompt, toolsDeclared })` 的前 `N` 条消息（含主会话末尾 `assistant(tool_calls)`）与主会话逐字节完全一致，且 `headAt`/`turnAt` 未偏移。
 2. **上下文与持久化隔离**：分叉内新增消息绝不进入 `parent.history` 或 `parent._fullHistory`；文件修改足迹经 `mergeChildMutations` 完整回流。
-3. **护栏与装配边界**：嵌套 `step` 被拒；`readonly: true` 拦截写工具且被判为只读/并行；工程模式主代理仅装配只读变体 `stepReadTool` 且运行期拒绝写参；工程/普通子代理（`depth > 0`）均不装配 `step`。
+3. **护栏与装配边界**：嵌套 `step` 被拒；`readonly: true` 拦截写工具（含 `bash`/`execute` 全拦、无命令级白名单）且被判为只读/并行；工程模式主代理仅装配只读变体 `stepReadTool` 且运行期拒绝写参；工程/普通子代理（`depth > 0`）均不装配 `step`。
 4. **实测缓存命中**：在真实 DeepSeek 端点上，主会话累积数千 token 上下文后发起 `step`，分叉首轮实测 `prompt_cache_hit_tokens` 显著命中主会话前缀。
