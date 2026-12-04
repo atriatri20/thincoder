@@ -39,8 +39,10 @@ function turnHeadOf(kind, prev, index, hidden) {
 
 /** 错误横幅（「对齐第三批」项 9 · KD-37）：`.error-text`（文面经核 `md` —— 同文本面）+ [`details.error-details`
  *  （`techInfo` 在场才落 —— `summary` + `pre` 原生折叠）] + **重试钮**（在场判据 = 末 `user` 块在场 —— 诚实面，
- *  判据源 = 模型 `canRetry`；词键 `error.retry` —— 值同 VSC）；重试出口 = 重发末 `user` 块文本（经输入区既有
- *  直发径 —— 零新通道，句柄 = `handlers.onRetry`）。两态通则沿块族（handler 缺 ⇒ 钮 `disabled`）。 */
+  *  判据源 = 模型 `canRetry`；词键 `error.retry` —— 值同 VSC）；重试出口 = 重发末 `user` 块文本（经输入区既有
+ *  直发径 —— 零新通道，句柄 = `handlers.onRetry`）。**换模型钮（2026-11-30 用户要求）**：同在场判据，
+ *  开 `/model` 同一菜单（锚 = 本钮），选定后同样重发末 `user` 块（句柄 = `handlers.onSwitchModel`）。
+ *  两态通则沿块族（handler 缺 ⇒ 钮 `disabled`）。 */
 function errorNode(block, key, handlers, withLabel, canRetry) {
   const children = [...(withLabel ? [labelNode("assistant")] : [])]
   // 文面 = 桌面 md 容器类 `block-text`（核 md 产出样式面单源 = `renderer/core.css`）+ 核横幅类 `error-text`
@@ -55,6 +57,9 @@ function errorNode(block, key, handlers, withLabel, canRetry) {
   }
   if (canRetry === true) {
     children.push({ tag: "button", props: wire({ class: "error-retry-btn", "data-action": "chat:retry" }, handlers?.onRetry), children: [t("error.retry")] })
+    // 换模型钮（2026-11-30 用户要求）：开 `/model` 同一菜单（锚 = 本钮 —— 经 `event.currentTarget`），
+    // 选定后重发末 `user` 块（错误恢复的目的就是把这一回合跑完）。在场判据同重试钮（`canRetry`）。
+    children.push({ tag: "button", props: wire({ class: "error-switch-btn", "data-action": "chat:switch-model" }, handlers?.onSwitchModel), children: [t("error.switchModel")] })
   }
   return { tag: "div", props: { class: "block block-error", "data-block-id": key, "data-block-kind": "error" }, children }
 }
@@ -69,10 +74,35 @@ function reasoningDurationOf(block, next) {
   return Math.max(1, (end - start) / 1000) // 显示下限 1s（亚秒思考 ⇒ 0s 拗口 —— 取整前抬底）
 }
 
-/** 块节点（六型单序列）：文本族 = 核 Markdown 面（`textFace` —— 转义闸在核 · 原文另存 `[data-raw]`）；
+/** 接地读数行（Google 搜索接地批 · 单源 = `docs/desktop/design/IPC.md` §1 `ev:grounding` 行）：本回合模型发起过 Google
+ *  搜索的**一行读数**——格式**逐字** = `[web] <N> search(es) · <title1, title2, title3>[ +K]`（与 CLI `onGrounding` 同口径：
+ *  N = `queries.length`；N === 1 用 `search`；`queries` 空而 `sources` 非空 ⇒ N 位写 `grounded`；来源名取 `title || uri`、
+ *  最多三枚、余者折 ` +K`；无来源 ⇒ 该段连同 ` · ` 不出）。词面经 `t()`（`chat.grounding.*` 三键 —— 两语同键）；
+ *  `[web]` 标签与 ` · ` ∕ `, ` 分隔符 = 格式字面（两语同形，同 CLI 逐字）。行面沿用系统行族类名
+ *  （`.chat-help` ∥ `.help-group`——组行 dim；零新样式类）· 外壳仍为块节点（`data-block-kind="grounding"`）
+ *  ⇒ 居块序原位、随流滚动；运行期件（不落历史 ∥ 不落盘）。 */
+function groundingNode(block, key) {
+  const queries = Array.isArray(block?.queries) ? block.queries.length : 0
+  const sources = Array.isArray(block?.sources) ? block.sources : []
+  const names = sources.slice(0, 3).map((source) => source?.title || source?.uri || "").filter((name) => name !== "")
+  const more = sources.length > names.length ? ` +${sources.length - names.length}` : ""
+  const head = queries > 0
+    ? `${queries} ${t(queries === 1 ? "chat.grounding.search" : "chat.grounding.searches")}`
+    : t("chat.grounding.grounded")
+  const line = `[web] ${head}${names.length > 0 ? ` · ${names.join(", ")}${more}` : ""}`
+  return {
+    tag: "div",
+    props: { class: "block block-grounding", "data-block-id": key, "data-block-kind": "grounding", "data-grounding": "" },
+    children: [
+      { tag: "div", props: { class: "chat-help" }, children: [{ tag: "div", props: { class: "help-group" }, children: [line] }] },
+    ],
+  }
+}
+
+/** 块节点（六型单序列 + 接地读数行块）：文本族 = 核 Markdown 面（`textFace` —— 转义闸在核 · 原文另存 `[data-raw]`）；
  *  `reasoning` ⇒ 核推理块结构（`reasoningNode`，携耗时投影）；`tool` ⇒ 工具卡三行；`subagent` ⇒
- *  归档块壳（回显 = 核件元素，帧后补装）；`withLabel` = 说话人标签容器（用户块恒出 / 助手族回合首出 ——
- *  文本落笔归帧尾着装面；标签容器为块内子节点 —— 不入块序）。
+ *  归档块壳（回显 = 核件元素，帧后补装）；`grounding` ⇒ 接地读数行（系统行族类名 —— 非交互 dim 行）；
+ *  `withLabel` = 说话人标签容器（用户块恒出 / 助手族回合首出 —— 文本落笔归帧尾着装面；标签容器为块内子节点 —— 不入块序）。
  *  `next` = 后继块（**思考耗时右端点** —— 2026-10-04 增参；调用面三径皆携 `blocks[index + 1]`）。 */
 export function blockNode(block, index, hidden, handlers, prev, canRetry = false, next = undefined) {
   const kind = block?.kind
@@ -86,6 +116,7 @@ export function blockNode(block, index, hidden, handlers, prev, canRetry = false
     return node
   }
   if (kind === "subagent") return subagentNode(block, key, label)
+  if (kind === "grounding") return groundingNode(block, key)
   if (kind === "error") return errorNode(block, key, handlers, label, canRetry)
   // 用户块**图文**（2026-10-10 · 用户对照 ZCode「图文消息」提出）：指引行 `[Attached images: …]`
   // （核 `appendImagePointer` 尾附——模型读图用）在显示面**剥除**，路径交给缩略图条（`chat-images.mjs`

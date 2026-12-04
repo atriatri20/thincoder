@@ -6,9 +6,9 @@
  * 行形（单源 = `docs/desktop/design/PROJECT.md` §2 KD-66 ∥ `docs/desktop/design/UI.md` §1
  * 「本批注（设置面样式收正 · D37 · 2026-10-02）」项 2；值源 = VSC 实读
  * `updateProviderStatus`）：
- *  ① **两行卡**（`[data-provider]` 行根纵排）：**主行**（`.settings-row-main`）= 名 + 钥面（masked ∥ 未设词）+ 已声明上下文回显 +
- *     当前标 + 动作簇（修改 ∥ ✕ 删钥 ∥ **`Context…` 上下文 ∥ 校验 ∥ 移除名 —— 五件、序恒定 = 现盘序**）；**副行**（`.settings-row-sub`）
- *     = `baseURL`（2026-10-09 清除批：渠道条目不携模型——原 `模型 · baseURL` 两段式收为单段）+ 不可用标 + 行尾代理开关；**第三行**（条件）=
+ *  ① **两行卡**（`[data-provider]` 行根纵排）：**主行**（`.settings-row-main`）= 名 + 钥面（masked ∥ 未设词）+
+ *     当前标 + 动作簇（修改 ∥ ✕ 删钥 ∥ 校验 ∥ 移除名 —— 四件、序恒定 = 现盘序）；**副行**（`.settings-row-sub`）
+ *     = `baseURL`（2026-10-09 清除批：渠道条目不携模型——原 `模型 · baseURL` 两段式收为单段）+ 不可用标 + 行尾代理 ∥ 接地（仅 Google 格式）开关；**第三行**（条件）=
  *     不可用原因句（`!hostBusy` 时 —— S3 分档保持；锚 `[data-unavailable-reason]`）。
  *  ② **编辑态**（钥行编辑中，`deps.edit` = 本行名）= 主行换形：名 + 钥面 + 输入（伸缩）+ 存 ∥ 消；
  *     代理 ∥ 移除 ∥ 校验暂撤（取消即回 —— 沿既有 `providerRowNode` 换形；输入种子 = `deps.keyDraft`）。
@@ -21,16 +21,18 @@
  * `settings.addProvider`；原两形常显表单退场 ⇒ 添加入口 = `settings:addProvider` 开专用弹窗）；单表改供
  * **添加弹窗体**（`providerAddBody` —— 形状 ∥ 暂存值 ∥ 候选三源同住 `providers` 切片；`views/settings.mjs`
  * `providerAdd` 支消费）。
- * 纪律：零 DOM（描述符树）；文案一律经 `t()`；零 `node:` ∕ 零裸包 ∕ 零 `store.mjs` import；新增词键仅同域内增（轮六 2 键：`okShort` ∥ `failShort`；三端对齐批 1 键：`addProvider`；上下文写面批 6 键：`context*`——字面登记 = `renderer/i18n-settings.mjs`）。
- * **上下文写面批（2026-10-23 · 台账 #1739 · `PROVIDER.md` §6.15「写面」）**：渠道行增 `Context…` 钮 + 卡面上下文回显
- * （父裁：逐条 `模型: NK`；单条即 `NK`；无声明 ⇒ `未声明`——**不显示 `providerSpec().context`**：渠道粒度没有模型窗口）；
- * 弹窗体 = `providerContextBody`（渠道行已定 → 模型 → K 值；空值 = 清除）。候选源 = 渲染面既有
- * `settings.model.models` 切片（零新增请求——父裁 A）；该渠无候选 ⇒ 手填模型 ID（`contextNoCandidates` 词）。
+ * 纪律：零 DOM（描述符树）；文案一律经 `t()`；零 `node:` ∕ 零裸包 ∕ 零 `store.mjs` import；新增词键仅同域内增（轮六 2 键：`okShort` ∥ `failShort`；三端对齐批 1 键：`addProvider`；Google 搜索接地批 2 键：`groundingRow` ∥ `groundingRowTitle`——字面登记 = `renderer/i18n-settings.mjs`）。
+ * **2026-12-03：卡面上下文回显 ∥ `Context…` 钮 ∥ `providerContextBody` 弹窗体随 `modelContext` 撤出 provider 条目退场
+ * （用户裁定——模型窗口声明住设置层顶层 `config.modelContext`）。
+ * **本仓 fork 同批撤除**：副行尾「渠级上下文窗口」控件（`contextControls` ∥ `ctxEdit` ∥ `ctxDraft` ∥ `provider:setContext`）
+ * ——写的是已退役的渠道级 `providers[].context`（渠道条目不携模型 ⇒ 行面读数只能落默认规格），且其保存 ∕ 取消出口
+ * 引用了未定义变量（点击即抛）。按模型的窗口声明走 fork「模型」页覆写表（`model:spec` 三通道）。**
+ * **Google 搜索接地批（2026-12-01）**：Google 格式渠道行尾增「Google 搜索接地」复选（`groundingNode`——仅
+ * `row.format === "google"` 渲出；缺 handler ⇒ `disabled`，与 `proxyNode` 同形）；写面 = `provider:setGrounding`
+ * （`true` 写 ∥ `false` 删键；三端同判据，发送面单源 = 核 `google.mjs` `provider.grounding === true`）。
  */
 import { t } from "../i18n.mjs"
 import { wire } from "./chat-tool.mjs"
-// 常见档位下拉（K 单位 —— 单一来源同「编辑模型配置」弹窗；见 `renderer/context-tiers.mjs` 档头）。
-import { CONTEXT_K_TIERS, tierSelectNode } from "../context-tiers.mjs"
 
 /** 列表切片：缺 / 非数组 ⇒ 空表（零节点 —— 禁假数据）。 */
 const listOf = (value) => (Array.isArray(value) ? value : [])
@@ -73,11 +75,11 @@ function subLineWord(row) {
   return baseURL
 }
 
-/** 副行节点：串（省略中段）+ 不可用标 + 行尾代理开关（编辑态由调用面抽去代理件；三段皆空 ⇒ 零节点）。
+/** 副行节点：串（省略中段）+ 不可用标 + 行尾代理 ∥ 接地（仅 Google 格式）开关（编辑态由调用面抽去开关；三段皆空 ⇒ 零节点）。
  *  **S3 分档（#673 · 2026-09-29 —— 消）**：`failure === "hostBusy"` ⇒ 状态词「宿主繁忙」（≠ 渠道故障词）+
  *  **抑制渠道故障句**（载体为宿主忙，不得渲渠道故障文案 —— 载具 = `data-failure` 机检锚 + 词键分档；
  *  判据同 VSC `webview/settings-providers.js:189 ∕ :192`；单源 = `docs/vsc/design/SETTINGS.md` §2.12 展示面分档）。 */
-function subRowNode(row, handlers, editing, ctxEditing, deps) {
+function subRowNode(row, handlers, editing) {
   const unavailable = row?.available === false
   const hostBusy = unavailable && row?.failure === "hostBusy"
   const line = subLineWord(row)
@@ -87,8 +89,7 @@ function subRowNode(row, handlers, editing, ctxEditing, deps) {
     unavailable
       ? { tag: "span", props: { class: "settings-mark", "data-available": "false", "data-failure": failure }, children: [t(hostBusy ? "settings.reason.hostBusy" : "settings.reason.unavailable")] }
       : null,
-    ...(editing ? [] : contextControls(row, handlers, ctxEditing, deps)),
-    ...(editing || ctxEditing ? [] : [proxyNode(row, handlers)]),
+    ...(editing ? [] : [proxyNode(row, handlers), groundingNode(row, handlers)]),
   ]
   if (children.every((child) => child === null)) return null
   return { tag: "div", props: { class: "settings-row-sub" }, children }
@@ -103,27 +104,7 @@ function reasonNode(row) {
   return { tag: "span", props: { class: "settings-row-value", "data-unavailable-reason": "" }, children: [reason] }
 }
 
-/** 已声明展示串投影（**展示面**）：读主侧回执 `modelContextText`（已经核 `formatDeclaredContextK` 出词 —— 渲染面零拼串）；
- *  非法值条目不在展示表里（设计 §6.15「确认行 current 段回 Not declared」）。 */
-function declaredEntries(row) {
-  const table = row?.modelContextText
-  if (table === null || typeof table !== "object" || Array.isArray(table)) return []
-  return Object.entries(table).filter(([, text]) => typeof text === "string" && text !== "")
-}
-
-/** 卡面上下文回显（父裁 B）：逐条 `模型: NK`；单条即 `NK`；无声明 ⇒ 未声明词。
- *  **不读 `context` 解析值**（渠道条目无 `model` ⇒ 该值只能落 L5 默认——显示它 = 假读数）；
- *  展示串 = 主侧 `modelContextText`（核 `formatDeclaredContextK` 单源 —— 1024K 出 `1M`，渲染面不拼串）。 */
-function contextFaceNode(row) {
-  const entries = declaredEntries(row)
-  if (entries.length === 0) {
-    return { tag: "span", props: { class: "settings-mark", "data-model-context": "none" }, children: [t("settings.providers.contextNotDeclared")] }
-  }
-  const word = entries.length === 1 ? entries[0][1] : entries.map(([model, text]) => `${model}: ${text}`).join(" · ")
-  return { tag: "span", props: { class: "settings-mark", "data-model-context": "declared" }, children: [word] }
-}
-
-/** 渠级代理复选（S5）：`change-to-save`（值 ⇒ `onSetProxy(name, checked)`）；缺 handler ⇒ `disabled`（沿段内先例）。 */
+/** 渠道级代理复选（S5）：`change-to-save`（值 ⇒ `onSetProxy(name, checked)`）；缺 handler ⇒ `disabled`（沿段内先例）。 */
 function proxyNode(row, handlers) {
   const props = { type: "checkbox", class: "settings-field", "data-provider-proxy": "", checked: row.proxy === true ? true : undefined }
   if (typeof handlers?.onSetProxy === "function") props.onChange = (event) => handlers.onSetProxy(row.name, event?.target?.checked === true)
@@ -132,6 +113,22 @@ function proxyNode(row, handlers) {
     tag: "label",
     props: { class: "settings-field-label", title: t("settings.proxyRowTitle") },
     children: [{ tag: "input", props }, t("settings.proxyRow")],
+  }
+}
+
+/** 渠级接地复选（Google 搜索接地批）：仅 `format === "google"` 的渠道渲出（`google_search` 是 Gemini 服务端
+ *  内置工具，其它格式服务端没有该工具——判据与核发送面 `google.mjs` `provider.grounding === true` 同源）；
+ *  `change-to-save`（值 ⇒ `onSetGrounding(name, checked)`）；缺 handler ⇒ `disabled`（与 `proxyNode` 同形）。
+ *  三端同判据：CLI `setProviderGroundingFlow` ∥ VSC 行面复选框 ∥ 桌面本控件。 */
+function groundingNode(row, handlers) {
+  if (row?.format !== "google") return null
+  const props = { type: "checkbox", class: "settings-field", "data-provider-grounding": "", checked: row.grounding === true ? true : undefined }
+  if (typeof handlers?.onSetGrounding === "function") props.onChange = (event) => handlers.onSetGrounding(row.name, event?.target?.checked === true)
+  else props.disabled = true
+  return {
+    tag: "label",
+    props: { class: "settings-field-label", title: t("settings.groundingRowTitle") },
+    children: [{ tag: "input", props }, t("settings.groundingRow")],
   }
 }
 
@@ -161,72 +158,10 @@ function keyControls(row, handlers, editing, deps) {
   return controls
 }
 
-/** 渠级生效窗口读数（**K 单位** —— 渠级字段本即 K，显示与输入同单位；`Math.round(tokens/1024)` 与核
- *  `providerSpec` 的 ×1024 互逆 ⇒ 有覆写时显示值与用户键入值逐字相同）。`tokens` 缺 ∕ 非正 ⇒ `—`。 */
-function ctxKWord(tokens) {
-  return Number.isFinite(tokens) && tokens > 0 ? `${Math.round(tokens / 1024)}K` : "—"
-}
-
-/** 渠级生效窗口的**裸 K 数**（编辑态占位用 —— 输入框内不带 `K` 后缀，免用户照抄出非法值）。 */
-function ctxKNumber(tokens) {
-  return Number.isFinite(tokens) && tokens > 0 ? String(Math.round(tokens / 1024)) : null
-}
-
-/** 渠级上下文窗口控件（2026-10-10 · 模型参数能力批 —— CLI `setContextFlow` 桌面对位）：静止 = 紧凑按钮
- *  （`ctx 128K` = **生效值**；有渠道级覆写 ⇒ `data-override` 锚，CSS 染主题色）；编辑态 = K 输入 + 存 ∕ 消
- *  （输入空 = 清除覆写 ⇒ 回模型规格值）。输入携 `[data-draft]`（作用域 `ctx:<名>`）—— 沿钥行编辑态同款
- *  （#604 草稿保真 ∕ #615② 失败种子 ∕ #652 写成功失效）。
- *  初值两径：有覆写 ⇒ 预填该 K 值（改而不重敲）；无覆写 ⇒ **空值 + 占位 = 生效 K 数**（看得到当前吃什么值，
- *  且不因预填而静默造出一条覆写 —— 规格值非 K 整数倍，预填会失真）。
- *  缺 handler ⇒ `wire` 落 `disabled`（诚实非死控 —— 沿全档通则）。 */
-function contextControls(row, handlers, editing, deps) {
-  if (editing) {
-    const draft = deps?.ctxDraft ?? null
-    const seeded = draft !== null && draft.name === row.name && typeof draft.value === "string" ? draft.value : undefined
-    const overrideK = Number.isInteger(row?.context) && row.context > 0 ? String(row.context) : undefined
-    const save = typeof handlers?.onProviderCtxSave === "function" ? () => handlers.onProviderCtxSave(row.name) : undefined
-    const cancel = typeof handlers?.onProviderCtxCancel === "function" ? () => handlers.onProviderCtxCancel() : undefined
-    return [
-      { tag: "input", props: {
-        class: "settings-field settings-ctx-input", type: "text", inputmode: "numeric",
-        "data-provider-ctx-input": row.name, "data-draft": row.name, "data-draft-scope": `ctx:${row.name}`,
-        placeholder: ctxKNumber(row?.contextTokens) ?? t("settings.providers.contextPlaceholder"),
-        "aria-label": t("settings.providers.contextLabel"), value: seeded ?? overrideK,
-      } },
-      // 档位下拉（快填菜单 —— 恒为上方输入框的紧邻后继兄弟，出口族按此邻接解析；见 `renderer/context-tiers.mjs`）。
-      tierSelectNode({
-        tiers: CONTEXT_K_TIERS,
-        className: "settings-field settings-ctx-tier",
-        label: t("settings.providers.contextLabel"),
-        placeholder: t("settings.tiers.short"),
-        props: { onChange: handlers?.onPickTier },
-      }),
-      rowButton("settings:providerCtxSave", row.name, t("settings.save"), t("settings.save"), save),
-      rowButton("settings:providerCtxCancel", row.name, t("settings.cancel"), t("settings.cancel"), cancel),
-    ]
-  }
-  const edit = typeof handlers?.onProviderCtxEdit === "function" ? () => handlers.onProviderCtxEdit(row.name) : undefined
-  return [{
-    tag: "button",
-    props: wire({
-      class: "settings-row-action settings-ctx-btn",
-      type: "button",
-      "data-action": "settings:providerCtxEdit",
-      "data-name": row.name,
-      ...(Number.isInteger(row?.context) && row.context > 0 ? { "data-override": "" } : {}),
-      "aria-label": t("settings.providers.contextLabel"),
-      title: t("settings.providers.contextLabel"),
-    }, edit),
-    children: [`${t("settings.providers.contextShort")} ${ctxKWord(row?.contextTokens)}`],
-  }]
-}
-
 /** 渠道行（D37 两行卡）：主行 + 副行 + 条件第三行；编辑态 = 主行换形 [名 + 钥面 + 输入 + 存 ∥ 消]
- *  （代理 ∥ 移除 ∥ 校验暂撤 —— 取消即回；见档头 ②）。**2026-10-10**：副行尾增渠级上下文窗口控件
- *  （`ctxEdit` = 本行名 ⇒ 换输入形；钥编辑态中同撤 —— 一行一编辑态，防两输入并存）。 */
+ *  （代理 ∥ 移除 ∥ 校验暂撤 —— 取消即回；见档头 ②）。 */
 function providerRowNode(row, handlers, deps, verify = null) {
   const editing = typeof deps?.edit === "string" && deps.edit !== "" && deps.edit === row.name
-  const ctxEditing = typeof deps?.ctxEdit === "string" && deps.ctxEdit !== "" && deps.ctxEdit === row.name
   /** 本行校验态（轮六）：结果行名对上 ⇒ `"ok"` ∥ `"fail"`；否则 `null`（按钮原词）。 */
   const verifyState = verify !== null && verify.name === row.name && (verify.kind === "ok" || verify.kind === "fail") ? verify.kind : null
   const onRemove = typeof handlers?.onRemoveProvider === "function" ? () => handlers.onRemoveProvider(row.name) : undefined
@@ -239,7 +174,6 @@ function providerRowNode(row, handlers, deps, verify = null) {
     props: {
       class: "settings-row", "data-provider": row.name,
       "data-active": row.active === true ? "" : undefined, "data-edit": editing ? "" : undefined,
-      "data-ctx-edit": ctxEditing ? "" : undefined,
     },
     children: [
       {
@@ -248,24 +182,16 @@ function providerRowNode(row, handlers, deps, verify = null) {
         children: [
           { tag: "span", props: { class: "settings-row-name" }, children: [row.name] },
           keyFaceNode(row),
-          contextFaceNode(row),
           row.active === true ? { tag: "span", props: { class: "settings-mark", "data-active": "" }, children: [t("settings.providers.active")] } : null,
           ...keyControls(row, handlers, editing, deps),
-          ...(editing ? [] : [contextButton(row, handlers), deps.verifyControl(row.name, handlers, verifyState), remove]),
+          ...(editing ? [] : [deps.verifyControl(row.name, handlers, verifyState), remove]),
         ],
       },
-      subRowNode(row, handlers, editing, ctxEditing, deps),
+      subRowNode(row, handlers, editing),
       reasonNode(row),
       verifyState === null || editing ? null : verifyNode(verify, deps),
     ],
   }
-}
-
-/** 上下文入口钮（同一行动作簇；锚名 `settings:providerContextEdit`）——缺 handler ⇒ `wire` 落 `disabled`。 */
-function contextButton(row, handlers) {
-  const word = t("settings.providers.context")
-  const onEdit = typeof handlers?.onProviderContextEdit === "function" ? () => handlers.onProviderContextEdit(row.name) : undefined
-  return rowButton("settings:providerContextEdit", row.name, word, word, onEdit)
 }
 
 /** 拉取模型状态面（S2）：三态词 —— 探期 ∕ 探通（计数 = 候选数）∥ 探不通（`reason` 经 `deps.reasonWord`
@@ -307,68 +233,4 @@ export function providerAddBody(section, handlers, deps) {
     shape: section?.addShape, presets: section?.presets, formats: deps.formats,
     probe: probeFace(section?.probe ?? null, deps), draft: section?.draft ?? null,
   }, handlers)]
-}
-
-/** 上下文编辑弹窗体（`PROVIDER.md` §6.15「写面」同形：渠道行 → 模型 → K 值；空值 = 清除）。
- *  状态切片 = `providers.context`：`{ name, models, model, currentText, value, error }`（开径写；选中模型改写）。
- *  候选 = 渲染面既有 `settings.model.models` 切片（父裁 A：零新增请求）；该渠无候选 ⇒ 手填模型 ID。
- *  展示串 = 主侧回执 `modelContextText`（核 `formatDeclaredContextK` 单源）；非法值行 = `context.error` 按码分流。 */
-export function providerContextBody(section, handlers) {
-  const context = section?.context !== null && typeof section?.context === "object" ? section.context : null
-  if (context === null) return [] // 开径必先写切片；缺 ⇒ 零体（防御档 —— 禁假造）
-  const models = listOf(context.models).filter((id) => typeof id === "string" && id !== "")
-  const model = typeof context.model === "string" ? context.model : ""
-  const selectedModel = model !== "" ? model : models[0] ?? ""
-  const declared = declaredEntries(listOf(section?.rows).find((row) => row?.name === context.name) ?? null)
-  const declaredWord = declared.length === 0
-    ? t("settings.providers.contextNotDeclared")
-    : declared.map(([id, text]) => `${id}: ${text}`).join(" · ")
-  const current = typeof context.currentText === "string" && context.currentText !== ""
-    ? context.currentText
-    : t("settings.providers.contextNotDeclared")
-  const onModel = typeof handlers?.onProviderContextModel === "function"
-    ? (event) => handlers.onProviderContextModel(event?.target?.value)
-    : undefined
-  const modelField = models.length > 0
-    ? {
-      tag: "select",
-      props: { class: "settings-field", id: "provider-context-model", name: "model", "data-context-model": "", ...(onModel === undefined ? {} : { onChange: onModel }) },
-      children: models.map((id) => ({ tag: "option", props: id === selectedModel ? { value: id, selected: true } : { value: id }, children: [id] })),
-    }
-    : {
-      tag: "input",
-      props: { class: "settings-field", id: "provider-context-model", type: "text", name: "model", "data-context-model": "", value: model === "" ? undefined : model, placeholder: t("settings.providers.modelLabel") },
-    }
-  const onSave = typeof handlers?.onProviderContextSave === "function" ? handlers.onProviderContextSave : undefined
-  // 反馈行（单点分流）：非法值 → `contextInvalid`；未声明空提交 → `contextNothingToClear`（清除确认批 · 台账 #1739）。
-  const feedback = (() => {
-    const error = context.error
-    if (error === null || typeof error !== "object") return null
-    if (error.code === "invalid-value") {
-      return { tag: "div", props: { class: "settings-verify", "data-context-error": "invalid-value" }, children: [t("settings.providers.contextInvalid", { value: String(error.value ?? "") })] }
-    }
-    if (error.code === "nothing-to-clear") {
-      return { tag: "div", props: { class: "settings-row-value", "data-context-notice": "nothing-to-clear" }, children: [t("settings.providers.contextNothingToClear", { model: String(error.model ?? "") })] }
-    }
-    return null
-  })()
-  return [{
-    tag: "form",
-    props: { class: "settings-form", "data-context": String(context.name ?? "") },
-    children: [
-      { tag: "div", props: { class: "settings-row" }, children: [
-        { tag: "span", props: { class: "settings-row-name" }, children: [String(context.name ?? "")] },
-        { tag: "span", props: { class: "settings-row-value", "data-context-declared": "" }, children: [declaredWord] },
-      ] },
-      { tag: "label", props: { class: "settings-field-label", for: "provider-context-model" }, children: [t("settings.providers.modelLabel")] },
-      modelField,
-      models.length > 0
-        ? null
-        : { tag: "div", props: { class: "settings-row-value", "data-context-no-candidates": "" }, children: [t("settings.providers.contextNoCandidates")] },
-      { tag: "div", props: { class: "settings-row-value", "data-context-prompt": "" }, children: [t("settings.providers.contextPrompt", { provider: String(context.name ?? ""), model: selectedModel === "" ? "—" : selectedModel, current })] },
-      { tag: "input", props: { class: "settings-field", id: "provider-context-k", name: "k", type: "text", inputMode: "numeric", "aria-label": t("settings.providers.context"), value: typeof context.value === "string" && context.value !== "" ? context.value : undefined, placeholder: "128" } },
-      feedback,
-      { tag: "button", props: wire({ class: "settings-submit", type: "button", "data-action": "settings:providerContextSave" }, onSave), children: [t("settings.save")] },
-    ],
-  }]
 }

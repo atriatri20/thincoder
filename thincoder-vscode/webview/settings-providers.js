@@ -7,22 +7,6 @@ import { escHtml } from "./ui.js"
 import { t } from "./i18n.js"
 import { SS, PROVIDER_LABELS } from "./settings-state.js"
 import { keyRowEdit, flashSaved } from "./settings-widgets.js"
-import { openProviderContextDialog } from "./settings-provider-dialog.js"
-
-/** 行面上下文回显（`docs/core/design/PROVIDER.md` §6.15「读面载荷」· R31③-VSC 行面 ∥ R33）：读宿主下发的
- *  `modelContextText`（同键展示串——宿主经核 `formatDeclaredContextK` 出词，K→token 换算只在核一处）——
- *  逐条 `模型: <核出词>`；单条即 `<核出词>`；无声明 ⇒ `未声明` ∥ `Not declared`。
- *  为什么不在这里拼 K 串：声明 `1024` 时自拼出 `1024K`、核出 `1M`（R33 判缺陷写法一）；也不读
- *  `modelContext` 原值自算。为什么不读 `providerSpec().context`：渠道条目无 `model`（`config-io.mjs`
- *  `delete p.model`）⇒ 链的 L1 永不命中，该值最多走到 L2 旧键 ∥ L5 默认（写 128 会显 125K）。
- *  webview 零 `@thincoder/core` 引用 ⇒ 串由宿主下发，面板内不 import 核。 */
-function contextDeclaredText(s0) {
-  const table = s0?.modelContextText
-  const keys = table && typeof table === "object" && !Array.isArray(table) ? Object.keys(table) : []
-  if (keys.length === 0) return t("settings.providers.contextNotDeclared")
-  const pair = (k2) => `${escHtml(k2)}: ${escHtml(String(table[k2]))}`
-  return keys.length === 1 ? escHtml(String(table[keys[0]])) : keys.map(pair).join(" · ")
-}
 
 /** 密钥行静态态恢复（#1053）：现读 SS——取消径 ∥ 保存受理回执径共用（不重建面板：其余卡在编编辑存活）。 */
 function restoreKeyRow(row, name) {
@@ -56,10 +40,13 @@ export function installProviderHandlers() {
   }
 
   // Provider management (panel-internal, posts payloads to the extension host)
-  // 上下文编辑弹窗（R31③-VSC）：入口 = 渠道行动作簇 `Context…` 钮（弹窗体 = `settings-provider-dialog.js`）
-  window._openProviderContextDialog = openProviderContextDialog
   window._setProviderProxy = function(name, proxy) {
     window._vscode.postMessage({ type: "setProviderProxy", name, proxy })
+  }
+  // Google Search 接地旗（`providers[].grounding`——三端同判据、false 删键）：行面复选框仅
+  // `format === "google"` 渠道渲染（`google_search` 是 Gemini 服务端内置工具）。
+  window._setProviderGrounding = function(name, on) {
+    window._vscode.postMessage({ type: "setProviderGrounding", name, on })
   }
   // provider 行 ✕（删整条）：载体 = `data-name` + 卡级装配位绑定（卡 HTML 装配位；删整条时
   // 其 apiKey 原文随条目消失 —— 不可复得类，`SETTINGS.md` §2.10 入口册 #4）。消息名 / 载荷
@@ -76,22 +63,6 @@ export function onProviderKeySaved(name) {
   if (!row || !row.querySelector("input[type=password]")) return
   restoreKeyRow(row, name)
   flashSaved()
-}
-
-/** 上下文保存受理回执消费（host → webview `providerContextSaved`——成径先重推 `providerStatus` 再发本回执）：
- *  写径 ⇒ 行内就地显 `settings.providers.contextSaved`（4s 自散），模板 `<N>` = 宿主出词串 `kText`
- *  （模板不补 `K`——补了 `1M` 会出 `1MK`）；清除径（`kText === null`）⇒ 零提示
- *  （行面已随状态重绘转 `未声明`）。 */
-export function onProviderContextSaved({ name, model, kText } = {}) {
-  if (kText === null || kText === undefined) return
-  const row = document.getElementById("prov-" + name)
-  if (!row) return
-  const label = SS.providerStatus.labels?.[name] || PROVIDER_LABELS[name] || name
-  const hint = document.createElement("div")
-  hint.className = "prov-hint prov-context-saved"
-  hint.textContent = t("settings.providers.contextSaved", { provider: label, model, k: kText })
-  row.appendChild(hint)
-  setTimeout(() => hint.remove(), 4000)
 }
 
 /**
@@ -112,7 +83,6 @@ export function providersCardHtml() {
     // 类名 `prov-model` 沿旧（样式复用——内容 = baseURL）
     const sub = []
     if (s0.baseURL) sub.push(escHtml(s0.baseURL))
-    sub.push(`<span class="prov-context">${contextDeclaredText(s0)}</span>`)
     if (s0.available === false) sub.push(`<span class="prov-unavailable">${s0.failure === "hostBusy" ? t("settings.providerHostBusy") : t("settings.providerUnavailable")}</span>`)
     html += `<div class="prov-row" id="prov-${escHtml(name)}">
       <div class="prov-main" id="rowline-${escHtml(name)}">
@@ -121,13 +91,13 @@ export function providersCardHtml() {
         <span class="key-status ${configured ? "ok" : ""}">${configured ? escHtml(s0.masked) : t("settings.notConfigured")}</span>
         <span class="prov-actions">
           <button class="key-btn" onclick="window._editKey('${escHtml(name)}')">${configured ? t("settings.setKey") : t("settings.addKey")}</button>
-          <button class="key-btn ctx-btn" onclick="window._openProviderContextDialog('${escHtml(name)}')">${t("settings.providers.context")}</button>
           <button class="key-btn del-key" data-name="${escHtml(name)}" ${active ? "disabled" : ""} title="${t("settings.remove")}">✕</button>
         </span>
       </div>
       <div class="prov-sub">
         <span class="prov-model">${sub.join(" · ")}</span>
         <label class="switch" title="${t("settings.proxyRowTitle")}"><input type="checkbox" ${s0.proxy ? "checked" : ""} onchange="window._setProviderProxy('${escHtml(name)}', this.checked)"> ${t("settings.proxyRow")}</label>
+        ${s0.format === "google" ? `<label class="switch" title="${t("settings.groundingRowTitle")}"><input type="checkbox" ${s0.grounding ? "checked" : ""} onchange="window._setProviderGrounding('${escHtml(name)}', this.checked)"> ${t("settings.groundingRow")}</label>` : ""}
       </div>
       ${s0.available === false && s0.unavailableReason && s0.failure !== "hostBusy" ? `<div class="prov-hint">${escHtml(s0.unavailableReason)}</div>` : ""}
     </div>`

@@ -15,7 +15,7 @@ import { chat } from "./provider/index.mjs"
 import { buildCompressMessages } from "./compress-form.mjs"
 import { contextUsage, estimateTokens, keepTailSize, splitHistory, COMPACTION_SUMMARY_TOKEN_ESTIMATE, rebaseMeasured, tailBudgetTokens, tokenRatioOf } from "./token-window.mjs"
 // 写面单点（机器线按轮嵌套）：压缩只做结构编辑，消息怎么进线归 `context-push.mjs`；三段回注住 A 段格位。
-import { flattenHistory, flatIndexOf, positionOf, setInject } from "./context-push.mjs"
+import { flattenHistory, flatIndexOf, positionOf, setInject, turnBlockOf } from "./context-push.mjs"
 // 会话头块的两个单点（`CONTEXT-COMPACTION.md` §1.1「会话头块」）：写入方 = `pushSessionHeadBlock`，
 // 大纲正文 = `sessionOutlineOf`。压缩是本批的第二个刷新点——切走第一条真实用户消息所在轮之后重算一次，
 // 下一次装配就贴到压缩边界后的新锚点上。
@@ -25,7 +25,7 @@ import { syncPlanSlot } from "./agent-tools/plan.mjs"
 import { logEvent } from "./log.mjs"
 // 压缩后回注的工作状态块（§6.1「工作状态的找回」）：块怎么生成住 `compaction-work-state.mjs`；
 // 本档只负责「注在哪」——三段回注的唯一落点是下面的 `reinjectAfterCompaction`。
-import { workStateBlock } from "./compaction-work-state.mjs"
+import { collectWorkStateHintPaths, workStateBlock } from "./compaction-work-state.mjs"
 import { pruneStaleToolOutputs, shrinkOversized } from "./context-degrade.mjs"
 // 固定开销越线判据的另一半（#2398）：`limit` 单源 = `policyBudget`（有效窗口——与守卫面同一个数）。
 import { policyBudget } from "./config.mjs"
@@ -96,7 +96,7 @@ const focusBlock = (focus, anchor) =>
 function anchorText(agent) {
   const lines = []
   const g = agent?.goal
-  if (g?.objective) lines.push(`- goal [${g.status}] ${g.objective}${g.criteria ? ` — done when: ${g.criteria}` : ""}`)
+  if (g?.condition) lines.push(`- goal [${g.status}] ${g.condition}`)
   for (const t of agent?.tasks ?? []) lines.push(`- [${t.status}] ${t.title}`)
   return lines.length > 0 ? lines.join("\n") : null
 }
@@ -111,8 +111,12 @@ function anchorText(agent) {
  * @param {string|null} workState — 已生成的工作状态块；`null` = 台账面读失败 ⇒ 整块不出现
  */
 function reinjectAfterCompaction(agent, workState) {
-  setInject(agent, "tasks", agent.tasks.length > 0
-    ? `${TASK_REINJECT_PREFIX}\n${agent.tasks.map((t) => `- [${t.status}] ${t.title}`).join("\n")}\nContinue from where you left off.]`
+  // `tasks` 按同档既有约定读（`agent/turn-projection.mjs` 的 `buildTurnRecord` 同形）：缺字段的 agent 就是
+  // 没有任务表，列表的空值是 `[]`——这不是「读失败」，也不是把失败的门变成成功（`tasks` 不是业务门）。
+  // 直接读 `.length` 会让一个缺字段的 agent 在切完线之后抛，而那一步的错会被读成「摘要失败」（见 `applyCompression`）。
+  const tasks = Array.isArray(agent.tasks) ? agent.tasks : []
+  setInject(agent, "tasks", tasks.length > 0
+    ? `${TASK_REINJECT_PREFIX}\n${tasks.map((t) => `- [${t.status}] ${t.title}`).join("\n")}\nContinue from where you left off.]`
     : null)
   syncPlanSlot(agent)
   setInject(agent, "work-state", workState)
@@ -191,7 +195,14 @@ export function applyCompression(agent, headEnd, tailStart, compactionSummary, w
   agent.history = cutTurns(before, from, to)
   setInject(agent, "compaction-summary", compactionSummary)
   // 三段回注（任务表 → plan 提醒 → 工作状态块）：顺序与落点在 `reinjectAfterCompaction` 一处。
-  reinjectAfterCompaction(agent, workState)
+  // 与下面头块同一条纪律：它是压缩后的注入写入，不是压缩本体——它抛了只记一行日志。线已经切完，
+  // 此刻把错抛出去会被 `compressIfNeeded` 读成「摘要失败」，再走一遍 `compressFallback`：第二次切同一条线，
+  // 并把刚写好的摘要换成降级文本（实测形态 = 第二次切时 `_usageAt` 还停在切前的线上 ⇒ `flatIndexOf: invalid msg …`）。
+  try {
+    reinjectAfterCompaction(agent, workState)
+  } catch (err) {
+    logEvent("compaction:reinject-skip", { reason: err?.message ?? String(err) })
+  }
   // 会话头块（§1.1「会话头块」）：切完元素、`compaction-summary` 格也已写好——第一条真实用户消息所在轮
   // 刚被切走，重算重存一次，下一次装配就贴到压缩边界后的新锚点上（不叠加第二处：整段替换）。
   // 它是可选注入的写入，不是压缩本体：它抛了只记一行日志——不让一次头块写入失败把一次已成功的压缩
@@ -219,6 +230,25 @@ export function applyCompression(agent, headEnd, tailStart, compactionSummary, w
 function postCompactionTotal(agent, usage, middle) {
   const ratio = tokenRatioOf(agent)
   return Math.round((usage.history - estimateTokens(middle) + COMPACTION_SUMMARY_TOKEN_ESTIMATE + (usage.fixed - usage.compactionSummary)) * ratio)
+}
+
+/**
+ * 压缩切分选点（保留窗优先、容量硬边界兜底）：
+ * 1. 先按 `protectFrom`（`keepToolTurns` 保留窗起点）切分，保留窗未超载时完整保护最近 N 轮工具过程；
+ * 2. 若保留窗本身吃掉全部中段（如 `history.length === keep` 导致 `protectFrom === 0` → `split === null`），
+ *    或只压保留窗之前仍压不回 `threshold`（`post > threshold`），说明保留窗自身已撑爆压缩线；
+ *    此时放宽 `protectFrom = flat.length`，按 `keepTail` + `tailBudget` 切分，避免保留窗锁死压缩导致爆窗。
+ */
+function selectCompactionSplit(agent, flat, keepTail, tailBudget, usage, threshold) {
+  const protectFrom = protectFromOf(agent, flat)
+  const split = splitHistory(flat, keepTail, tailBudget, protectFrom)
+  if (protectFrom >= flat.length) return split
+  const blockedByRetention = !split
+    || postCompactionTotal(agent, usage, flat.slice(split.headEnd, split.tailStart)) > threshold
+  if (!blockedByRetention) return split
+  const relaxed = splitHistory(flat, keepTail, tailBudget, flat.length)
+  if (!split) return relaxed
+  return relaxed && relaxed.tailStart > split.tailStart ? relaxed : split
 }
 
 /**
@@ -255,7 +285,7 @@ function postCompactionTotal(agent, usage, middle) {
 export async function compressIfNeeded(agent, threshold, callbacks, extras, signal) {
   // `extras` 必填、无缺省（§2.3 的同一纪律）：本函数的每一次读数与每一条门都按 `fixed` 算，
   // 缺这一段即 system ∥ tools 两段记 0——读数偏低而看起来正常。缺参在 `contextUsage` 那里抛出并点名。
-  // 窗口 = 有效窗口（恒等于模型窗口，§2.1）——守卫、尾预算、固定开销判据都从它派生。
+  // 窗口 = 有效窗口（= min(模型窗口, 档位上限)，§2.1）——守卫、尾预算、固定开销判据都从它派生。
   const ratio = tokenRatioOf(agent)
   // 单源（§6.16.4）：total 与 stats 面同一函数（既有内联式改调 contextUsage，判定语义零改）。
   // ① 阈值早退（force 跳过）
@@ -263,23 +293,24 @@ export async function compressIfNeeded(agent, threshold, callbacks, extras, sign
   if (!extras.force && usage.total <= threshold) return false
   // ② 固定开销单独越线（#2398 · §5）：history 归零后 `total` 仍等于固定开销 ⇒ 压缩无解。强压面也不放行
   // （压一次白付一次摘要请求，压完仍抛同一个错）。判据是 `fixedFloor > limit`（有效窗口的装填上限）。
-  // `budgetOf` 把 `reserve` 封在 `window − threshold` 以下 ⇒ `limit ≥ threshold`，这道门与压缩线同源同面，
+  // `budgetOf` 把 `reserve` 封在半窗（`floor(window ÷ 2)`）以下 ⇒ `limit ≥ threshold`，这道门与压缩线同源同面，
   // 不再「先于压缩线开火」。算式的唯一实现是 `window-policy.mjs` 的 `compactLineOf`，这里不重写第二份。
-  if (usage.fixedFloor > policyBudget(agent.provider).limit) return false
+  if (usage.fixedFloor > policyBudget(agent.provider, undefined, undefined, agent.config).limit) return false
   // ③ prune 一次 → 基线按 §3.1 重定（在 prune 内部）→ 重测
   if (pruneStaleToolOutputs(agent).pruned > 0) usage = contextUsage(agent, extras)
   // ④ 未 force 且重测后已够 ⇒ 停：prune 换来的线下，不必再付一次摘要请求
   if (!extras.force && usage.total <= threshold) return false
   const tokens = usage.total
 
-  // 切点在拍平视图上算（配对修复与 `suffixTokens` 都在拍平序），保护尾由位置换算一次（§1.2）。
+  // 切点在拍平视图上算（配对修复与 `suffixTokens` 都在拍平序），保留窗优先、超载时放宽避免锁死压缩。
   const flat = flattenHistory(agent.history)
-  const keepTail = keepTailSize(agent.provider, flat.length)
-  const split = splitHistory(flat, keepTail, tailBudgetTokens(agent.provider, usage.fixed - usage.compactionSummary, ratio), protectFromOf(agent, flat))
+  const keepTail = keepTailSize(agent.provider, flat.length, agent.config)
+  const tailBudget = tailBudgetTokens(agent.provider, usage.fixed - usage.compactionSummary, ratio, threshold, agent.config)
+  const split = selectCompactionSplit(agent, flat, keepTail, tailBudget, usage, threshold)
   if (!split) {
     // History is too short (≤KEEP_HEAD+keepTail+1 messages) to find a middle section, but tokens exceed threshold — typically a single giant message
-    // (large paste / huge injection). When summarization has no room, degrade to deterministic shrinking to ensure context always reduces
-    return shrinkOversized(agent)
+    // (large paste / huge injection). When summarization has no room even after relaxing retention, degrade to deterministic shrinking to ensure context always reduces
+    return shrinkOversized(agent, undefined, { ignoreRetention: true })
   }
 
   const middle = flat.slice(split.headEnd, split.tailStart)
@@ -290,7 +321,12 @@ export async function compressIfNeeded(agent, threshold, callbacks, extras, sign
 
   // 工作状态块（§6.1「消费者表」）：计算点绑在可达性门之后、摘要请求之前——没压缩的回合零 I/O，
   // 一次压缩只读一次盘、开一次库。第 ⑥ 步转 `compressFallback` 复用这个值，不重读；它不抛（降级给 `null`）。
-  const workState = await workStateBlock({ cwd: agent.cwd, boundary: agent.cwd })
+  // 多项目父工作区下透传本会话触达路径 `hintPaths`，在 `boundary` 内定位活跃子仓根，避免误跳 `no-project-root`。
+  const workState = await workStateBlock({
+    cwd: agent.cwd,
+    boundary: agent.cwd,
+    hintPaths: collectWorkStateHintPaths(agent, flat),
+  })
   // 会话头块的依赖大纲同在这一刻重建（与 workState 同一处 I/O 面：压缩之后才付这份成本）。
   const outline = await sessionOutlineOf(agent)
 
@@ -298,7 +334,9 @@ export async function compressIfNeeded(agent, threshold, callbacks, extras, sign
   // array) + the previous summary right after system (§6.2) + the middle's verbatim messages + one tail instruction. 首现即复用回合所建前缀 ⟺ 带 tools 声明（无 tool_choice）
   // 且 `reasoning_effort` 与回合侧同值——v2 探针复测：8 格 84–98%（读数详表见批次档 §5）；不带 tools / 带 tool_choice:"none" / effort 异值 ⇒ 首现 0%（自建项复跑例外）；无 extras.tools ⇒ 不发 tools。
   // ⚠️ **不带 `tool_choice`**（设计 §6.14 备选② · 预注册判定规则「S3 <0.9 且 S4 ≥0.9 ⇒ 采纳 v2 减 tool_choice」启用——实测该参数使服务端丢弃 tools 区 ⇒ 首现命中 0%）。
-  // ⚠️ v3（父侧 2026-09-18 裁定）：**随带与回合请求同源的 `reasoning_effort`**——下行不再覆盖 `agent.provider.reasoningEffort`（回合调用 `chat(agent.provider, …)` 同字段；
+  // ⚠️ v3（父侧 2026-09-18 裁定）：**随带与回合请求同源的 `reasoning_effort`**——下行不再覆盖会话设置
+  //（回合调用 `chat(agent.provider, { modelParams: agent.modelParams })` 同源；2026-12-03 批：模型语义参数
+  // 搬下 provider 克隆，改经 `opts.modelParams` 携带——本处克隆只改 `thinking` 一处，其余逐位继承会话设置）。
   // 不硬编码、未配置 ⇒ 缺省同修前。实证：deepseek 同值 95.69% / 异值首现 0%；族差/窗差：百炼 qwen 另有 `enable_thinking` 派生差、autoThink 的 turn 0 有改写窗口——登记见批次档 §5 上抛）。
   // Silent by design (D11): no onToken/onReasoning — the compaction process must not stream to the frontend.
   // signal propagates user cancellation (Ctrl+C) to the in-flight summary call.
@@ -322,8 +360,9 @@ export async function compressIfNeeded(agent, threshold, callbacks, extras, sign
     agent._compactCheckpoint?.compactionSummary ?? null,
     agent.provider?.name,
     spec,
-    isThinkingRequest({ ...agent.provider, thinking: null }, spec),
+    isThinkingRequest({ ...(agent.modelParams ?? {}), thinking: null }, spec),
     Array.isArray(extras?.tools) && extras.tools.length > 0,
+    { sessionHead: agent._sessionHead, retained: agent._retained, turnBlock: turnBlockOf(agent) },
   )
   if (extras.focus) {
     const last = messages.at(-1)
@@ -333,10 +372,15 @@ export async function compressIfNeeded(agent, threshold, callbacks, extras, sign
   let summarized = false
   let summaryError = null
   try {
-    const summary = await chat({ ...agent.provider, thinking: null }, {
+    const summary = await chat({ ...agent.provider }, {
       messages,
       tools: extras?.tools,
       signal,
+      // 会话设置（模型窗口声明 ∥ 档位上限）随调用传——2026-12-03 批：不再拷到 provider 克隆上。
+      settings: agent.config,
+      // 压缩下行的模型语义参数（2026-12-03 批，台账 #133）：逐位继承会话设置，仅强制 `thinking: null`
+      //（族别 off 标记；effort 族由载荷门补发 `reasoning_effort:"none"`）——不再是 provider 克隆上的字段。
+      modelParams: { ...(agent.modelParams ?? {}), thinking: null },
       // TRACES.md §6.1 D-TR4：轨迹元数据增补——kind=compress（上下文构建面——agent 元数据透出；
       // depth 经 extras.traceDepth——agent.mjs 主作用域传入——compress 调用点补齐）
       logCtx: {
@@ -391,8 +435,9 @@ export function compressFallback(agent, workState, outline) {
   // 本函数没有 extras 形参（调用点只有同档的 `compressIfNeeded`），非对话面就取本回合暂存那一份。
   const usage = contextUsage(agent, agent?._ctxBasis?.overhead ?? {})
   const flat = flattenHistory(agent.history)
-  const keepTail = keepTailSize(agent.provider, flat.length)
-  const split = splitHistory(flat, keepTail, tailBudgetTokens(agent.provider, usage.fixed - usage.compactionSummary, ratio), protectFromOf(agent, flat))
+  const keepTail = keepTailSize(agent.provider, flat.length, agent.config)
+  const tailBudget = tailBudgetTokens(agent.provider, usage.fixed - usage.compactionSummary, ratio, usage.threshold, agent.config)
+  const split = selectCompactionSplit(agent, flat, keepTail, tailBudget, usage, usage.threshold)
   if (!split) return false
   const tailMessages = flat.length - split.tailStart
   const discardedMessages = split.tailStart - split.headEnd

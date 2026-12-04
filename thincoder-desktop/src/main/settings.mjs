@@ -6,9 +6,7 @@
  * `settings-values.mjs`，本档同名 re-export**）；
  * **R2 增 `indexStatus()`**（`index:status` 回执 —— 索引状态读数装配：计数转口 `index-status.mjs`
  * 〔核只读出口〕+ `hasEmbedder` 配置面判据）；**R7 增 `modelsFace()`**（consult ∕ advisor 行面读数
- * —— 随 `settings:agent` 回执出）；**#880 增 `carryoverDefaultModel()`**（会话选定写回单点 —— 用户显式
- * 选定 ⇒ `defaultModel` 同拍写回；判据单源 = `docs/core/design/SESSION.md` §6.21 判据句 6，触发支 =
- * `agent-host.mjs` `setPrefs`）。
+ * —— 随 `settings:agent` 回执出）。
  * **R7 拆出两族处理体**（先拆后改 —— 300 行层拆分）：env 族（proxy ∕ shell 读写 + TestProxy 转口）
  * = `settings-env.mjs`；tools 族（embedding ∕ websearch key 读写）= `settings-tools.mjs`。
  *
@@ -24,7 +22,7 @@
  *   `{ id, effortEnum, thinkOff }` 两判据直取核**导出面**（`specForModel` / `thinkOffPath`）——
  *   端侧零解析模型名、零族别表副本。
  */
-import { loadConfig } from "@thincoder/core/config.mjs"
+import { DEFAULTS, loadConfig } from "@thincoder/core/config.mjs"
 import { _configPath, resolveProviders, writeConfigAtomic } from "@thincoder/core/config-io.mjs"
 import { SUPPORTED_LOCALES, normalizeLocale, projectDictionary } from "@thincoder/core/i18n.mjs"
 import { channelUnavailableMessage, probeChannelModels } from "@thincoder/core/provider/list-models.mjs"
@@ -35,7 +33,7 @@ import { thinkOffPath, applyAdvisorEffort } from "@thincoder/core/think-off.mjs"
 import { _checkKnownKeyValue } from "@thincoder/core/agent-tools/settings.mjs"
 // 计数值配置键的取值域谓词（单源 = 核 `window-policy.mjs` ∥ `CONTEXT-COMPACTION.md` §1 三端通道表）：
 // renderer 是浏览器环境、零直连核模块，判定因此落在本写径——不在这里另写一份规则。
-import { nonNegativeIntValue } from "@thincoder/core/window-policy.mjs"
+import { nonNegativeIntValue, positiveIntValue, resolveCompactThreshold } from "@thincoder/core/window-policy.mjs"
 import { readIndexCounts } from "./index-status.mjs"
 // 值面 ∕ 遮罩族（R7 先拆后改拆出 —— 导出面零改：本档同名 re-export）。
 import { SLOT_AUTHORITY_PATHS, agentFields, deleteKeyPath, isConfigured, setKeyPath } from "./settings-values.mjs"
@@ -47,6 +45,9 @@ export { MASK, isConfigured, maskKey } from "./settings-values.mjs"
  *  （0 ∥ 留空 = 按窗口派生）、`agent.keepToolTurns` = 保留窗宽（0 ∥ 留空 = 全部轮次保留）。
  *  集合本身不是判据——判据只有核 `nonNegativeIntValue` 一份；这里只说「哪些路径归那条规则」。 */
 const COUNT_VALUE_PATHS = new Set(["agent.compactThreshold", "agent.keepToolTurns"])
+
+/** 正整值域路径（同一条写法）：规划步 `intervalTurns` 只收正整数。读面回缺省，写面拒非法值。 */
+const POSITIVE_INT_PATHS = new Set(["agent.planningNextMoves.intervalTurns"])
 
 /**
  * `config:write(payload)` ⇒ `{ ok, reason:null, locale, dict, configured }` ∥ `{ ok:false, reason }`。
@@ -233,33 +234,6 @@ function probeDefaultModelWrite(value) {
 }
 
 /**
- * 会话选定写回单点（**#880** · 台账 #880 —— 判据句 6 单源 = `docs/core/design/SESSION.md` §6.21；
- * 端侧契约 = `docs/desktop/design/IPC.md` §2「会话级偏好注」项 8）：用户显式选定（会话级模型面**实变** ——
- * 门住触发支 `agent-host.mjs` `setPrefs`）⇒ 写 `config.defaultModel = "<provider>:<model>"`（复合形单源
- * = 核 `parseModelRef` 首冒号分割语义 —— model 含冒号族（`ollama:llama3:70b`）往返不破）。四事：
- * ① **复合等值 ⇒ 零写**（选定串与 `defaultModel` 现值同串——防盘面抖动 ∥ 探针空转；现值取 `loadConfig()`
- * 归一读——与 `settings:agent` 同径）；② 写面 = 核 `writeConfigAtomic`（端侧零自写盘——沿设置面同款
- * 执行体）+ **写后探一次**（S3 同律——复用 `probeDefaultModelWrite`，fire-and-forget 零阻断）；
- * ③ 写成功 ⇒ 回携 `providerState`（写后核读——**第四刷新点**；键缺席 ⇒ 渲染面零写）；
- * ④ 失败（畸形档 ∥ 写错误 ⇒ `mtime-conflict` 等）**不抛**：回 `{ ok:false, reason }` —— 调用方（触发支）
- * 记错不反扑（回执仍 `ok:true`——本会话已生效）。
- * 返回形：`{ ok:true, providerState }`（写入发生）∥ `{ ok:true }`（复合等值零写——无 `providerState` 键）
- * ∥ `{ ok:false, reason }`。
- */
-export function carryoverDefaultModel(provider, model) {
-  const composite = `${provider}:${model}`
-  try {
-    if (loadConfig().defaultModel === composite) return { ok: true } // 复合等值 ⇒ 零写（探针随零）
-    const w = writeConfigAtomic(_configPath(), (disk) => { disk.defaultModel = composite })
-    if (!w.ok) return { ok: false, reason: w.reason }
-    probeDefaultModelWrite(composite)
-    return { ok: true, providerState: providerStateOf(loadConfig()) }
-  } catch (error) {
-    return { ok: false, reason: error?.message ?? String(error) }
-  }
-}
-
-/**
  * `settings:agent(payload)`：读 `{}` ⇒ `{ ok, fields, models }`；写 `{ patch:{ "<点分路径>": value } }` ⇒
  * `{ ok, reason, fields, models }`
  * （**写后回读**；`models` = consult ∕ advisor 行面 —— R7 增：段读面随写同拍刷）。
@@ -299,8 +273,22 @@ export function settingsAgent(payload) {
   for (const [path, value] of entries) {
     // 两个计数值键的取值域 = 核谓词（§1 三端通道表 ∥ §2.2）：非法值 ⇒ 回执点名该键与规则、零写盘。
     // 提示：`value === null` 是**显式清除**（删键、回缺省语义，既有写链约定），与「谓词给 null」不是一回事。
-    if (COUNT_VALUE_PATHS.has(path) && value !== null && nonNegativeIntValue(value) === null) {
-      return { ok: false, reason: `${path} must be a non-negative integer`, fields: agentFields(config), models: modelsFace(config) }
+    if (COUNT_VALUE_PATHS.has(path) && value !== null) {
+      if (nonNegativeIntValue(value) === null) {
+        return { ok: false, reason: `${path} must be a non-negative integer`, fields: agentFields(config), models: modelsFace(config) }
+      }
+      // ⑥（CONTEXT-COMPACTION.md §2.2）：显式压缩线高过当前输入上限 ⇒ 拒写并点名上限。
+      // 那条线永远不会触发（请求先撞 limit）——写下去等于把压缩关掉。判据 = 核 `resolveCompactThreshold`。
+      if (path === "agent.compactThreshold") {
+         const over = resolveCompactThreshold(nonNegativeIntValue(value), config.provider, config).overLimit
+        if (over) {
+          return { ok: false, reason: `${path} must be at most ${over.limit} (the input limit for the current window — a line above it never triggers)`, fields: agentFields(config), models: modelsFace(config) }
+        }
+      }
+    }
+    // 规划步节拍：正整数。判据直接引用核谓词 `positiveIntValue`（与 /config 编辑面、装载期同一条），端侧不另立类型副本。
+    if (POSITIVE_INT_PATHS.has(path) && value !== null && positiveIntValue(value) === null) {
+      return { ok: false, reason: `${path} must be a positive integer`, fields: agentFields(config), models: modelsFace(config) }
     }
     try {
       _checkKnownKeyValue(path, value)
@@ -309,6 +297,13 @@ export function settingsAgent(payload) {
     }
   }
   const w = writeConfigAtomic(_configPath(), (disk) => {
+    // 规划步 `false` 简写播种（CONFIG.md §5.7；评审 R1 🔴）：`setKeyPath` 遇布尔父段会顶成 `{}`，`enabled` 标记随之丢掉、回装后归回缺省「开」。前值是 `false` 时先展开为整对象，标记随写回保住。
+    if (entries.some(([path]) => path.startsWith("agent.planningNextMoves")) && disk.agent && typeof disk.agent === "object" && typeof disk.agent.planningNextMoves === "boolean") {
+      const wasOff = disk.agent.planningNextMoves === false
+      const seed = { ...DEFAULTS.agent.planningNextMoves }
+      if (wasOff) seed.enabled = false
+      disk.agent.planningNextMoves = seed
+    }
     for (const [path, value] of entries) {
       if (path === ADVISOR_EFFORT_PATH) continue // S11：三态写（helper 单源）后置——先落同批其余路径
       if (value === null) deleteKeyPath(disk, path) // 显式清除 ⇒ 删键（W3 写链：patch 表清除面）

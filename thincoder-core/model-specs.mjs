@@ -9,6 +9,8 @@
 
 import { listedContextTokens, manualContextK, warnContextOnce } from "./model-context.mjs"
 import { logEvent } from "./log.mjs"
+// 值告警的唯一出口（`CONFIG.md` §2.4）：stderr 不是终端时静默。
+import { warnConfig } from "./config-warn.mjs"
 
 /**
  * Known model capability spec table (prefix match within the model's last "/"-segment, longer first).
@@ -22,7 +24,7 @@ import { logEvent } from "./log.mjs"
  * multimodal:        whether multimodal (image/vision input supported)
  * thinkApi:          thinking API type: "type"=thinking.type field / "effort"=reasoning_effort field
  * thinkEnabledValue: when thinkApi is "type", the value used to enable thinking (default "enabled"; MiniMax uses "adaptive")
- * thinkAlwaysOn:     server-enforced thinking (true = always on — no off path; single source = MODEL-SPECS.md §16.3)
+  * thinkAlwaysOn:     server-enforced thinking (true = always on — no off path; single source = MODEL-SPECS.md §4)
  * reasoningEcho:     reasoning_content cross-turn echo strategy: "required"=must echo (error if missing) / "optional"=echo optional (default: don't echo)
  * reasoningEffortEnum: valid reasoning_effort enum values (if undeclared, no validation — passed through as-is)
  * tempRange:         valid temperature range [min, max] (if undeclared, no clamping)
@@ -133,10 +135,17 @@ const MODEL_SPECS = [
   // reasoningEcho undeclared (cross-turn echo unverified — R-4). The server also takes audio, this
   // repo's call path sends images only ⇒ multimodal below = image intake (no `modalities` field, §2.7).
   ["qwen3.8-omni-flash",{ context: 1_000_000, maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], tempRange: [0, 2] }],
-  // 27b: context 262_144 = doc/web statement, the native value (1M is YaRN extrapolation, local
-  // deploy only); partialMode / thinkApi / tempRange same-family carry-over; reasoningEcho
+  // 27b: **基础（原生）规格**——context 262_144 ∥ maxOutput 32_768。口径 = 用户 2026-12-03 裁定（原话四条）：
+  // 「模型规格要按基础规格！」·「不能按扩展后的！」·「应该是32K输出，256K上下文」·
+  // 「你按在线服务的写，用在其他场景比如私有部署时就会错」。
+  // 原生 262,144 有一手面：`max_position_embeddings` = 262,144，多源同述「原生支持 262,144，通过 YaRN 可扩展至约 1M」
+  // （官方在线服务页 `https://help.aliyun.com/zh/model-studio/qwen3-8-27b` 的「上下文长度 1000000 / 最大输出长度 131072」是**服务口径**，按上述规矩不采用）。
+  // `32_768` = **用户裁定值**（本行**无独立一手源**——如实标级，不冒充官方口径）。
+  // 旧注（2026-12-03 前）写 context 262_144 = "the native value (1M is YaRN extrapolation, local deploy only)"
+  // 口径本就正确，本次把同一条规矩写清楚。
+  // partialMode / thinkApi / tempRange same-family carry-over; reasoningEcho
   // undeclared (cross-turn echo unverified — R-4).
-  ["qwen3.8-27b",       { context: 262_144,   maxOutput: 131_072, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], tempRange: [0, 2] }],
+  ["qwen3.8-27b",       { context: 262_144,   maxOutput: 32_768,  thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh", "max"], tempRange: [0, 2] }],
   // No generic "qwen" fallback row: unlisted qwen names deliberately resolve to DEFAULT_SPEC
   // (256K / 32K, no vision) — per-name disposition in docs/core/design/MODEL-SPECS.md §3.
   // Do not re-add a blanket prefix row (silent inheritance is how missing rows stayed invisible).
@@ -151,8 +160,12 @@ const MODEL_SPECS = [
   ["qwen3.6-flash",     { context: 1_000_000, maxOutput: 65_536, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh"], tempRange: [0, 2] }],
   // qwen3.6-plus：同形行（共享证据块见 flash 行上）——校验级 maxOutput / 六档枚举、官方口径 context、族沿用机制位。
   ["qwen3.6-plus",      { context: 1_000_000, maxOutput: 65_536, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh"], tempRange: [0, 2] }],
-  // qwen3.6-27b：同形行——校验级 maxOutput / 六档枚举、官方口径 context（未探边）、族沿用机制位。
-  ["qwen3.6-27b",        { context: 1_000_000, maxOutput: 65_536, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh"], tempRange: [0, 2] }],
+  // qwen3.6-27b：校验级 maxOutput / 六档枚举、族沿用机制位。**context 262_144**（2026-12-03 收正——
+  // 原写 1_000_000 是错的）：官方模型信息页原文「上下文长度 262144 · 最大输入长度 260096 ·
+  // 最大输入长度（思考模式下）258048」，`https://help.aliyun.com/zh/model-studio/qwen3-6-27b`
+  // （页内更新日 2026-10-10，2026-12-03 实读）。同族 flash ∥ plus ∥ 35b-a3b 各自官方页均为 1M——
+  // 27B Dense 与其余档的窗口本来就不同，故本行不跟族值。
+  ["qwen3.6-27b",        { context: 262_144,   maxOutput: 65_536, thinking: true, partialMode: true, multimodal: true,  thinkApi: "effort", reasoningEffortEnum: ["none", "minimal", "low", "medium", "high", "xhigh"], tempRange: [0, 2] }],
   // qwen3.5-27b（2026-09-24 bench 名单批）：context 262_144 = **官方口径（定价页分档佐证——[128K, 256K) 档在售；规格页未逐名核）**；
   // maxOutput / 机制位 = **族沿用 qwen3.6-27b 行**；枚举 / 视觉面 = **未探**（不声明）。
   ["qwen3.5-27b",        { context: 262_144, maxOutput: 65_536, thinking: true, partialMode: true,  thinkApi: "effort", tempRange: [0, 2] }],
@@ -208,19 +221,33 @@ const MODEL_SPECS = [
   // （多源网络转述级，本机无该渠道——行值 + 行注即标级）；thinking「always-on adaptive」= 弱源读数 ⇒ 零口径不落字段（§14.3）。
   ["claude-fable-5.1",  { context: 1_000_000, maxOutput: 128_000 }],
   // Gemini series (Google)
+  // off 面（2026-12-01 批 google-thinking-off-form）：「有无 off 路径」与 wire 形态一律单源 `think-off.mjs`
+  // 的 `thinkOffPath` / `googleThinkingOff`。这三行**未**声明 `thinkAlwaysOn`，也未取到 `thinkingBudget:0` 的
+  // 读数（`gemini-2.5-pro` ∥ `gemini-3-pro` 在 2026-12-01 当期 key 下 404——不可达；`thinkingLevel:"none"`
+  // 则一律 400）⇒ off 面 = **未探**，待可达时重测（现下它们会发 `thinkingBudget:0`）。
   ["gemini-3-pro",      { context: 1_000_000, maxOutput: 64_000,  thinking: true, multimodal: true, format: "google", noUsageStream: true }],
   ["gemini-2.5-pro",    { context: 2_000_000, maxOutput: 64_000,  thinking: true, multimodal: true, format: "google", noUsageStream: true }],
   ["gemini-2.5-flash",  { context: 1_000_000, maxOutput: 64_000,  thinking: true, multimodal: true, format: "google", noUsageStream: true }],
   // gemini-3.1-pro（2026-09-25 批 §14.2 #2-6 · §1.7.1 父侧交付）：**尺寸行**——context 1_048_576 / maxOutput 65_536（多源
   // 网络转述级，本机无该渠道——行值 + 行注即标级）；thinking「有·计入输出预算」= 弱源读数 ⇒ 零口径不落字段（§14.3）。
+  // off 面 = **未探**（2026-12-01当期 key 下该模型 404）；`thinkingLevel:"none"` 在它上面同为 400。
   ["gemini-3.1-pro",    { context: 1_048_576, maxOutput: 65_536 }],
-  // gemini-3.8-flash ∥ gemini-3.7-flash（2026-10-10 批 §18 · 台账 #1198）：官方逐档规格页实核（as-of 2026-10-10）——
-  // 尺寸位（官方口径）：context 1_048_576 ∥ maxOutput 65_536；入 = 文/图/音/视、出 = 文（本表 multimodal = 图像面，§2.7——
-  // 音/视仅行注承载）；思考恒开（thinking_level 受理 LOW/MEDIUM/HIGH、无关闭档；显式 MINIMAL ⇒ API 校验错——官方逐档页注）
-  // ⇒ thinking + thinkAlwaysOn = 官方口径（§16.3 机制位）；机制位其余不声明（google 传输面实读——§18.3）。
-  // GA 2026-09-02（3.8）∥ 2026-08-13（3.7）；3.7 退役 2027-01-28（日程注）。
-  ["gemini-3.8-flash",  { context: 1_048_576, maxOutput: 65_536, thinking: true, thinkAlwaysOn: true, multimodal: true }],
-  ["gemini-3.7-flash",  { context: 1_048_576, maxOutput: 65_536, thinking: true, thinkAlwaysOn: true, multimodal: true }],
+   // gemini-3.8-flash ∥ gemini-3.7-flash（2026-10-10 批 §18 · 台账 #1198）：官方逐档规格页实核（as-of 2026-10-10）——
+   // 尺寸位（官方口径）：context 1_048_576 ∥ maxOutput 65_536；入 = 文/图/音/视、出 = 文（本表 multimodal = 图像面，§2.7——
+   // 音/视仅行注承载）；思考恒开（thinking_level 受理 LOW/MEDIUM/HIGH、无关闭档；显式 MINIMAL ⇒ API 校验错——官方逐档页注）
+   // ⇒ thinking + thinkAlwaysOn = 官方口径（§16.3 机制位）；机制位其余不声明（google 传输面实读——§18.3）。
+   // **2026-12-01 实测补齐**（真实上游 ∥ 经代理 ∥ gemini-3.8-flash）：`thinkingLevel:"none"` ⇒ 400 INVALID_ARGUMENT
+   // （枚举无 none）、`"low"`/`"high"` ⇒ 200、`"minimal"` ⇒ 400「not supported for this model」；
+   // `thinkingBudget:0` ⇒ 200 但**不关闭**（缺省 158 thought token，budget:0 仍 34；开 includeThoughts 还回思考正文）
+   // ⇒ thinkAlwaysOn 为真，且 off 形一律不发（wire 形态单源 = `think-off.mjs` 的 `googleThinkingOff`；
+   // 「能否对用户宣称 OFF」不归它——归 `thinkOffPath`，单源 `MODEL-SPECS.md` §4）。
+   // GA 2026-09-02（3.8）∥ 2026-08-13（3.7）；3.7 退役 2027-01-28（日程注）。
+   ["gemini-3.8-flash",  { context: 1_048_576, maxOutput: 65_536, thinking: true, thinkAlwaysOn: true, multimodal: true }],
+   ["gemini-3.7-flash",  { context: 1_048_576, maxOutput: 65_536, thinking: true, thinkAlwaysOn: true, multimodal: true }],
+   // gemini-4-neon（2026-12-01 批 · google-thinking-off-form）：尺寸位 = **实测**（`GET /v1beta/models/gemini-4-neon`
+   // 原文 `inputTokenLimit: 1048576` ∥ `outputTokenLimit: 65536`，同日同渠道）；thinking ∥ thinkAlwaysOn = **族沿用**
+   // 3.8-flash 行（同传输面、同 off 形判据）；multimodal = **族沿用** 3.8-flash 行（图像面实测在该行，本行未单独探）。
+   ["gemini-4-neon",     { context: 1_048_576, maxOutput: 65_536, thinking: true, thinkAlwaysOn: true, multimodal: true }],
   // Tencent Hunyuan (TokenHub — 聚合网关 `https://tokenhub.tencentmaas.com/v1`；批 2026-09-20-channel-onboarding)
   // hy3：thinking / thinkApi / effort 枚举 = **本渠道实测**——裸请求 reasoning_content 在场（tok=16），
   // `reasoning_effort:"none"` 即消失（实测唯一有效 off 路径）。枚举 = 七值**受理级探针**（七值全 200 受理；
@@ -274,14 +301,19 @@ const SORTED_SPECS = [...MODEL_SPECS].sort((a, b) => b[0].length - a[0].length)
 /** Single table lookup shared by specForModel / specMatch — prefix match (case-insensitive) on the
  *  model's LAST "/"-segment only (末段唯一 · PROVIDER.md §6.9). The full name is NOT scanned first:
  *  `glm-5.3/zzz` takes `zzz` and misses (the old full-name-first scan mis-hit `glm-5.3`).
+ * 模型名匹配 = **末段唯一** ∪ **冒号边界**（fork 并集 · 2026-10-24）：末段切分的边界集 = "/" ∪ ":"——
+ * realm 前缀（`cn:` ∕ `global:` ∕ `workbuddy:`）是命名空间非模型名段（`cn:deepseek-v4-flash` ⇒ `deepseek-v4-flash`
+ * 命中内置行）；上游「末段唯一」的误命中守卫（`glm-5.3/zzz` ⇒ `zzz` 未命中）语义保持。
+ * （本并集曾在 0.11.3∕0.11.4 合并重拼时被上游纯斜杠版覆盖丢失——0.12.1 合并批复原；锁面 =
+ * `thincoder-core/test/model-specs.test.mjs`「L1 · 冒号 ∕ 斜杠 ∕ 多段前缀剥离命中内置表」。）
  *  Returns null on a miss (DEFAULT_SPEC is the caller-side fallback and is deliberately NOT
  *  returned here — `matched` needs the miss itself).
  *  非串 model（外端脏载 / 手工档）归一等价空串 ⇒ 未命中 ⇒ 调用侧 DEFAULT_SPEC（#638 查表全性：
  *  下游无类型门——`.toLowerCase` 只认串，非串归一后本函数恒 total，同 providerSpec 文档句）。 */
 function lookupSpec(model) {
   const m = (typeof model === "string" ? model : "").toLowerCase()
-  const slash = m.lastIndexOf("/")
-  const bare = slash >= 0 ? m.slice(slash + 1) : m   // 末段唯一；单段名 = 自身
+  const cut = Math.max(m.lastIndexOf("/"), m.lastIndexOf(":"))
+  const bare = cut >= 0 ? m.slice(cut + 1) : m   // 末段唯一；单段名 = 自身
   if (!bare) return null                             // 末段为空 ⇒ 未命中（空串不做前缀匹配）
   for (const [prefix, spec] of SORTED_SPECS) {
     if (bare.startsWith(prefix.toLowerCase())) return spec
@@ -419,7 +451,7 @@ function warnUnknownModel(model) {
   const m = (typeof model === "string" ? model : "").toLowerCase()
   if (m && !warnedModels.has(m)) {
     warnedModels.add(m)
-    console.warn(`[config] model "${model}" not found in MODEL_SPECS — using default spec (256K context, 32K output). Add a "modelOverrides" entry to ~/.thincoder/config.json (desktop: 设置 → 模型参数; CLI: /model → Model parameters) to set the real context window and reasoning levels.`)
+    warnConfig(`[config] model "${model}" not found in MODEL_SPECS — using default spec (256K context; output falls back to a quarter of the model window). Add a "modelOverrides" entry to ~/.thincoder/config.json (desktop: 设置 → 模型参数; CLI: /model → Model parameters) to set the real context window and reasoning levels.`)
   }
 }
 
@@ -447,7 +479,7 @@ export function formatContextK(tokens) {
   return `${Math.round(tokens / 1024)}K`
 }
 
-/** 人工声明上下文的展示串，**收 K**（`modelContext` ∥ 旧键 `context` 的存储单位）：`128` ⇒ `128K`、
+/** 人工声明上下文的展示串，**收 K**（`config.modelContext` 的存储单位）：`128` ⇒ `128K`、
  *  `1024` ⇒ `1M`。K→token 的展示换算**只此一处**（内部转 token 再交给 `formatContextK`）——三端读面
  *  把已声明原值直接交进来，不自己换算、不自己拼 K 串（PROVIDER.md §6.15「读面回显」· R31④）。
  *  前提：`k` 是先过 `positiveInt` 的正整数（与读链同一谓词）——非法值本函数不复判。 */
@@ -507,106 +539,86 @@ export function effortDefaultFor(model) {
 }
 
 /**
- * providerSpec(provider) — spec with a provider-level context override (PROVIDER.md §15, 2026-09-02).
+ * providerSpec(provider) — spec with the context resolution chain (PROVIDER.md §6.15).
+ * `providerSpecResolution` = the single traversal; `providerSpec` = `resolution.spec`.
  *
- * providers[].context is configured in K units (128 = 128K = 131072 tokens) and overrides the
- * MODEL_SPECS value for THIS provider only — the same model can have different real context
- * windows on different endpoints (official vs local deployment). The ×1024 conversion happens
- * HERE and nowhere else.
- *
- * Returns a COPY ({ ...spec, context }) — the shared spec object from the SORTED_SPECS lookup
- * must never be mutated, or the override would leak across providers (T-C1).
- *
- * Validation is defensive (pure function): absent/invalid context falls back to the plain spec
- * (config.mjs loadConfig already warns + strips invalid values; this guard covers direct callers
- * and keeps the function total). specForModel stays a config-free lookup (table + registered
- * modelOverrides) — callers without a provider keep using it.
- *
- * 生效序（低 → 高）：DEFAULT_SPEC < MODEL_SPECS 命中 < `modelOverrides`（模型级）< `providers[].context`
- * （渠道级最具体——本函数）。同一模型在不同端点的真实窗口差异由渠道级承载。
- */
-
-/**
- * providerSpec(provider) — spec with the context resolution chain (PROVIDER.md §6.15, 2026-10-23
- * 五级链). `providerSpecResolution` = the single traversal; `providerSpec` = `resolution.spec`.
- *
- * Chain (first available wins) — 单位差只在这里乘一次，且**解析乘点**全仓唯一（本函数内 L1 ∥ L2 共用；
+ * Chain (first available wins) — 单位差只在这里乘一次，且**解析乘点**全仓唯一（本函数内 L1；
  * 展示面的另一次在 `formatDeclaredContextK`，不回写解析值）：
- *   L1 `providers[].modelContext[模型]`（人工声明，K）       → ×1024
- *   L2 `providers[].context`（旧键，K；仅未被 L1 点名的模型） → ×1024（同一乘点）
- *   L3 `/models` 自报（三字段任一，token）                   → 不乘
- *   L4 `MODEL_SPECS` 静态表（token）                          → 不乘
- *   L5 `DEFAULT_SPEC`（256K，token）                          → 不乘
+ *   L1 `config.modelContext[模型]`（人工声明，K）→ ×1024
+ *   L1.5 fork `modelOverrides[模型].context`（覆写，token）→ 不乘（fork 增层——见下）
+ *   L2 `/models` 自报（三字段任一，token）            → 不乘
+ *   L3 `MODEL_SPECS` 静态表（token）                  → 不乘
+ *   L4 `DEFAULT_SPEC`（256K，token）                  → 不乘
  *
- * L2 位于 L3 之上：旧键也是人工声明（2026-10-23 17:30 裁定「人工声明 > 列表」），只是粒度不对、
- * 单位事故出过两次；`modelContext` 点名的模型一律走 L1，L2 不参与。L2 实际被用到时告警一次
- * （provider 名去重——装载期告警会在 L1 已完全覆盖时误报）。
+ * 旧键 `providers[].context`（渠道级 K 覆盖）已于 2026-11-29 退役（用户裁定）：它不再是本链的一层，
+ * 代码里不留读取面。仍写在配置文件里的该键静默忽略——要声明窗口请用 `config.modelContext`。
  *
- * 量级守卫（R32）：L1 ∥ L2 的 K 值换算后 > 静态表 ×4（表无行时 = 4 × 256K）⇒ 照用 + 告警一次，
- * 不截断、不拒写——与 L3 的 4× 守卫对称。守卫住在核里：值可能来自手改 JSON（不经任何界面），
+ * 量级守卫（R32）：L1 的 K 值换算后 > 静态表 ×4（表无行时 = 4 × 256K）⇒ 照用 + 告警一次，
+ * 不截断、不拒写——与 L2 的 4× 守卫对称。守卫住在核里：值可能来自手改 JSON（不经任何界面），
  * 端上守不到；手改 ∥ CLI ∥ VSC ∥ 桌面四条来源在这里同判。
  *
- * 同步纯函数、零 IO：L3 读 `model-context.mjs` 的模块级只读缓存（写面在 listModels 成功拉取时），
+* 同步纯函数、零 IO：L2 读 `model-context.mjs` 的模块级只读缓存（写面在 listModels 成功拉取时），
  * 未命中即落下一层——providerSpec 在请求热路径上（每请求算预算），async 等于把 IO 塞进请求路径。
  *
- * Returns a COPY ({ ...spec, context }) when L1 / L2 / L3 supplies the window — the shared spec
+ * Returns a COPY ({ ...spec, context }) when L1 / L2 supplies the window — the shared spec
  * object from SORTED_SPECS ∥ DEFAULT_SPEC must never be mutated, or the override would leak across
- * providers (T-C1). No L1-L3 value ⇒ the shared spec object itself (zero-copy hot path). `maxOutput`
- * 与其余能力位仍取静态表 ∥ DEFAULT_SPEC：本表是 `maxOutput` 的**兜底本体**，自报值不覆盖它。
- * **输出上限另有自报面**：`/models` 的 `max_output_tokens ∥ max_completion_tokens` 经 `listedOutputTokens`
- * 进 `outputReserve` 的 reported 档，排在本表 `maxOutput` 之前（`PROVIDER.md` §6.15）。两条链不互相覆盖：
- * 一条给「模型族的能力上限」，一条给「这个端能接受多少」。
+ * providers (T-C1). No L1-L2 value ⇒ the shared spec object itself (zero-copy hot path).
+ * `maxOutput` 仍取静态表 ∥ `DEFAULT_SPEC` ∥ fork 覆写叶，自报输出值不覆盖它；输出预留链见 `window-policy.mjs`
+ * 的 `outputReserve`（`CONTEXT-COMPACTION.md` §2.2.3）。
  *
- * `source` 闭集五值（`windowSource` 的唯一来源，不并类）：`modelContext` ∥ `provider-override` ∥
- * `list` ∥ `spec` ∥ `default` ∥ `override`（fork 模型级覆写）。`warnUnknownModel` 只在链落到 L4/L5 时触发（L1-L3 供值时 256K 告警为假）。
+ * `matched` = `spec.maxOutput` 可信（静态表命中 ∥ fork 覆写表声明了 `maxOutput`；`false` ⇒ `spec` 是 `DEFAULT_SPEC`）。
+ * 输出预留的兜底分支读它：静态表没有该模型且覆写未声明输出上限时改取「模型窗口 ÷ 4」（同档 §2.2.3）。
+ *
+ * `source` 闭集五值（`windowSource` 的唯一来源，不并类）：`modelContext` ∥ `override`（fork 模型级覆写——
+ * 层序 = L1 `modelContext` > **L1.5 覆写 `context` 叶** > L2 自报 > L3 静态表 > L4 兜底；覆写的其余叶〔`maxOutput` ∥
+ * `thinking` ∥ `reasoningEffortEnum` …〕不占层位——浅合并进每一层的生效 spec）∥ `list` ∥ `spec` ∥ `default`。
+ * `warnUnknownModel` 只在链落到 L3/L4 时触发（L1-L2 供值时 256K 告警为假；已有覆写 ⇒ 不算未知，不警告）。
+ * `settings` = 整份 config（读 `modelContext`）；人工声明住设置层顶层，不随渠道条目走
+ * （用户 2026-12-03 裁定）——L1 因此由调用方经本参传入，不再从 provider 条目上读。
  */
-export function providerSpecResolution(provider) {
+export function providerSpecResolution(provider, settings) {
   const model = provider?.model ?? ""
   const hit = lookupSpec(model)
-  const base = hit ?? DEFAULT_SPEC
-  // L1 — 人工声明（按模型，K 单位）；L2 — 旧键（渠道级，K 单位）。两种「人工声明」粒度在这里合流：
-  // **解析面的 ×1024 只出现在合流后的那一次换算上**（L3 起是 token，不乘）——加第二个解析乘点 = 下一次单位事故。
-  // （展示面的 K→token 换算另在 `formatDeclaredContextK`，只出词、不回写解析值。）
-  const manualK = manualContextK(provider)
-  const legacyRaw = Number(provider?.context) // Number() 接受数字字符串（"128"）——旧键既有口径（code review #1）
-  const legacyK = Number.isInteger(legacyRaw) && legacyRaw > 0 ? legacyRaw : null
-  const kUnit = manualK ?? legacyK
-  if (kUnit !== null) {
-    if (manualK === null) {
-      warnContextOnce(
-        `legacy-context\0${provider?.name ?? ""}`,
-        `[config] provider "${provider?.name}" uses the legacy context override (K units) for models not listed in modelContext — migrate to modelContext: { "${model}": ${legacyK} } (K units, same as this key)`,
-      )
-    }
-    // R32 — 人工声明的量级守卫（L1 ∥ L2，与 L3 的守卫对称）：换算后 > 静态表 ×4 ⇒ 照用 + 告警一次，
+  const table = hit ?? DEFAULT_SPEC
+  // fork · 模型级覆写（modelOverrides）：叶浅合并进生效 spec（覆写只写要改的叶——未写叶沿用表值 ∕ DEFAULT_SPEC）。
+  // 上游 2026-12-03 收正后 `requestBudget` 只认本函数那一份 spec（调用方传入的 spec 不再参与取值）⇒ 覆写的
+  // maxOutput 等叶必须从这里带出，否则覆写表在预算面上静默失效。各层守卫的基线仍取**表值**（`table.context`）。
+  const ovEntry = overrideFor(model)
+  const base = ovEntry ? { ...table, ...ovEntry } : table
+  // `matched` = `spec.maxOutput` 可信（静态表命中 ∥ 覆写表声明了 maxOutput）——输出预留的兜底分支读它：
+  // 两者皆无 ⇒ 改取「模型窗口 ÷ 4」（同档 §2.2.3）。
+  const matched = hit !== null || (Number.isInteger(ovEntry?.maxOutput) && ovEntry.maxOutput > 0)
+  // L1 — 人工声明（按模型，K 单位）。**解析面的 ×1024 只出现在这一处换算上**（L2 起是 token，不乘）
+  // ——加第二个解析乘点 = 下一次单位事故。（展示面的 K→token 换算另在 `formatDeclaredContextK`，只出词、不回写解析值。）
+  const manualK = manualContextK(provider, settings)
+  if (manualK !== null) {
+    // R32 — 人工声明的量级守卫（与 L2 的守卫对称）：换算后 > 静态表 ×4 ⇒ 照用 + 告警一次，
     // **不截断、不拒写**（异常值也可能为真；截断 = 静默改写真事实）。守卫住核——值可能来自手改 JSON
     // （不经任何界面），端上守不到；四条来源（手改 / CLI / VSC / 桌面）在这里同判。去重键 = 渠道 + 模型 + K 值。
-    const declaredTokens = kUnit * 1024
-    if (declaredTokens > base.context * 4) {
+    const declaredTokens = manualK * 1024
+    if (declaredTokens > table.context * 4) {
       warnContextOnce(
-        `declared-over-4x\0${provider?.name ?? ""}\0${model}\0${kUnit}`,
-        `[config] model "${model}" on provider "${provider?.name ?? ""}" declares context ${kUnit}K (= ${declaredTokens} tokens), over 4x the spec value ${base.context} — using the declared value as-is (not truncated)`,
+        `declared-over-4x\0${provider?.name ?? ""}\0${model}\0${manualK}`,
+        `[config] model "${model}" on provider "${provider?.name ?? ""}" declares context ${manualK}K (= ${declaredTokens} tokens), over 4x the spec value ${table.context} — using the declared value as-is (not truncated)`,
       )
     }
-    return { spec: { ...base, context: declaredTokens }, source: manualK !== null ? "modelContext" : "provider-override" }
+    return { spec: { ...base, context: declaredTokens }, source: "modelContext", matched }
   }
-  // L1.5 — fork 模型级覆写（全局 modelOverrides · 2026-10-24 重植 · 0.11.4 重锚）：context 叶在场 ⇒ 用之（源 = "override"）。
-  // 层序 = L1（modelContext）> L2（渠道旧键）> 本层（model 全局）> L3（list）> spec ∕ default。
-  const ovEntry = overrideFor(model)
+  // L1.5 — fork 模型级覆写：context 叶在场 ⇒ 用之（源 = "override"）。层序 = L1（modelContext）> 本层 > L2（list）> spec ∕ default。
   if (ovEntry && Number.isInteger(ovEntry.context) && ovEntry.context > 0) {
     const declaredTokens = ovEntry.context
-    if (declaredTokens > base.context * 4) {
+    if (declaredTokens > table.context * 4) {
       warnContextOnce(
-        `override-over-4x ${provider?.name ?? ""} ${model} ${declaredTokens}`,
-        `[config] model "${model}" (modelOverrides key "${overrideKeyFor(model)}") declares context ${declaredTokens}, over 4x the spec value ${base.context} — using the declared value as-is (not truncated)`,
+        `override-over-4x\0${provider?.name ?? ""}\0${model}\0${declaredTokens}`,
+        `[config] model "${model}" (modelOverrides key "${overrideKeyFor(model)}") declares context ${declaredTokens}, over 4x the spec value ${table.context} — using the declared value as-is (not truncated)`,
       )
     }
-    return { spec: { ...base, context: declaredTokens }, source: "override" }
+    return { spec: { ...base, context: declaredTokens }, source: "override", matched }
   }
-  // L3 — 列表自报（token，不乘）；异常大值照用 + 告警一次（R27——截断 = 静默改写真事实）
+  // L2 — 列表自报（token，不乘）；异常大值照用 + 告警一次（R27——截断 = 静默改写真事实）
   const listedTokens = listedContextTokens(provider)
   if (listedTokens !== null) {
-    const staticValue = base.context
+    const staticValue = table.context
     if (listedTokens > staticValue * 4) {
       const endpoint = String(provider?.baseURL ?? "").replace(/\/+$/, "")
       warnContextOnce(
@@ -614,16 +626,16 @@ export function providerSpecResolution(provider) {
         `[config] model "${model}" on ${endpoint} reports context ${listedTokens}, over 4x the spec value ${staticValue} — using the reported value as-is (not truncated)`,
       )
     }
-    return { spec: { ...base, context: listedTokens }, source: "list" }
+    return { spec: { ...base, context: listedTokens }, source: "list", matched }
   }
-  // L4 — 静态表命中；L5 — DEFAULT_SPEC 兜底（未知模型告警只在这里）
-  if (hit) return { spec: hit, source: "spec" }
-  warnUnknownModel(model)
-  return { spec: DEFAULT_SPEC, source: "default" }
+  // L3 — 静态表命中；L4 — DEFAULT_SPEC 兜底（未知模型告警只在这里；已有覆写 ⇒ 不算未知——与 composeSpec 同判）
+  if (hit) return { spec: base, source: "spec", matched }
+  if (ovEntry === null) warnUnknownModel(model)
+  return { spec: base, source: "default", matched }
 }
 
-export function providerSpec(provider) {
-  return providerSpecResolution(provider).spec
+export function providerSpec(provider, settings) {
+  return providerSpecResolution(provider, settings).spec
 }
 
 /**
@@ -644,7 +656,7 @@ export function providerSpec(provider) {
  *
  * 边界（无默认值）：`response` 未传 ⇒ 点名报错；`spec` 未传（`undefined`）⇒ 点名报错；`thinkingMode`
  * 未传 ∥ 非布尔 ⇒ 各自点名报错。`spec` 传 `null` 是合法的「未声明族」值——服务端 live 工具轮在名字不可解
- * ∥ 缺核时回落的正是它，不带该键、不抛错。`thinkingMode` 由 `isThinkingRequest(provider, spec)` 算出
+ * ∥ 缺核时回落的正是它，不带该键、不抛错。`thinkingMode` 由 `isThinkingRequest(modelParams, spec)` 算出
  * （`thincoder-core/think-off.mjs`，经 `config.mjs` 转口）；本函数不重算模式。
  * `response.toolCalls` 为空 ⇒ 入口报错并点名 `toolCalls`：工具轮消息必须带工具调用，不写成 `tool_calls: []`。
  * 纯文本轮走同档的 `assistantTextMessage`，回声键的取值次序与边界与之逐条相同。
@@ -660,7 +672,7 @@ export function providerSpec(provider) {
 export function assistantEchoMessage(response, spec, thinkingMode, provider = null) {
   if (response === undefined || response === null) throw new Error("assistantEchoMessage: response is required — 工具轮消息由调用方手里那次响应构造，本函数不替调用方补默认")
   if (spec === undefined) throw new Error("assistantEchoMessage: spec is required — 传该族的规格（未声明的族传 null），本函数不替调用方补默认")
-  if (thinkingMode === undefined) throw new Error("assistantEchoMessage: thinkingMode is required — 传 isThinkingRequest(provider, spec) 的结果，本函数不替调用方补默认")
+  if (thinkingMode === undefined) throw new Error("assistantEchoMessage: thinkingMode is required — 传 isThinkingRequest(modelParams, spec) 的结果，本函数不替调用方补默认")
   if (typeof thinkingMode !== "boolean") throw new Error(`assistantEchoMessage: thinkingMode must be a boolean — 收到 ${typeof thinkingMode}`)
   const toolCalls = Array.isArray(response.toolCalls) ? response.toolCalls : []
   if (toolCalls.length === 0) throw new Error("assistantEchoMessage: toolCalls is empty — 工具轮消息必须带工具调用；纯文本轮不经本函数构造，也不写 tool_calls: []")
@@ -699,7 +711,7 @@ export function assistantEchoMessage(response, spec, thinkingMode, provider = nu
 export function assistantTextMessage(response, spec, thinkingMode, provider = null) {
   if (response === undefined || response === null) throw new Error("assistantTextMessage: response is required — 消息由调用方手里那次响应构造，本函数不替调用方补默认")
   if (spec === undefined) throw new Error("assistantTextMessage: spec is required — 传该族的规格（未声明的族传 null），本函数不替调用方补默认")
-  if (thinkingMode === undefined) throw new Error("assistantTextMessage: thinkingMode is required — 传 isThinkingRequest(provider, spec) 的结果，本函数不替调用方补默认")
+  if (thinkingMode === undefined) throw new Error("assistantTextMessage: thinkingMode is required — 传 isThinkingRequest(modelParams, spec) 的结果，本函数不替调用方补默认")
   if (typeof thinkingMode !== "boolean") throw new Error(`assistantTextMessage: thinkingMode must be a boolean — 收到 ${typeof thinkingMode}`)
   const msg = { role: "assistant", content: response.content || null }
   if (spec?.reasoningEcho === "required") {

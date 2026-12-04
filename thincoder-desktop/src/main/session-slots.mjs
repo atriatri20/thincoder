@@ -193,7 +193,8 @@ export function providerStateOf(config) {
 /** 打开态播种面（`history:page` 回执 `seed` —— 形态 / 在场 / 缺席降级单源 = `docs/desktop/design/IPC.md`
  *  §2「打开态播种注」）：`tasks` = 槽数据直取（非数组 ⇒ `[]`——沿核水合口径 `data.tasks ?? []`）；
  *  `usage` = 核 `sessionReading` 打开态读数（模型链入参 = `defaultModel`——2026-10-09 清除批；
- *  档位不是读数入参（§2.1）：有效窗口恒等于模型窗口，打开态分母只由渠道那一行决定；
+ *  档位参与窗口（§2.1，2026-11-28 用户裁决）：上限表经 `caps` 入参，档位取槽 `mode`——
+ *  分母 = `min(模型窗口, 槽档上限)` 派生的 `limit`，与恢复后的状态行同一个有效窗口，不因换了消费者而换一个；
  *  有效门 = 数字 ∧ `> 0`——否则键缺席，沿 `ev:usage` 同门）；
  *  配置不可读 / 读数计算抛 ⇒ `usage` 键缺席 + `console.error`（零静默；读面保持 fail-soft）。 */
 function openingSeed(data) {
@@ -204,6 +205,8 @@ function openingSeed(data) {
       providers: config.providersList,
       fallback: config.provider,
       defaultModel: config.defaultModel,
+      caps: config.agent?.contextCaps,
+      modelContext: config.modelContext,
     })
     if (typeof percent === "number" && percent > 0) seed.usage = percent
   } catch (error) {
@@ -245,26 +248,17 @@ export function pageHistory(cwd, payload) {
 
 // ─── 会话级偏好写面（本批增 —— T-DSK28 · `docs/desktop/design/IPC.md` §2「会话级偏好注」项 2/4/7）──────────
 
-/** `writeSlotPrefs(cwd, slot, patch)` ⇒ `{ ok:true, meta, changed }` ∥ `{ ok:false }`（**写入未发生** —— 理由分档在
+/** `writeSlotPrefs(cwd, slot, patch)` ⇒ `{ ok:true, meta }` ∥ `{ ok:false }`（**写入未发生** —— 理由分档在
  *  动作层 `agent-host.mjs` `setPrefs`）：写盘单源 = 核 `setSlotPrefs`（键闭集 / 值归一 / 原子写皆在核）；
  *  回读 = 同档 `loadSlotFile` ⇒ `meta` 与 `history:page` **同源同形**（同一 `slotMeta` 投影 —— 两通道口径
  *  不分叉）。失败径**无 `meta` 键**（IPC.md §2「会话级偏好注」项 7）；回读失败（写已发生而档不可读）⇒ 直抛
- *  （矛盾态 fail-loud，不吞）。
- *  **#880 增 `changed`（槽面实变判据）**：写前读 ⇔ 写入值比对 —— 比对单元 = 复合串 `provider:model`
- *  （provider 同值而 model 变——同渠道换模型——亦判实变）；`before === null`（槽尚无档）⇒ 真。
- *  唯一生产消费面 = `agent-host.setPrefs` 选定写回门（回声 ∕ 档位径判非实变——零写）；
- *  单源 = `docs/core/design/SESSION.md` §6.21 判据句 6。 */
+ *  （矛盾态 fail-loud，不吞）。 */
 export function writeSlotPrefs(cwd, slot, patch) {
-  // 写前读 = 实变判据基线（#880）。`before === null` = 槽尚无档（首写物化 ∥ 认领先行兜底 `newSlotData`）
-  // ⇒ 判实变真（本次写即首置）。
-  const before = loadSlotFile(cwd, slot)
   if (!coreSetSlotPrefs(cwd, slot, patch)) return { ok: false }
   const data = loadSlotFile(cwd, slot)
   // 写已发生而档不可读 = 矛盾态 ⇒ fail-loud（**显式判** —— 不倚仗 `slotMeta(null)` 的解引用抛）
   if (!data) throw new Error(`[session-slots] slot unreadable after prefs write: ${slot}`)
-  const composite = (d) => `${d.activeProvider ?? ""}:${d.activeModel ?? ""}`
-  const changed = before === null || composite(before) !== composite(data)
-  return { ok: true, meta: slotMeta(data), changed }
+  return { ok: true, meta: slotMeta(data) }
 }
 
 // ─── 会话维护族转口（R1 · 桌面功能对位批 —— 判据与算法全在核：本档零算法副本）──────────────

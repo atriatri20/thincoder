@@ -100,7 +100,7 @@ export function manifestReportLine({ state, cwd, root, path, candidates, errors,
     const holding = matched === "git"
       ? `${list.length} repositories (none carries PROJECT-MANIFEST.json)`
       : `${list.length} projects`
-    return `${MANIFEST_LINE_PREFIX}workspace — ${cwd} is a workspace holding ${holding}: ${list.join("、")} — pass an explicit target path to act on one of them.]`
+    return `${MANIFEST_LINE_PREFIX}workspace — ${cwd} is a workspace holding ${holding}: ${list.join("、")} — pass an explicit target path to act on one of them (repo_graph excepted — call it directly, no target needed).]`
   }
   if (state === "missing") {
     return `${MANIFEST_LINE_PREFIX}missing — the resolved project root ${root} has no PROJECT-MANIFEST.json; ` +
@@ -124,7 +124,7 @@ export function manifestReportLine({ state, cwd, root, path, candidates, errors,
  * 与**会话起点动作**两分——见 §2.5「运行期失败退化 vs 会话起点动作」（本批收正条名）。
  * @param {object} agent 主 agent（`agent.cwd` / `agent.manifest`）
  */
-function refreshManifest(agent) {
+function refreshManifest(agent, prefetchedView = null) {
   if (!agent.cwd) return // 无锚 ⇒ 跳过本步（零 I/O，沿用内存值——§2.6 条 3 边界）
   let mtimeMs
   try {
@@ -134,10 +134,15 @@ function refreshManifest(agent) {
   }
   if (agent._manifestMtime === mtimeMs) return // 未变 ⇒ 零重读（每回合仅一次路径解析 + 一次 statSync）
   let m
-  try {
-    m = readManifest(agent.cwd)
-  } catch {
-    return // 读抛错（权限 / 目录等）⇒ 保守（同上）
+  if (prefetchedView?.state === "ok" && prefetchedView.manifest) {
+    // 复用调用方刚由 `projectView(agent.cwd)` 读出的最新 manifest，避免同一步重复读盘解析 JSON。
+    m = { ok: true, manifest: prefetchedView.manifest }
+  } else {
+    try {
+      m = readManifest(agent.cwd)
+    } catch {
+      return // 读抛错（权限 / 目录等）⇒ 保守（同上）
+    }
   }
   if (!m.ok) return // 读回非法 / 缺失 ⇒ 保守（沿用旧值）
   agent.manifest = m.manifest
@@ -166,7 +171,7 @@ function projectStateLine(agent) {
     line = manifestStateLine({ phase: agent.manifest.phase })
   } else {
     const view = projectView(agent.cwd)
-    refreshManifest(agent) // ③b 取值前置步（#34）：mtime 门控重读——相位行须取刷新后的值
+    refreshManifest(agent, view) // ③b 取值前置步（#34）：mtime 门控重读（ok 态复用 view.manifest 零二次读盘）
     if (view.state === "ok") {
       const phase = (agent.manifest ?? view.manifest)?.phase
       line = phase === undefined ? null : manifestStateLine({ phase })
@@ -190,16 +195,13 @@ function projectStateLine(agent) {
  * agent 也不装 tiny ∥ 空摘要两条门）与 `agent/setup.mjs` 的 `prepareRun`（同一段三行内联在意，无导出面）。
  */
 export async function sessionOutlineOf(agent) {
-  if (!agent?.memory) return ""
+  if (!agent?.cwd) return ""
   if (resolveWorkMode(agent?.config?.agent) === "tiny") return ""
   try {
-    const { buildSummary } = await import("../tools/repomap.mjs")
-    // §6.14 B4：origin 限定 + 文件数上界（越界 ⇒ 提示行 + 跳过大纲构建——见 repomap.mjs）。
-    const summary = await buildSummary(agent.memory.db, agent.cwd, { origin: normalizeOrigin(agent.memory.codeOrigin) })
-    return summary && !summary.startsWith("(no indexed") ? summary : ""
+    const { queryOverview } = await import("../doc-graph.mjs")
+    const summary = await queryOverview(agent.cwd, { maxColdFiles: 2500, compact: true })
+    return summary || ""
   } catch (err) {
-    // 降级留痕（与 `compaction-work-state.mjs` 的 `skip(reason)` 同一条纪律：缺失不是无痕，
-    // 否则「索引坏了」「本来就没索引」两种回事在上下文里同形）。注入结不打断 run。
     logEvent("session-head:outline-skip", { reason: err?.message ?? String(err) })
     return ""
   }

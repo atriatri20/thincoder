@@ -9,8 +9,6 @@ import { hasCodeMutations } from "../advisor/repos.mjs"
 import { pushReal, pushInject } from "../context.mjs"
 import { specForModel, assistantTextMessage, isThinkingRequest } from "../config.mjs"
 import { advisorReviewPending, effectiveAdvisorRound } from "../agent-tools/advisor-async.mjs"
-import { poolLive } from "./suspension.mjs"
-import { shouldPushbackUnclosedTasks } from "./task-lifecycle.mjs"
 
 const MAX_VERIFY_PUSHBACKS = 2
 const MAX_VERIFY_RETRIES = 3
@@ -39,7 +37,7 @@ export function isSubstantiveResponse(response) {
  */
 function pushAssistantText(agent, response) {
   const spec = specForModel(agent.provider?.model)
-  const msg = assistantTextMessage(response, spec, isThinkingRequest(agent.provider ?? null, spec), agent.provider ?? null)
+  const msg = assistantTextMessage(response, spec, isThinkingRequest(agent.modelParams ?? null, spec), agent.provider ?? null)
   // fork · 思考留档（桌面思考块跨会话重建 · 2026-10-04）：非 required 族上游消息不带思考 ⇒ 补 LOCAL-ONLY
   // `reasoning` 字段（发送前 stripLocalMessageFields 剥离；上下文零污染）。required 族已带 reasoning_content
   // （echo 语义）⇒ 零重复。恢复径 reasoningOf 读 `reasoning_content ?? reasoning`。
@@ -202,23 +200,6 @@ export function handleCompletion(agent, response, depth, turn, guardPushbacks, h
       callbacks.onTurnEnd?.(agent, turn)
       return { action: "continue", guardPushbacks, honestReminderInjected, advisorPushbacks }
     }
-  }
-
-  // --- task closeout check: bounded 1-time reminder when stale/in_progress tasks remain ---
-  // 允许刻意刚记录 `pending` 后立即交接（`inProgress === 0 && _turnsSinceTaskUpdate === 0` 不触发）；
-  // 在途异步池或 `timer` 存在、工程模式、自动回合与子代理均跳过。
-  const taskCheck = shouldPushbackUnclosedTasks(agent, {
-    depth,
-    taskPushbacks: agent._taskClosePushbacks ?? 0,
-    poolActive: poolLive(agent),
-  })
-  if (taskCheck.pushback && taskCheck.reminder) {
-    agent._taskClosePushbacks = (agent._taskClosePushbacks ?? 0) + 1
-    pushAssistantText(agent, response)
-    pushInject(agent, { role: "user", content: taskCheck.reminder })
-    callbacks.onSubTurnBreak?.()
-    callbacks.onTurnEnd?.(agent, turn)
-    return { action: "continue", guardPushbacks, honestReminderInjected, advisorPushbacks }
   }
 
   pushAssistantText(agent, response)

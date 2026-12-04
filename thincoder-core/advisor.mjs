@@ -5,8 +5,9 @@
  * Path classification (code / doc / temp) and the project declaration surface live in
  * ../conventions.mjs — the single authority every gate consumes (repos.mjs included).
  *
- * The advisor runs as a read-only exploration sub-agent with tools
- * (read, glob, grep, ls, lsp, code_search) — ZERO git, every round. The change
+ * The advisor runs as a read-only exploration sub-agent — ZERO git, every round. The exact
+ * tool table lives in `advisor/loop.mjs`'s `advisorToolsFor` and is deliberately not
+ * enumerated here (an enumeration in a second place drifts). The change
  * surface comes from the review scope (paths / _touchedFiles), never from git;
  * verification is `read`-only with quoted-line evidence (7d49a52, d3be613).
  *
@@ -50,6 +51,7 @@ import { buildAdvisorUserMessage, resolveScopeFiles, buildObjectDeclarationBlock
 import { buildConvergenceBody } from "./advisor/convergence.mjs"
 import { escapeLiteralEscapes } from "./escape.mjs"
 import { applyPromptInjections, loadAdvisorPrompt } from "./prompt-files.mjs"
+import { COMMON, filterToolRouting } from "./prompt-overlays.mjs"
 // Re-export for run.mjs and tests (keeps their imports from "../advisor.mjs" stable)
 export { ADVISOR_MD_PATH, extractAgentResponseTable, extractConversationBackground } from "./advisor/history.mjs"
 export { buildAdvisorUserMessage } from "./advisor/messages.mjs"
@@ -76,6 +78,24 @@ const ADVISOR_ROUND3 = loadAdvisorPrompt("advisor-round3.md")
 const ADVISOR_DESIGN = loadAdvisorPrompt("advisor-design.md")
 
 // ────────────────────────────────────────
+// 公共提示词面（`common.md`）——评审席与执行席同一条装配链
+// ────────────────────────────────────────
+// `common.md` 是**提示词**（产品对模型说的话，随包发布），不是项目文档：它必须装配——不装配就等于产品
+// 对评审席失语，术语表（单元/集成测试的定义）、证据纪律、判据纪律全都不在场。项目文档（标准层）走另一条
+// 路：按需读，见 `advisor/project-context.mjs` 的 `injectProjectStandards`。两者不可混为一谈。
+//
+// 三道变换缺一不可：
+//   ① `expandKnowledgeTopics`——`COMMON` 在 `prompt-overlays.mjs` 模块求值时已展开，知识锚不留字面；
+//   ② `filterToolRouting`——`## 工具路由` 列的是全套工具，评审只有十件；不裁剪就是指引它调不存在的工具。
+//      工具名取 `advisor/loop.mjs` 的 `advisorToolsFor` 基底十件（`batch` 只在绑定批档时追加，而
+//      `filterToolRouting` 不读它，故不参与裁剪）；
+//   ③ 不剥 `expand=lazy` 锚行——`common.md` 写着「需要正文时用 `knowledge get <id>` 取回」，所以评审席
+//      必须持有 `knowledge`（`PROMPT-SYSTEM.md` §8.2：提示词要求读者做一件只有某个工具能做的事时，
+//      读这段文字的每个读者都必须有这个工具）。锚行因此是**主题清单**，不是死文本。
+const ADVISOR_ROUTING_TOOLS = ["read", "glob", "grep", "ls", "lsp", "code_search", "doc_check", "repo_graph", "knowledge", "manifest"]
+const ADVISOR_COMMON = filterToolRouting(COMMON, ADVISOR_ROUTING_TOOLS)
+
+// ────────────────────────────────────────
 // System prompt building
 // ────────────────────────────────────────
 
@@ -90,6 +110,10 @@ const ADVISOR_DESIGN = loadAdvisorPrompt("advisor-design.md")
 // 锚替换缝（CORE-UNIFICATION §2.13.8——U0）：本函数**每个 return 分支**都经 `applyPromptInjections`
 // （未配置 = 恒等，现行行为零变）；读取径（模块级常量缓存）不动。必须保持的不变量：每个 return
 // 分支都经 `applyPromptInjections`，新增分支未挂即错。
+//
+// 每个分支都拼上 `ADVISOR_COMMON`（公共提示词面）：轮次提示词在前、公共面在后——评审先读到自己的身份与
+// 判据，再读到与执行席共用的术语、行为准则与工具边界。`common.md` 是每个 agent 场景的第二槽
+// （`PROMPT-SYSTEM.md` §5.2），评审席此前是唯一的例外。
 export function buildAdvisorSystemPrompt(agent, prior, reviewType) {
   // Round decision is DETERMINISTIC (decision 2026-08-08): _advisorRound > 0
   // with a stored review output means convergence (round 2+); 0 means round 1.
@@ -101,11 +125,11 @@ export function buildAdvisorSystemPrompt(agent, prior, reviewType) {
   // complete criteria, applied to a full re-read (decision 2026-11-16). Design
   // review has no convergence decay: the round counter drives display and audit
   // only, never which criteria are in force.
-  if (reviewType === "design") return applyPromptInjections(ADVISOR_DESIGN)
-  if (!hasPrior) return applyPromptInjections(ADVISOR_ROUND1)
+  if (reviewType === "design") return applyPromptInjections(ADVISOR_DESIGN + "\n\n" + ADVISOR_COMMON)
+  if (!hasPrior) return applyPromptInjections(ADVISOR_ROUND1 + "\n\n" + ADVISOR_COMMON)
   const round = (agent._advisorRound || 0) + 1
-  if (round === 2) return applyPromptInjections(ADVISOR_ROUND2)
-  return applyPromptInjections(ADVISOR_ROUND3)
+  if (round === 2) return applyPromptInjections(ADVISOR_ROUND2 + "\n\n" + ADVISOR_COMMON)
+  return applyPromptInjections(ADVISOR_ROUND3 + "\n\n" + ADVISOR_COMMON)
 }
 
 // ────────────────────────────────────────
@@ -194,12 +218,17 @@ export { escapeLiteralEscapes }
  * @param {boolean} writesSection3 — 本评审实例是否持有 `§3` 写通道（`reviewHoldsBatchWrite` 的取值，由
  *   `advisor/run.mjs` 算一次传进来）；透传给同档两处 `buildAdvisorUserMessage`。**不给默认值**。
  */
-export function prepareAdvisorMessages(agent, reviewType, designToken = null, documents = null, batchBrief, paths = null, priorParam = null, object = null, designId = null, writesSection3) {
+export function prepareAdvisorMessages(agent, reviewType, designToken = null, documents = null, batchBrief, paths = null, priorParam = null, object = null, designId = null, writesSection3, advisorCwd = null) {
   // Deterministic convergence state (decision 2026-08-08): round 2+ requires
   // _advisorRound > 0 AND a stored prior review output. No history parsing.
   // priorParam (direct callers) wins over the stored output — same derivation
   // as buildAdvisorSystemPrompt (single source of truth for round semantics).
   const prior = (agent._advisorRound || 0) > 0 ? (priorParam ?? agent._lastAdvisorOutput) : null
+  // 多项目父工作区下，run.mjs 已把 advisorCwd 对齐到唯一子仓根；消息构造侧只读视图同步复用该 cwd，
+  // 防止项目指南注释仍打印父工作区路径误导评审员把子仓相对路径拼错；对 agent._advisorRound 等写操作仍落原 agent。
+  const msgAgent = advisorCwd && advisorCwd !== agent.cwd
+    ? Object.create(agent, { cwd: { value: advisorCwd, enumerable: true } })
+    : agent
 
   // Design review — EVERY round: the dedicated full-scope review, with the
   // approval token re-injected (an async fix-round continuation must be able to
@@ -210,7 +239,7 @@ export function prepareAdvisorMessages(agent, reviewType, designToken = null, do
   if (reviewType === "design") {
     return [
       { role: "system", content: buildAdvisorSystemPrompt(agent, prior, reviewType) },
-      { role: "user", content: escapeLiteralEscapes(buildAdvisorUserMessage(agent, prior, reviewType, designToken, documents, batchBrief, paths, object, designId, writesSection3)) },
+      { role: "user", content: escapeLiteralEscapes(buildAdvisorUserMessage(msgAgent, prior, reviewType, designToken, documents, batchBrief, paths, object, designId, writesSection3)) },
     ]
   }
 
@@ -236,7 +265,7 @@ export function prepareAdvisorMessages(agent, reviewType, designToken = null, do
       agent._advisorRound = 0
     }
     // Mutations exist → KEEP the round (attempts keep advancing through retries).
-    const user = buildAdvisorUserMessage(agent, prior, reviewType, designToken, documents, batchBrief, paths, object, designId, writesSection3)
+    const user = buildAdvisorUserMessage(msgAgent, prior, reviewType, designToken, documents, batchBrief, paths, object, designId, writesSection3)
     return [
       { role: "system", content: buildAdvisorSystemPrompt(agent, prior, reviewType) },
       {
@@ -264,8 +293,8 @@ export function prepareAdvisorMessages(agent, reviewType, designToken = null, do
   // keeps _advisorRound so the convergence prompt matches the attempt count.
   // scopeFiles gives the fallback (agent gave no response table) a concrete
   // review surface.
-  const scopeFiles = resolveScopeFiles(agent, paths)
-  const followUp = buildAdvisorFollowUp(agent, prior, scopeFiles, object)
+  const scopeFiles = resolveScopeFiles(msgAgent, paths)
+  const followUp = buildAdvisorFollowUp(msgAgent, prior, scopeFiles, object)
   return [
     { role: "system", content: buildAdvisorSystemPrompt(agent, prior, reviewType) },
     { role: "user", content: escapeLiteralEscapes(followUp) },

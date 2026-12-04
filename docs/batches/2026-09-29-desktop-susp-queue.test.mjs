@@ -348,10 +348,11 @@ test("W10 AC-8 其余可见面零动（QUEUE_MAX ∕ 段 14 源 ∕ 通道表 24
   assert.match(statusline, /pending: state\?\.pending \?\? \{\}/, "段 14 源 = 待发送镜面（两源共镜随动）")
   const subscribe = text("thincoder-desktop/renderer/events-subscribe.mjs")
   const channels = subscribe.match(/const CHANNELS = \[[\s\S]*?\]/)[0].match(/"[^"]+"/g) ?? []
-  assert.equal(channels.length, 25, "通道表 25 项（原 23——菜单体系批 +1 = ev:menu；上游 SSH 批 +1 = ev:secret；父侧重锚 2026-10-24 合并批）")
+  // 2026-12-05 重锚（上游 0.12.1 合并）：订阅表 25 ⇒ 26（上游桌面取件行批 `ev:inbox`）⇒ 27（上游 Google 搜索接地批 `ev:grounding`）。
+  assert.equal(channels.length, 27, "订阅表 27 项（原 25——上游取件行批 +1 = ev:inbox；上游接地批 +1 = ev:grounding；父侧重锚 2026-12-05 合并批）")
   const preload = text("thincoder-desktop/src/preload/preload.cjs")
   const allow = preload.match(/EVENT_CHANNELS = Object\.freeze\(\[[\s\S]*?\]\)/)[0].match(/"[^"]+"/g) ?? []
-  assert.equal(allow.length, 26, "preload 白名单 26 项（原 24——+1 = ev:win-max；上游 SSH 批 +1 = ev:secret；重锚 2026-10-24 合并批）")
+  assert.equal(allow.length, 28, "preload 白名单 28 项（原 26——+1 = ev:win-max〔fork〕；上游取件行批 +1 = ev:inbox；上游接地批 +1 = ev:grounding；重锚 2026-12-05 合并批）")
   // 词键零新退：实施面四档引用之词键皆可解析（缺键回落键名 ⇒ `t(key) === key` 即缺键）
   const i18n = await mod("thincoder-desktop/renderer/i18n.mjs")
   const faces = [

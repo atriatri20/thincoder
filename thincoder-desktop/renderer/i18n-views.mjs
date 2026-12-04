@@ -56,6 +56,8 @@ export const VIEWS_DICT = Object.freeze({
     // ── ① 对话流（项 5 中止清扫 / 项 9 错误横幅重试 / 项 15 欢迎条三行）──
     "tool.interrupted": "interrupted",
     "error.retry": "Retry",
+    // 错误横幅换模型钮（2026-11-30 用户要求）：开 `/model` 同一菜单，选定后重发末条用户消息。
+    "error.switchModel": "Switch model",
     "welcome.heading": "Welcome to ThinCoder",
     "welcome.text": "Choose a provider and enter its API key to get started.",
     "welcome.textConfigured": "Ask about this workspace — the agent can read files, run commands, and edit code.",
@@ -65,6 +67,11 @@ export const VIEWS_DICT = Object.freeze({
     "chat.pending.single": "⏳ Queued · Won't interrupt the current run — sent automatically",
     "chat.pending.multi": "⏳ Queued · ${count} messages (won't interrupt the current run, sent together)",
     "chat.pending.more": "… [${lines} lines — shown in full once sent]",
+    // Google 搜索接地读数行（`ev:grounding` ⇒ `views/chat-tree.mjs` `groundingNode`）：本表只载词——尾词三键 = 单 ∕ 复数搜索 +
+    // 「已接地」形；行面 `[web] <N> … · <来源>` 的标签与分隔符 = 格式字面（逐字同 CLI `onGrounding`）。
+    "chat.grounding.search": "search",
+    "chat.grounding.searches": "searches",
+    "chat.grounding.grounded": "grounded",
     // ── ② 输入区（P26 发送失败 / P22 非栅格粘贴拒——`:${type}` 值逐字同 VSC）──
     "composer.send.failed": "Send failed (${reason}) — the text was kept",
     // 切模型 ∥ 档位写失败（#1121 修③）：词面按**来源**分家（`data-notice="prefs-failed"`）；「发送失败」词不可套用
@@ -96,7 +103,11 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.engCoder": "Eng-coder Pool",
     "settings.agent.poolLimits.other": "Other Roles Pool",
     "settings.agent.poolLimits.advisor": "Advisor Review Pool",
-    "settings.agent.compactThreshold": "Compact Threshold (empty or 0 = auto — 60% of the window; whole numbers)",
+    "settings.agent.compactThreshold": "Compact Threshold (empty or 0 = auto — derived from the window and the output reserve; whole numbers)",
+    // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024。空控制 = 不回写。
+    "settings.agent.contextCaps.tiny": "Context cap — tiny (K)",
+    "settings.agent.contextCaps.normal": "Context cap — normal (K)",
+    "settings.agent.contextCaps.engineering": "Context cap — engineering (K)",
     "settings.agent.keepToolTurns": "Tool turns kept (0 = keep all — whole numbers)",
     "settings.agent.verifyGuard": "Verify Guard (push to verify before finishing)",
     "settings.agent.consultTurns": "Turn limit",
@@ -249,6 +260,11 @@ export const VIEWS_DICT = Object.freeze({
     "settings.injectProjectRules": "Project instruction injection (AGENTS.md / project_rules.md)",
     "settings.injectDocs": "Document injection (automatic relevant-doc recall)",
     "settings.injectMemories": "Memory injection (recall from previous sessions)",
+    // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/en.json` 同名键。
+    "settings.planningNextMoves": "Planning step (a planning reminder every N turns)",
+    "settings.planningNextMovesHelp": "When off, the agent gets no periodic planning reminder. When on, it is nudged back on task every N turns.",
+    "settings.planningIntervalTurns": "Planning reminder every N turns",
+    "settings.planningIntervalTurnsHelp": "Turns between planning reminders. Positive integer, default 4 — 0, fractions and text are rejected and the value on disk stays unchanged.",
     // ── ⑫ B10 W3 设置余面族（MCP 编辑 ∕ 重连 · 子代理模型槽 · guard 开关 —— S8–S11 ∕ S14）──
     // MCP 表单结构化九键 + 两钮 = VSC `settings.mcp.*` 同名键逐字；重连两词 ∕ slotAuthority 拒写词 = 本端拟定。
     "settings.mcp.edit": "Edit",
@@ -291,6 +307,8 @@ export const VIEWS_DICT = Object.freeze({
     // ── ① 对话流 ──
     "tool.interrupted": "已中断",
     "error.retry": "重试",
+    // 错误横幅换模型钮（2026-11-30 用户要求）：开 `/model` 同一菜单，选定后重发末条用户消息。
+    "error.switchModel": "换模型",
     "welcome.heading": "欢迎使用 ThinCoder",
     "welcome.text": "选择一个 provider 并填入 API key，即可开始使用。",
     "welcome.textConfigured": "就此工作区提问——agent 可以读取文件、运行命令、修改代码。",
@@ -299,6 +317,10 @@ export const VIEWS_DICT = Object.freeze({
     "chat.pending.single": "⏳ 待发送 · 不打断当前执行，自动发送",
     "chat.pending.multi": "⏳ 待发送 · ${count} 条消息（不打断当前执行，合并发送）",
     "chat.pending.more": "… [该条共 ${lines} 行——发送后完整显示]",
+    // Google 搜索接地读数行（同上一一对应；值同义：`2 searches` ⇒ `2 次搜索`）
+    "chat.grounding.search": "次搜索",
+    "chat.grounding.searches": "次搜索",
+    "chat.grounding.grounded": "已接地",
     // ── ② 输入区 ──
     "composer.send.failed": "发送失败（${reason}）——文本已保留",
     // 切模型 ∥ 档位写失败（#1121 修③）：词面按**来源**分家（`data-notice="prefs-failed"`）；「发送失败」词不可套用
@@ -330,7 +352,11 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.engCoder": "Eng-coder 并发池",
     "settings.agent.poolLimits.other": "其他角色并发池",
     "settings.agent.poolLimits.advisor": "advisor 评审池",
-    "settings.agent.compactThreshold": "压缩阈值（留空或 0 = 自动——压缩线取窗口的六成；只收整数）",
+    "settings.agent.compactThreshold": "压缩阈值（留空或 0 = 自动——按当前窗口与输出预留现算；只收整数）",
+    // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024。空控制 = 不回写。
+    "settings.agent.contextCaps.tiny": "上下文上限 · tiny（K）",
+    "settings.agent.contextCaps.normal": "上下文上限 · normal（K）",
+    "settings.agent.contextCaps.engineering": "上下文上限 · engineering（K）",
     "settings.agent.keepToolTurns": "保留几轮工具记录（0 = 全部保留；只收整数）",
     "settings.agent.verifyGuard": "Verify 守卫（完成前回推 verify）",
     "settings.agent.consultTurns": "轮数上限",
@@ -483,6 +509,11 @@ export const VIEWS_DICT = Object.freeze({
     "settings.injectProjectRules": "项目指令注入（AGENTS.md / project_rules.md）",
     "settings.injectDocs": "文档注入（相关文档自动检索）",
     "settings.injectMemories": "记忆注入（往期相关记忆召回）",
+    // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/zh.json` 同名键。
+    "settings.planningNextMoves": "规划步（每 N 轮提醒一次回任务）",
+    "settings.planningNextMovesHelp": "关 = 不再有周期性规划提醒；开 = 每 N 轮提醒模型回到任务上。",
+    "settings.planningIntervalTurns": "规划提醒间隔（轮）",
+    "settings.planningIntervalTurnsHelp": "两次规划提醒之间的轮数，取正整数，缺省 4；0、小数与文本一律拒，盘上原值不动。",
     // ── ⑫ B10 W3 设置余面族（同上）──
     "settings.mcp.edit": "编辑",
     "settings.mcp.reconnect": "重连",

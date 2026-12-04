@@ -135,9 +135,6 @@ export function loadRaw() {
   return raw
 }
 
-/** Module-level one-time warn dedupe for invalid providers[].context (PROVIDER.md §15 D-C1). */
-const warnedContext = new Set()
-
 /**
  * Resolve providers list + active name from disk（VSC `config-io.mjs` 逐字随迁）。BaseURL
  * trailing slashes normalized. `activeProvider` 语义 = config.defaultModel 的渠道；缺失/失效
@@ -152,17 +149,9 @@ export function resolveProviders() {
     if (typeof p.baseURL === "string") p.baseURL = p.baseURL.replace(/\/+$/, "")
     // 2026-10-09 清除批（PROVIDER.md §6.16 M3）：渠道不携模型——一律删，不落任何回退
     delete p.model
-    // PROVIDER.md §15 D-C1: providers[].context must be a positive integer (K units).
-    if (p.context != null) {
-      const n = Number(p.context)
-      if (!Number.isInteger(n) || n <= 0) {
-        if (!warnedContext.has(p.name)) {
-          warnedContext.add(p.name)
-          console.warn(`[config] provider "${p.name}" has invalid context ${JSON.stringify(p.context)} — ignored (expected a positive integer in K units, e.g. 128 = 128K); using the model spec value.`)
-        }
-        delete p.context
-      }
-    }
+    // 2026-11-29 退役（用户裁定）：旧键 `providers[].context` 已从窗口解析链移除，本档不再有它的
+    // 归一 ∥ 告警 ∥ 读取面。仍写在配置文件里的该键不参与任何计算——要声明窗口请用 `modelContext`
+    // （按模型，K 单位，PROVIDER.md §6.15）。
   }
   let activeProvider = ""
   if (typeof raw.defaultModel === "string" && raw.defaultModel.includes(":")) {
@@ -223,12 +212,11 @@ export function removeProviderKeyFromConfig(name) {
 
 const FORMATS = ["openai", "anthropic", "google"]
 
-/** 新增渠道。payload: { preset?: name, custom?: { name, baseURL, format }, key?, proxy?, context? }
+/** 新增渠道。payload: { preset?: name, custom?: { name, baseURL, format }, key?, proxy? }
  *  `proxy === true` ⇒ 同批落 `proxy: true`（缺 ∥ 非真 ⇒ 零键——与行面 `handleSetProviderProxy` 同判据）。
  *  2026-10-09 清除批：custom 不携 `model`——必填判 ∥ 落键双退（渠道不携模型——R3）。
- *  **本仓 fork 增**：`context`（**K 单位** —— PROVIDER.md §15 同域：`providers[].context`）可选；正整数才落键，
- *  其余（缺 ∥ 非数 ∥ ≤0）**静默不落**（合法缺省 = 用模型规格值，非错误）。返回错误串或 null。 */
-export function addProviderEntry({ preset, custom, key, proxy, context } = {}) {
+ *  返回错误串或 null。 */
+export function addProviderEntry({ preset, custom, key, proxy } = {}) {
   let providers
   try {
     ({ providers } = resolveProviders())
@@ -256,12 +244,11 @@ export function addProviderEntry({ preset, custom, key, proxy, context } = {}) {
     return "Add provider needs a preset or a custom config"
   }
 
-  // #1027（三端对齐批）：走 proxy 旗——仅真值落键（运行期 = 逐渠 `proxy: true` ∧ 代理 `uri` 在案）
+  // #1027（三端对齐批）：走 proxy 旗——仅真值落键（运行期 = 逐渠 `proxy: true` ∧ 代理 `uri` 在案——无全局闸；2026-10-08）
   if (proxy === true) entry.proxy = true
 
-  // **本仓 fork**：providers[].context（K 单位 —— PROVIDER.md §15）：正整数才落键（其余静默不落 = 用模型规格值）。
-  const ctxK = Number(context)
-  if (Number.isInteger(ctxK) && ctxK > 0) entry.context = ctxK
+  // #1062（PROVIDER.md §6.23）：落条与置钥合为**一次**写——单写原子（不被两段写撕开 ⇒ 半状态
+  // 不可达）；F5b 冲突 ⇒ 提示串且零落盘（条目 ∥ 钥俱不落）。
   const k = (key || "").trim()
   const r = persistRaw((raw) => {
     (raw.providers ??= []).push(entry)

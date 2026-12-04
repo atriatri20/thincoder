@@ -2,9 +2,14 @@
  * model-specs.test.mjs — 模型规格面（命名空间剥离泛化 + 用户覆写表 + 生效序）。
  *
  * 背景（2026-10-10）：反代 ∕ 聚合网关给模型名加**路由前缀**（`cn:` / `global:` / `a/b/c`），
- * 原 `lookupSpec` 只剥「第一个 `/` 前段一次」⇒ 全部落 DEFAULT_SPEC（128K/32K/无思考）。
+ * 原 `lookupSpec` 只剥「第一个 `/` 前段一次」⇒ 全部落 DEFAULT_SPEC（无思考）。
  * 本档锁：①边界剥离真值表（含反例——不许误命中）；②覆写表清洗与命中（精确 ∕ 前缀 ∕ 边界）；
- * ③生效序（DEFAULT < 表命中 < modelOverrides < providers[].context）；④既有契约零回归。
+ * ③生效序；④既有契约零回归；⑤0.12.1 重植面（覆写叶经 `providerSpecResolution` 带出 ∥ `matched` 判据 ∥ 预算面）。
+ *
+ * 重锚记录：
+ * - 2026-12-05（上游 0.12.1 合并批）：渠道级 `providers[].context`（K）已于上游 2026-11-29 退役 ⇒ 生效序去掉该层，
+ *   改为「DEFAULT < 表命中 < modelOverrides.context < 顶层 `config.modelContext`」；DEFAULT_SPEC 上游已改 256K（128K 字面随改）。
+ * - 同批复原 `lookupSpec` 的冒号边界（0.11.3∕0.11.4 合并重拼时曾被上游纯斜杠版覆盖——①真值表与 gemini 行锁当时即红）。
  *
  * 跑法（仓根）：node --test thincoder-core/test/model-specs.test.mjs（或 `npm test` 全绿门禁）。
  */
@@ -12,12 +17,16 @@ import test from "node:test"
 import assert from "node:assert/strict"
 
 import {
-  specForModel, specMatch, providerSpec, setModelOverrides, getModelOverrides, effortDefaultFor,
+  specForModel, specMatch, providerSpec, providerSpecResolution, setModelOverrides, getModelOverrides, effortDefaultFor,
 } from "../model-specs.mjs"
+import { requestBudget } from "../window-policy.mjs"
 import { isNonVisionModel } from "../attachments.mjs"
 
 /** 每用例前清空覆写表（模块级单写者——用例间不得互相污染）。 */
 const clearOverrides = () => setModelOverrides({})
+
+/** 默认规格现值（上游 2026-11-29 起 256K ∕ 32K——本档只锁「落默认」这一事实，数值随上游表走）。 */
+const DEFAULT = { context: 262_144, maxOutput: 32_000 }
 
 test("L1 · 冒号 ∕ 斜杠 ∕ 多段前缀剥离命中内置表（用户真实模型 ID 真值表）", () => {
   clearOverrides()
@@ -52,7 +61,7 @@ test("L1 · 反例：前缀之外不得误命中（未登记名一律落 DEFAULT
     const r = specMatch(id)
     assert.equal(r.matched, false, `${id} 不得命中（冒号 ∕ 斜杠边界后无已知名前缀）`)
     assert.equal(r.source, "default", `${id} 来源 = 兜底`)
-    assert.deepEqual(r.spec, { context: 128_000, maxOutput: 32_000 }, `${id} = DEFAULT_SPEC`)
+    assert.deepEqual(r.spec, DEFAULT, `${id} = DEFAULT_SPEC`)
   }
 })
 
@@ -81,7 +90,7 @@ test("L2 · 覆写表：精确键 ∕ 前缀键 ∕ 边界剥离三径命中，�
   assert.equal(auto.source, "override")
   assert.deepEqual(auto.spec.reasoningEffortEnum, ["low", "high", "max"])
   assert.equal(auto.spec.thinking, true)
-  assert.equal(auto.spec.context, 128_000, "覆写未写 context ⇒ 沿用 DEFAULT_SPEC")
+  assert.equal(auto.spec.context, DEFAULT.context, "覆写未写 context ⇒ 沿用 DEFAULT_SPEC")
 
   const viaBoundary = specMatch("qdcn/qfmodel") // 边界剥离后命中键 `qfmodel`
   assert.equal(viaBoundary.source, "override")
@@ -113,10 +122,54 @@ test("L3 · effortDefaultFor：内置前缀表 + 覆写优先 + 边界剥离", (
   clearOverrides()
 })
 
-test("生效序：DEFAULT_SPEC < 内置表 < modelOverrides < providers[].context", () => {
+test("生效序：DEFAULT_SPEC < 内置表 < modelOverrides.context < config.modelContext（渠道级 providers[].context 已退役）", () => {
   setModelOverrides({ "cn:glm-5.3": { context: 500_000 } })
   assert.equal(specForModel("cn:glm-5.3").context, 500_000, "覆写盖内置")
-  assert.equal(providerSpec({ model: "cn:glm-5.3", context: 64 }).context, 65_536, "渠道级最具体（K 单位 ×1024）")
+  // 上游 2026-11-29 退役渠道级 `providers[].context`：条目上的旧键**只停读**（不归一 ∕ 不告警）⇒ 落覆写层
+  assert.equal(providerSpec({ model: "cn:glm-5.3", context: 64 }).context, 500_000, "渠道级旧键不再参与解析")
+  assert.equal(providerSpecResolution({ model: "cn:glm-5.3", context: 64 }).source, "override", "来源 = 覆写（非旧 provider-override）")
+  // 顶层 `config.modelContext`（L1，K 单位——×1024 只在解析乘点）最高
+  const declared = providerSpecResolution({ model: "cn:glm-5.3" }, { modelContext: { "cn:glm-5.3": 300 } })
+  assert.equal(declared.source, "modelContext")
+  assert.equal(declared.spec.context, 307_200, "L1 K 单位 ×1024")
+  clearOverrides()
+})
+
+test("0.12.1 重植：覆写叶经 providerSpecResolution 带出 ∥ `matched` 判据 ∥ 预算面同源", () => {
+  clearOverrides()
+  // 上游 2026-12-03 收正后 `requestBudget` 只认 `providerSpecResolution` 那一份 spec ⇒ 覆写的 maxOutput 等叶必须从链里带出
+  setModelOverrides({ "qdcn/qfmodel": { context: 1_000_000, maxOutput: 384_000, thinking: true, multimodal: true } })
+  const full = providerSpecResolution({ name: "qd", model: "qdcn/qfmodel" })
+  assert.equal(full.source, "override")
+  assert.equal(full.matched, true, "覆写声明了 maxOutput ⇒ 输出上限可信（不落窗口 ÷ 4）")
+  assert.equal(full.spec.context, 1_000_000)
+  assert.equal(full.spec.maxOutput, 384_000, "maxOutput 叶随链带出")
+  assert.equal(full.spec.thinking, true, "非窗口叶浅合并带入")
+  assert.equal(full.spec.multimodal, true)
+  const budget = requestBudget({ name: "qd", model: "qdcn/qfmodel" }, undefined, undefined, undefined)
+  assert.equal(budget.maxTokens, 384_000, "实发 max_tokens = 覆写 maxOutput（基准 × 比例 1 × 抬底 × 半窗封顶 500K）")
+  assert.equal(budget.limit, 616_000, "limit = 窗口 − 预留")
+  assert.equal(budget.maxTokensSource, "spec")
+  assert.equal(budget.windowSource, "override")
+
+  // 覆写只写非 context 叶：context 落下一层，其余叶照带；无 maxOutput 声明 ⇒ matched=false（输出预留走窗口 ÷ 4）
+  setModelOverrides({ "nope-unknown": { thinking: true } })
+  const thin = providerSpecResolution({ model: "nope-unknown" })
+  assert.equal(thin.source, "default")
+  assert.equal(thin.matched, false, "静态表未命中且覆写未声明 maxOutput")
+  assert.equal(thin.spec.context, DEFAULT.context, "context 叶缺 ⇒ 落默认")
+  assert.equal(thin.spec.thinking, true, "thinking 叶仍带入")
+  const thinBudget = requestBudget({ model: "nope-unknown" }, undefined, undefined, undefined)
+  assert.equal(thinBudget.maxTokensSource, "absent")
+  assert.equal(thinBudget.maxTokens, Math.floor(DEFAULT.context / 4), "absent 档 = 模型窗口 ÷ 4")
+
+  // 内置表命中 + 覆写只改一个叶：其余叶沿用表行
+  setModelOverrides({ "cn:deepseek-v4-flash": { reasoningEffortDefault: "max" } })
+  const mixed = providerSpecResolution({ model: "cn:deepseek-v4-flash" })
+  assert.equal(mixed.source, "spec")
+  assert.equal(mixed.matched, true)
+  assert.equal(mixed.spec.context, 1_000_000, "未覆写的叶 = 表行值")
+  assert.equal(mixed.spec.reasoningEffortDefault, "max", "覆写叶盖表行")
   clearOverrides()
 })
 
@@ -132,11 +185,11 @@ test("L2 · multimodal 叶翻转（文本 ∕ 多模态区分——附件门 ∕
 
 test("既有契约零回归：非串 ∕ 空串 ∕ DEFAULT_SPEC 形状 ∕ providerSpec 基线", () => {
   clearOverrides()
-  assert.deepEqual(specForModel(42), { context: 128_000, maxOutput: 32_000 }, "非串 ⇒ DEFAULT_SPEC")
-  assert.deepEqual(specForModel(""), { context: 128_000, maxOutput: 32_000 }, "空串 ⇒ DEFAULT_SPEC")
-  assert.equal(providerSpec({ model: true }).context, 128_000, "非串 model ⇒ 默认规格")
-  assert.equal(providerSpec({ model: "glm-4.6" }).context, 128_000, "命名三面串值基线")
-  assert.deepEqual(specForModel(42), { context: 128_000, maxOutput: 32_000 }, "DEFAULT_SPEC 未被覆写污染")
+  assert.deepEqual(specForModel(42), DEFAULT, "非串 ⇒ DEFAULT_SPEC")
+  assert.deepEqual(specForModel(""), DEFAULT, "空串 ⇒ DEFAULT_SPEC")
+  assert.equal(providerSpec({ model: true }).context, DEFAULT.context, "非串 model ⇒ 默认规格")
+  assert.equal(providerSpec({ model: "glm-4.6" }).context, DEFAULT.context, "表内无该名 ⇒ 默认规格（随 DEFAULT_SPEC 现值）")
+  assert.deepEqual(specForModel(42), DEFAULT, "DEFAULT_SPEC 未被覆写污染")
 })
 
 test("cherry-pick 锁：gemini 3.7 ∕ 3.8 flash 行（上游 #1198 · 1M ∕ 64K ∕ 恒思考）", () => {

@@ -669,6 +669,9 @@ test("腿 5·禁词零命中（八词 ∥ 词界 ∥ 历史批名不计面）+ �
     { file: "views/chat-model.mjs", pattern: /blocks: mode === "none" \? \[\] : visible/, why: "模型投影（读面）" },
     { file: "views/pool-tree.mjs", pattern: /blocks: mode === "none" \? \[\] : blocks/, why: "模型投影（读面）" },
     { file: "views/statusline.mjs", pattern: /blocks: state\?\.blocks \?\? \[\]/, why: "模型投影（读面）" },
+    // fork · 会话切换快照批 2026-10-24（登记 2026-12-05——上游 0.12.1 合并批清账：两写点自该批起在场，白名单未随登记）。
+    { file: "events.mjs", pattern: /flowSnaps = \{ \.\.\.\(state\.flowSnaps \?\? \{\}\), \[prev\]: \{ blocks: state\.blocks, history: state\.history \} \}/, why: "快照拍摄（切走时把现流存入 `flowSnaps`——快照记录内键，非状态顶层 blocks 写）" },
+    { file: "events.mjs", pattern: /out = \{ \.\.\.out, blocks: snap\.blocks, history: snap\.history \}/, why: "快照还原整置（切回时还原离场前流——`snapRestored` 旗标令页读首屏 build 让位，故不经作业单；切回回放在飞内容不丢）" },
   ]
   const unlisted = []
   let scanned = 0

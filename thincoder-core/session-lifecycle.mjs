@@ -18,8 +18,8 @@
  */
 
 import { existsSync } from "node:fs"
-// §6.17：auto 派生值只进显示面（compactThresholdResolved）——显式键 agent.compactThreshold 永不被改写
-import { resolveCompactThreshold, resolveSessionWorkMode, setConfigWorkMode } from "./config.mjs"
+// §6.17：显式键 `agent.compactThreshold` 永不被改写；auto 派生线在读数上现算，本档不缓存它。
+import { bindProviderContextPolicy, resolveSessionWorkMode, setConfigWorkMode } from "./config.mjs"
 // 槽面判据单源（#841 KD-841-2：槽渠道 key 门 + 模型面序——PROVIDER.md §6.22）。
 import { hasKey, resolveChannelModel, resolveProviderPlan } from "./model-ref.mjs"
 // 旧线补来源（AGENT-LOOP.md §5.5.4 补行）：槽 `activeProvider` 是非空字符串且与运行态不同时，给无标记的 assistant 消息补会话级来源。
@@ -135,8 +135,7 @@ function normalizePendingInject(raw) {
  *  "三支"误读）：
  *  ① 槽 provider 存在 → provider/model 按槽值设（模型链 = 槽模型 → `defaultModel` 属本渠道 ⇒ 其模型段；
  *     两档皆无 ⇒ `null`——2026-10-09 清除批：原 `providers[].model` 回落退场；`defaultModel` 经
- *     `resolveProviderPlan` 参与模型面）+ 刷新显示面
- *     `compactThresholdResolved`（auto 时——按恢复后模型；显式键 `compactThreshold` 零改写）；
+ *     `resolveProviderPlan` 参与模型面；显式键 `compactThreshold` 零改写——派生线在读数上现算，不缓存）；
  *  ② 槽 provider 没了 → D-S3 保留——静默保持现状（config 有效则有效——两方都无效由调用侧
  *     复验 validateProvider 弹重选）。
  *  删旧支："activeModel==null 清 stale override 回渠道默认"——前提 = 渠道默认字段——已随
@@ -197,6 +196,10 @@ export function applySession(agent, data, opts = {}) {
   // and a slot with neither field restores normal — config `agent.mode` is never a restore authority
   // (SESSION.md §8, CONFIG.md §5.4).
   setConfigWorkMode(agent.config, resolveSessionWorkMode(data))
+  // 槽档刚落进 config，运行时 provider 的派生视图（`mode` ∥ `contextCaps`）必须同拍跟上：下面槽 provider
+  // 可用时分支①会重绑自己的拷贝，不可用时 provider 仍是装配期那一份——不重绑它，窗口与压缩线会按上一个
+  // 档位算（`/config` 与状态行报两个数）。两处重绑同一对函数，不另写第二份判据。
+  bindProviderContextPolicy(agent.provider, agent.config)
   // ENG-PLAN-EXCLUSION（FR31 ③ / KD10——恢复点①·CLI `applySession`）：工程模式 ⇒ planMode 恒
   // false（内存位 + 未注入的 plan 提示语）——防「工程纪律 × plan 只读」半状态随槽恢复复活。
   // **槽不就地回写**：内存值在下一次 `saveSession` 随 `planMode` 字段自然收正（`session.mjs`）。
@@ -251,12 +254,9 @@ export function applySession(agent, data, opts = {}) {
     agent.activeProvider = slotProvider.name
     agent.activeModel = slotModel
     agent.provider = { ...slotProvider }
+    // 派生视图（CONTEXT-COMPACTION.md §2.1 档位上限）：这一行是拷贝，档位与档位上限表随拷贝重绑；槽的 mode 上一行刚由 setConfigWorkMode 落进 config。
+    bindProviderContextPolicy(agent.provider, agent.config)
     if (slotModel) agent.provider.model = slotModel
-    // §6.17：恢复后 auto 派生线随槽模型跟手——只刷新显示面 compactThresholdResolved（显式键不写；
-    // 判定阈值本身由 setup.mjs 每 run 现算，不依赖本值）
-    if (switched && agent.config?.agent?.compactThresholdAuto && typeof agent.provider.model === "string" && agent.provider.model) {
-      agent.config.agent.compactThresholdResolved = resolveCompactThreshold(null, agent.provider).value
-    }
     // 会话级档位施加（§6.21 判据句 4——在模型合并支之后，以**合并后**的 `provider.model` 判 spec；
     // 三端共用本施加面）：`"off"` 记号 ⇒ 该模型有 off 路径才设关思考形（effort 族该形为 `null`
     // ⇒ 另置 `reasoningEffort: "none"`——§16.4 载荷门，单源 = `think-off.mjs`）；枚举字面 ⇒ 直置；
@@ -264,18 +264,22 @@ export function applySession(agent, data, opts = {}) {
     if (data.effort != null) {
       // 非串 model（外端脏载 / 手工档）按未登记归一——本块不因类型脏载抛（同 `resolveEffortPatch` 口径）
       const spec = specForModel(typeof agent.provider.model === "string" ? agent.provider.model : "")
+      // 2026-12-03 批（台账 #133）：槽的 effort 恢复写**设置层会话视图**（`agent.modelParams`）——
+      // 不再是 `agent.provider` 上的字段（用户裁定「不应该有任何 provider 级别的模型参数」）。
+      agent.modelParams ??= {}
       if (data.effort === "off") {
         if (thinkOffPath(spec)) {
           const shape = thinkOffShape(spec)
-          agent.provider.thinking = shape
-          if (shape === null) agent.provider.reasoningEffort = "none"
+          agent.modelParams.thinking = shape
+          if (shape === null) agent.modelParams.reasoningEffort = "none"
         }
       } else if (spec?.reasoningEffortEnum?.includes(data.effort)) {
-        agent.provider.reasoningEffort = data.effort
+        agent.modelParams.reasoningEffort = data.effort
       }
     }
     // §6.17.1 链二读面：估算校准样本随槽恢复——上行刚把 `provider` 按槽值落定，key 同源校验才有意义
-    // （四条校验在 `restoreTokenSample`：形状 / est 版本 / key 同源 / 下界 1；不合格 ⇒ 未校准档）。
+    // （四条校验在 `restoreTokenSample`：形状 / est 版本 / key 同源 / 比值下界；不合格 ⇒ 未校准档）。比值下界
+    // 取 `token-window.mjs` 的 `TOKEN_RATIO_MIN`——不在这里写死数值（2026-12-03 由 1 放开，见 §3）。
     restoreTokenSample(agent, data.estimateSample, agent.provider)
     // 旧线补来源（AGENT-LOOP.md §5.5.4 补行 · 槽渠道解析之后、机读线装回之后）：槽 `activeProvider` 是非空字符串且与运行态
     // `agent.provider.name` 不同时，给无标记的 assistant 消息补会话级来源；空串与缺键（无会话级证据）一律不补。补来源是尽力而为，
@@ -492,12 +496,15 @@ export function slotOccupancy(cwd, slot) {
  *     ⇒ 落链）∥ 无槽模型 ⇒ 现行模型链回落（`defaultModel` 属本渠道 ⇒ 其模型段；两档皆无 ⇒ `null`——
  *     `resolveChannelModel`，2026-10-09 清除批：渠道单值模型退场，零静默回落）；未命中 ⇒ `fallback`
  *     （支 ②「静默保持现状」的装配口径 = `loadConfig().provider`）；
- *  ④ 公式 = 核 `historyPercent`（= `historyReading` 的 `pct` 薄转口；与 CLI ∥ VSC 同一实现点的投影）；
- *     第三参 = 槽样本经 `sampleRatio` 取的校准比。档位不是入参（§2.1 ∥ §2.3）：有效窗口恒等于模型窗口，
- *     打开态分母因此只由渠道那一行决定，槽里的 `mode` 不参与读数。
- *  **零副作用**：`data` / `providers` / `fallback` / `defaultModel` 皆入参（不读盘、不写盘、不改任何进程态）；
+ *  ④ 档位闸 = `bindProviderContextPolicy` 绑在**合并后那张拷贝**上（入参对象零改写）：档位取槽 `mode`、
+ *     上限表取 `caps`（缺参 ⇒ DEFAULTS 那张表）。打开态分母与恢复后的状态行因此是同一个有效窗口
+ *     `min(模型窗口, 槽档上限)`（§2.1，2026-11-28 用户裁决）；
+ *  ⑤ 公式 = 核 `historyPercent`（= `historyReading` 的 `pct` 薄转口；与 CLI ∥ VSC 同一实现点的投影）；
+ *     第三参 = 槽样本经 `sampleRatio` 取的校准比；第四参 `settings` = `{ agent: { contextCaps: caps }, modelContext }`
+ *     （模型窗口声明住设置层顶层——2026-12-03 批，不挂 provider）。
+ *  **零副作用**：`data` / `providers` / `fallback` / `defaultModel` / `caps` / `modelContext` 皆入参（不读盘、不写盘、不改任何进程态）；
  *  `data` 非对象 ⇒ `0`（与空历史同值——「非正 ⇒ 零节点」显示门归端侧，沿 `historyPercent` 空历史口径）。 */
-export function sessionReading(data, { providers, fallback, defaultModel } = {}) {
+export function sessionReading(data, { providers, fallback, defaultModel, caps, modelContext } = {}) {
   if (data === null || typeof data !== "object") return 0
   const full = Array.isArray(data.history) ? data.history : []
   const ch = normalizeContextHistory(data.contextHistory)
@@ -509,8 +516,13 @@ export function sessionReading(data, { providers, fallback, defaultModel } = {})
   // #638：非串 ∕ 空串 `activeModel` 归一（与 applySession 模型合并支 ① 同判）——脏值不达 `historyPercent`；
   // 未登记 ⇒ 落现行模型链（`defaultModel` 属本渠段 ∥ `null`——渠道单值退场，2026-10-09 清除批）。
   const slotModel = (typeof data.activeModel === "string" && data.activeModel) ? data.activeModel : null
-  const provider = entry
+  const base = entry
     ? { ...entry, model: slotModel ?? resolveChannelModel(entry, defaultModel ?? null) }
     : fallback
-  return historyPercent(line, provider, sampleRatio(data.estimateSample, provider))
+  // 档位闸（④）：打开态分母与恢复后的状态行是同一个有效窗口 `min(模型窗口, 槽档上限)`。
+  // 绑在合并后那张拷贝上——`bindProviderContextPolicy` 改的是传入对象，入参（`providers` 表 / `fallback`）一个字节不动。
+  const provider = base && typeof base === "object"
+    ? bindProviderContextPolicy({ ...base }, { agent: { mode: resolveSessionWorkMode(data), contextCaps: caps } })
+    : base
+  return historyPercent(line, provider, sampleRatio(data.estimateSample, provider), { agent: { contextCaps: caps }, modelContext })
 }

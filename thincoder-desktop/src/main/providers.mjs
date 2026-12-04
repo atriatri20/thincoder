@@ -1,10 +1,12 @@
 /**
  * providers.mjs — provider 族通道：`provider:list` / `provider:save` / `provider:remove` /
- * `provider:verify`（批档 §2.4 契约）+ B10 W2 四出口 + **`provider:setModelContext`（上下文写面批 · 按模型 K 声明）**。
+ * `provider:verify`（批档 §2.4 契约）+ B10 W2 四出口
+ * + **`provider:setGrounding`（Google 搜索接地批 · Google Search 接地旗）**。
  *
- * **上下文写面批（2026-10-23 · `PROVIDER.md` §6.15「写面」）**：设计受影响文件表只列渲染面三档；本档与
- * `ipc-relays.mjs` ∥ `ipc-registry.mjs` ∥ `src/preload/preload.cjs` 为通道落点（无通道 ⇒ 渲染面 `ask` 必拒，交付必需）。
- * 写面判据 = 核 `normalizeModelKey` ∥ `positiveInt`（零端侧副本，零端侧 ×1024）。
+ * **2026-12-03（用户裁定逐字「我他妈的自己部署的服务器我也不会写在provider上！」）**：`provider:setModelContext`
+ * （按模型 K 声明）随 `modelContext` 撤出 provider 条目**退场**——模型窗口声明住设置层顶层 `config.modelContext`；
+ * 旧键 `providers[].modelContext` 只停读（`config.mjs` 同节）。本档与 `ipc-relays.mjs` ∥ `ipc-registry.mjs` ∥
+ * `src/preload/preload.cjs` 的该通道一并撤除。
  *
  * 纪律（§2.3 写面条款）：配置读写**只**经核 `config-io.mjs`（`resolveProviders` 读 /
  * `addProviderEntry`·`removeProviderEntry` 变更子 / `writeConfigAtomic` 唯一写盘执行体）；
@@ -38,9 +40,6 @@ import {
   _configPath, addProviderEntry, removeProviderEntry, removeProviderKeyFromConfig,
   resolveProviders, setProviderKey, writeConfigAtomic,
 } from "@thincoder/core/config-io.mjs"
-// L1 人工声明（按模型，K）的写面判据 = 核单源（键归一末段尺子 + 正值谓词）——端侧零第二套匹配语义。
-import { normalizeModelKey, positiveInt } from "@thincoder/core/model-context.mjs"
-import { formatDeclaredContextK, providerSpec } from "@thincoder/core/model-specs.mjs"
 import { customFieldsError, probeAdmission, probeTargetOf } from "@thincoder/core/provider-flows.mjs"
 import { admissionOf, probeChannelModels } from "@thincoder/core/provider/list-models.mjs"
 import { proxyFetch } from "@thincoder/core/proxy.mjs"
@@ -57,34 +56,6 @@ const SHAPES = ["preset", "custom"]
 /** 条目是否持密钥（空串 = 无——核 `apiKey` 缺省空串）。 */
 function hasKeyOf(entry) {
   return typeof entry?.apiKey === "string" && entry.apiKey.length > 0
-}
-
-/** 已声明映射投影（回执用）：**原值**透传（键存在即算——值非法的条目也保留，设计 §6.15：非法值条目同样要能删掉；
- *  非对象 / 数组 ⇒ 空表）。 */
-function rawModelContextOf(entry) {
-  const table = entry?.modelContext
-  if (table === null || typeof table !== "object" || Array.isArray(table)) return {}
-  return { ...table }
-}
-
-/** 已声明展示串投影（回执用）：**经核 `formatDeclaredContextK(k)` 出词**（K→token 展示换算只一处——手拼会在
- *  1024K 上出 `1024K` 而核出 `1M`）；只投影合法正整数（非法值条目保留在原值表里供删除，但不展示为 K）。 */
-function modelContextTextOf(entry) {
-  const table = entry?.modelContext
-  if (table === null || typeof table !== "object" || Array.isArray(table)) return {}
-  const out = {}
-  for (const [key, value] of Object.entries(table)) {
-    const k = positiveInt(value)
-    if (k !== null) out[key] = formatDeclaredContextK(k)
-  }
-  return out
-}
-
-/** 按末段尺子找既有键（写面键处理单源 = 核 `normalizeModelKey`——末段相等、大小写不敏感）。 */
-function matchingContextKeys(table, model) {
-  const target = normalizeModelKey(model)
-  if (!target) return []
-  return Object.keys(table).filter((key) => normalizeModelKey(key) === target)
 }
 
 /** 派生条目隐藏判据（B1 批 · 台账 #1212 —— 单源 = `docs/core/design/TEAM.md` §2.4 ∥ `PROVIDER.md` §6.25）：
@@ -108,22 +79,25 @@ function presetChoices() {
 }
 
 /**
- * `provider:list` ⇒ `{ ok, presets:[{ name, desc, baseURL }], providers:[{ name, shape, baseURL, hasKey, maskedKey, active, proxy, modelContext, modelContextText, context, available?, unavailableReason? }], active, defaultModel }`。
- * **上下文写面批（2026-10-23 · `PROVIDER.md` §6.15）**：逐行增三键——`modelContext`（已声明映射原值，K，供编辑面回显）
- * + `modelContextText`（同键的展示串，经核 `formatDeclaredContextK` 出词——渲染面零拼串）
- * + `context`（`providerSpec(entry).context` 解析值，token；渠道条目不携 `model` ⇒ 除旧键外落 L5 默认，供百分比面）。
- * 行面展示读 `modelContextText`（父裁：`context` 留给带 `model` 的用量面——渠道粒度的解析值不属于卡片）。
+ * `provider:list` ⇒ `{ ok, presets:[{ name, desc, baseURL }], providers:[{ name, shape, baseURL, hasKey, maskedKey, active, proxy, format, grounding, available?, unavailableReason? }], active, defaultModel }`。
+ * **2026-12-03**：逐行三键 `modelContext` ∥ `modelContextText` ∥ `context` 随 provider 条目模型窗口声明退场
+ * （用户裁定——窗口声明住设置层顶层 `config.modelContext`）。
  * **2026-10-09 清除批**：行去 `model` 键（渠道条目不携模型）；顶层增 `defaultModel`（核 `loadConfig` 单源
  * 直取 —— 渲染面「激活渠道 ∥ 当前模型」两读数由该复合串直读；缺 ∕ 非串 ⇒ `null`）。
- * **本仓 fork 增**：行另携上下文窗口两键（`context` = 覆写原文 K 单位 ∥ `contextTokens` = 生效值——`providerSpec` 单源）。 * `presets` = 核预设表投影（24 条 · 序 = 核表声明序——供设置面渠道段与首启向导第一步选预设，
- * 消费面无第二份表）；`shape` = 名在核预设表 ⇒ `preset`，否则 `custom`；
- * `active` 单源 = 核 `resolveProviders().activeProvider`
- * （= `defaultModel` 的 provider 段 ⇒ 命中行同时 `provider.active` 与顶层 `active` 双读一致）。
  * **2026-10-04 端差收正（采用按钮显示源修复）**：增顶层 `defaultModel`（真值复合串逐字直传 ∥ 缺 ⇒ null）——
  * 渲染面「当前模型」读数直取本键（对齐 VSC `settings.mjs:160` 直读 `loadRaw().defaultModel`），不再经渠行
  * `model` 字段重算：渠道条目 `model` = 建渠时默认（`provider:save` 播种），采用径（`settings:agent`
  * `defaultModel` patch）**不回写渠行** ⇒ 两值分叉时旧径显示失真（采用成功而界面恒不刷新——真机实锤）。
- * **S5 增**：逐行 `proxy` = 渠级代理位（布尔投影）；**S3 增**：逐行 `available` ∕ `unavailableReason` **读核落账**
+ * **本仓 fork 注（上游 0.12.1 合并）**：原「行携上下文窗口两键（`context` ∥ `contextTokens`）」随渠道级
+ * `providers[].context` 退役一并撤除——渠道条目不携模型，`providerSpec(条目)` 只能落默认规格（假读数）；
+ * 按模型的窗口声明走 fork 覆写表（`model:spec` 三通道）∥ 顶层 `config.modelContext`。
+ * `presets` = 核预设表投影（24 条 · 序 = 核表声明序——供设置面渠道段与首启向导第一步选预设，
+ * 消费面无第二份表）；`shape` = 名在核预设表 ⇒ `preset`，否则 `custom`；
+ * `active` 单源 = 核 `resolveProviders().activeProvider`
+ * （= `defaultModel` 的 provider 段 ⇒ 命中行同时 `provider.active` 与顶层 `active` 双读一致）。
+ * **S5 增**：逐行 `proxy` = 渠级代理位（布尔投影）；**Google 搜索接地批**：逐行 `format`（缺 ∥ 非串 ⇒ `null`）
+ * + `grounding`（布尔投影）——行面仅 `format === "google"` 渲接地开关（判据同核发送面 `google.mjs`）；
+ * **S3 增**：逐行 `available` ∥ `unavailableReason` **读核落账**
  * （`admissionOf` —— 最近一次落账；**未落账 ⇒ 两键缺席** —— 禁假造；`unavailableReason` = 核失败句逐字）。
  * **B1 批增（台账 #1212）**：派生条目隐藏判据——`derived === true` ∧ 无 key（团队段退出态）不入行集
  * （`isHiddenDerived`）——登录态（有 key）照常在场；判据单源 = 核 `team.mjs` 条目形。
@@ -145,18 +119,13 @@ export function providerList() {
         name: p.name,
         shape: PROVIDER_PRESETS[p.name] ? "preset" : "custom",
         baseURL: p.baseURL ?? "",
-        // 上下文窗口两键（2026-10-10 · 模型参数能力批）：`context` = 渠道级覆写原文（**K 单位**，未设 ⇒
-        // 键缺席）；`contextTokens` = **生效值**（`providerSpec` 单源——覆写 ×1024 ∥ 模型规格值）。
-        ...(Number.isInteger(p.context) && p.context > 0 ? { context: p.context } : {}),
-        contextTokens: providerSpec(p).context,
         hasKey,
         maskedKey: hasKey ? maskKey(`providers.${p.name}.apiKey`, p.apiKey) : null,
         active: p.name === activeProvider,
         proxy: p.proxy === true, // S5：渠级代理位投影
-        // 上下文写面批：已声明映射**原值**（键存在即算——非法值条目同样要能删掉）+ 展示串（核格式器单源）+ 链解析值。
-        modelContext: rawModelContextOf(p),
-        modelContextText: modelContextTextOf(p),
-        context: providerSpec(p).context,
+        // Google 搜索接地批：`format` = 行面开关判据（仅 Google 格式渠道渲）；`grounding` = 接地旗投影。
+        format: typeof p.format === "string" ? p.format : null,
+        grounding: p.grounding === true, // 发送面同判据 = 核 `google.mjs` `provider.grounding === true`
         ...(admission ? { available: admission.ok === true } : {}),
         ...(admission && admission.ok === false && typeof admission.reason === "string" && admission.reason !== ""
           ? { unavailableReason: admission.reason } : {}),
@@ -204,25 +173,15 @@ export function providerSave(payload) {
   const key = typeof payload?.key === "string" && payload.key ? payload.key : undefined
   // KD-75 ④：走 proxy 旗随载荷（仅真值落键 —— 判据单源 = 核 `addProviderEntry` `proxy === true`）。
   const proxy = payload?.proxy === true
-  // 上下文窗口（2026-10-10 · 模型参数能力批）：`context` 在场 ⇒ 必为正整数（**K 单位**）；非法 ⇒ `invalid-value`
-  // 零写盘（表单显式报错；缺 ⇒ 不落键 = 用模型规格值）。核 `addProviderEntry` 侧另有静默门（直调方兜底）。
-  const rawContext = payload?.context
-  const hasContext = rawContext !== undefined && rawContext !== null && String(rawContext).trim() !== ""
-  let context
-  if (hasContext) {
-    const k = Number(rawContext)
-    if (!Number.isInteger(k) || k <= 0) return { ok: false, reason: "invalid-value" }
-    context = k
-  }
   let err
   if (shape === "preset") {
-    err = addProviderEntry({ preset: name, key, proxy, context })
+    err = addProviderEntry({ preset: name, key, proxy })
   } else {
     const baseURL = String(payload?.baseURL ?? "").trim()
     const format = payload?.format ?? "openai"
     // 自定形必填步序（baseURL → format）+ 协议域 = 核流程族判据（R8）——端侧零副本、拒码照旧。
     if (customFieldsError({ baseURL, format }) !== null) return { ok: false, reason: "invalid-shape" }
-    err = addProviderEntry({ custom: { name, baseURL, format }, key, proxy, context })
+    err = addProviderEntry({ custom: { name, baseURL, format }, key, proxy })
   }
   if (err) return { ok: false, reason: err }
   probeAfterWrite(name) // S3：加渠道 = 配置写入面 —— 写后探一次（零阻断）
@@ -294,89 +253,36 @@ export function providerSetProxy(payload) {
 }
 
 /**
- * `provider:setContext(payload)` ⇒ `{ ok:true, reason:null }` ∥ `{ ok:false, reason }`（2026-10-10 · 模型参数
- * 能力批 —— CLI `/model → Set context window` 的桌面对位）。
- *
- * 载荷 `{ name, context }`：`context` = **K 单位**正整数（128 = 128K）∥ `null` ∕ 空串 ⇒ **清除覆写**
- *（回模型规格值 —— 与 CLI `setContextFlow` 空输入同义）。渠道级 `providers[].context` 与**模型级**
- * `modelOverrides.<id>.context`（tokens）分工：渠道级 = 端点差异（同模型跨端点窗口不同），模型级 = 模型能力。
- * 写面 = 核唯一写盘执行体（端侧零自写盘）+ 回读核验（零假成功 —— 沿 `provider:setProxy` 同形）。
- * 生效面注：核 `loadConfig` 的 `compactThreshold` 由装载期派生 ⇒ 本写对**已在跑的会话**不追溯
- *（下个会话 ∕ 下次装载生效 —— 与 `provider:save` 同限，非本通道独有）。
+ * `provider:setGrounding(payload)` ⇒ 同形信封：载荷 `{ name, grounding }`（布尔）—— Google Search 接地旗
+ * （**三端同判据**：CLI `setProviderGroundingFlow` ∥ VSC `handleSetProviderGrounding` ∥ 桌面本通道）：
+ * `true` ⇒ 写 `grounding:true`；`false` ⇒ **删键**（不落 `grounding:false`）；写经核 `writeConfigAtomic`。
+ * **仅 Google 格式渠道**（判据与核发送面同源 = `provider.format === "google"` —— `google_search` 是 Gemini
+ * 服务端内置工具，其它格式下发只会得到一个永远不发出去的键）：非 Google 渠道**写盘前拒**，`reason` 点名原因。
+ * 写后回读核验（零假成功）；条目不在配置 ⇒ `unavailable`。
  */
-export function providerSetContext(payload) {
+export function providerSetGrounding(payload) {
   const name = String(payload?.name ?? "").trim()
-  if (!name) return { ok: false, reason: "invalid-shape" }
-  const raw = payload?.context
-  const clear = raw === null || raw === undefined || String(raw).trim() === ""
-  let k = null
-  if (!clear) {
-    const n = Number(raw)
-    if (!Number.isInteger(n) || n <= 0) return { ok: false, reason: "invalid-value" }
-    k = n
-  }
-  if (!resolveProviders().providers.some((p) => p.name === name)) return { ok: false, reason: "unavailable" }
-  const w = writeConfigAtomic(_configPath(), (disk) => {
-    const entry = (Array.isArray(disk.providers) ? disk.providers : []).find((p) => p?.name === name)
-    if (!entry) return
-    if (clear) delete entry.context
-    else entry.context = k
-  })
-  if (!w.ok) return { ok: false, reason: w.reason }
-  const entry = resolveProviders().providers.find((p) => p.name === name) // 回读核验（零假成功）
-  if (entry === undefined || (clear ? entry.context !== undefined : entry.context !== k)) return { ok: false, reason: "unavailable" }
-  return { ok: true, reason: null }
-}
-
-/**
- * `provider:setModelContext(payload)` ⇒ `{ ok:true, reason:null }` ∥ `{ ok:false, reason }`：载荷 `{ name, model, k }`——
- * **按模型的人工上下文声明**（`PROVIDER.md` §6.15 L1，单位 **K**：`128` = 128K）。
- *
- * - 值校验 = 先 parse 再判（交互输入是字符串）：`Number(String(v).trim())` → 核 `positiveInt`；`"128"` 收，
- *   `"128K"` / `"1.5"` / `"-1"` / `"abc"` / `"0"` 拒（`invalid-value`，盘上零变）。**端侧零 ×1024**——乘点只在核。
- * - 键处理 = 核末段尺子：命中既有键 ⇒ 改写该键（不新增第二种拼写）；未命中 ⇒ 模型 id 原样作键。
- * - 清除 = `k` 缺 ∥ `null` ∥ 空白串 ⇒ 删该模型键；对象删空 ⇒ `modelContext` 键整体删除（不留空对象）。
- * - 命中多条（归一后相等 = 同一模型）⇒ 一并改写为同一新值（R29⑤）；清除 ⇒ 一并删除全部命中键
- *   （不选键、不排序、不比较——R29④⑤）。
- * - 写经核 `writeConfigAtomic`（端侧零自写盘）+ 回读核验（零假成功）。
- */
-export function providerSetModelContext(payload) {
-  const name = String(payload?.name ?? "").trim()
-  const model = typeof payload?.model === "string" ? payload.model.trim() : ""
-  if (!name || !model || !normalizeModelKey(model)) return { ok: false, reason: "invalid-shape" }
-  const rawK = payload?.k
-  const clear = rawK === undefined || rawK === null || (typeof rawK === "string" && rawK.trim() === "")
-  const k = clear ? null : positiveInt(Number(String(rawK).trim()))
-  if (!clear && k === null) return { ok: false, reason: "invalid-value" }
+  const grounding = payload?.grounding
+  if (!name || typeof grounding !== "boolean") return { ok: false, reason: "invalid-shape" }
+  const notGoogle = () => ({ ok: false, reason: `Provider "${name}" is not Google-format — Google Search grounding needs format "google"` })
   const entry = resolveProviders().providers.find((p) => p.name === name)
   if (entry === undefined) return { ok: false, reason: "unavailable" }
+  // 落盘前闸：判据与核发送面同源（`provider.format === "google"`）——非 Google 渠道不带 `google_search`。
+  if (entry.format !== "google") return notGoogle()
+  let wrongFormat = false
   const w = writeConfigAtomic(_configPath(), (disk) => {
     const target = (Array.isArray(disk.providers) ? disk.providers : []).find((p) => p?.name === name)
-    if (target === undefined) return
-    const table = target.modelContext !== null && typeof target.modelContext === "object" && !Array.isArray(target.modelContext)
-      ? target.modelContext
-      : null
-    const matches = table === null ? [] : matchingContextKeys(table, model)
-    if (clear) {
-      if (table === null || matches.length === 0) return
-      for (const key of matches) delete table[key]
-      if (Object.keys(table).length === 0) delete target.modelContext
-      return
-    }
-    if (table === null) target.modelContext = { [model]: k }
-    else if (matches.length === 0) table[model] = k
-    else for (const key of matches) table[key] = k
+    if (!target) return
+    // 落盘处再判（读写间隙内盘面若被改成非 Google 格式 ⇒ 拒写并点名原因，不静默适配）。
+    if (target.format !== "google") { wrongFormat = true; return }
+    if (grounding) target.grounding = true
+    else delete target.grounding // false ⇒ 删键（三端同判据——不落 `grounding:false`）
   })
   if (!w.ok) return { ok: false, reason: w.reason }
-  // 回读校验（同 `providerSetKey` ∥ `providerSetProxy`：零假成功）——**键存在判据用原表**（非法值条目也能删）
-  const after = resolveProviders().providers.find((p) => p.name === name)
-  if (after === undefined) return { ok: false, reason: "unavailable" }
-  const afterTable = rawModelContextOf(after)
-  const afterMatches = matchingContextKeys(afterTable, model)
-  if (clear) return afterMatches.length === 0 ? { ok: true, reason: null } : { ok: false, reason: "unavailable" }
-  return afterMatches.length > 0 && afterMatches.every((key) => positiveInt(afterTable[key]) === k)
-    ? { ok: true, reason: null } : { ok: false, reason: "unavailable" }
-main
+  if (wrongFormat) return notGoogle()
+  const after = resolveProviders().providers.find((p) => p.name === name) // 回读核验：写内 `!target` 早退 ⇒ 零假成功
+  if (after === undefined || (after.grounding === true) !== grounding) return { ok: false, reason: "unavailable" }
+  return { ok: true, reason: null }
 }
 
 /**

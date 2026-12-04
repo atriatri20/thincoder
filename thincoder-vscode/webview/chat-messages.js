@@ -36,8 +36,7 @@ import { applyUiPrefs } from "./ui-prefs.js"
 // C-B2-6 细则⑦（queue-band 批 2026-10-20）：待发送带（输入区上沿派生面——带面重绘 / 消费出块）
 import { applyBusyQueued, clearPendingBand } from "./pending-band.js"
 // #1053（协议 §3.2 行 25）：密钥行保存受理回执消费位（`providerKeySaved` → 恢复静态行 + 闪徽标）
-// R31③-VSC：上下文保存受理回执消费位（`providerContextSaved` → 卡面行内显保存行）
-import { onProviderKeySaved, onProviderContextSaved } from "./settings-providers.js"
+import { onProviderKeySaved } from "./settings-providers.js"
 // B1（团队卡——B1 批）：态推送 + 两回执消费位（`teamStatus` / `teamLoginResult` / `teamLogoutResult`
 // ——形 ∥ 语义单源 = `SETTINGS.md` §2.20；回执码 → 词 = `settings-team.js` 内两表）
 import { updateTeamStatus, onTeamLoginResult, onTeamLogoutResult, onTeamRotateResult } from "./settings-team.js"
@@ -167,8 +166,6 @@ export function initMessageLoop(deps) {
         break
       // #1053 密钥行保存受理回执（协议 §3.2 行 25——host 成功径才发；拒径零回执 ⇒ 零闪 ∥ 行不关）
       case "providerKeySaved": onProviderKeySaved(m.name); break
-      // R31③-VSC 上下文保存受理回执（host 成径先重推 providerStatus 再发——本行内提示不被重绘吞掉）
-      case "providerContextSaved": onProviderContextSaved(m); break
       // B1（团队卡——消费位）：态推送（打开/保存拍 + 登录/退出成拍）+ 两回执（登录当刻 / 退出当刻）；
       // 登录面补全批：`teamLoginResult` +板面钩（首启板团队表单——失败行 ∥ 同名冲突就地显；板退场交 providerStatus 闸）
       case "teamStatus": updateTeamStatus(m); break
@@ -235,6 +232,9 @@ export function initMessageLoop(deps) {
       // 跨实例投递面（MULTI-INSTANCE-COLLAB §5.4 · D-MI32 ∥ D-MI33）：丢失行 ∥ 受阻跨阈行——文案逐字来自
       // 核（`inboxTakeLostLine` ∥ `inboxBlockedLine`），本处零构造；非非空串 ⇒ 零动作（见 `addInboxLine`）。
       case "inbox":            addInboxLine(ctx, m); break
+      // Google 搜索接地读数（协议 §1.1 `grounding`）：本回合模型自行发起过搜索 ⇒ 转写追加
+      // 一行（CLI `src/tui/tool-events.mjs` `onGrounding` 同口径；两数组皆空 ⇒ 零动作——host 也已不发）。
+      case "grounding":        addGroundingLine(ctx, m); break
       case "statusText":       handleStatusText(m); break
       case "turnFrame":        S._turnFrame = { turn: m.turn, maxTurns: m.maxTurns }; renderStatusBar(); break
       case "permissionRequest":
@@ -314,6 +314,31 @@ function addInboxLine(ctx, m) {
   el.className = "inbox-line"
   el.setAttribute("data-inbox-line", "")
   el.textContent = m.text
+  ctx.messagesEl.appendChild(el)
+  maybeScrollDown(ctx)
+}
+
+/** Google 搜索接地读数落流一行（`docs/vsc/design/WEBVIEW-PROTOCOL.md` §1.1 `grounding`；口径同
+ *  CLI `src/tui/tool-events.mjs` `onGrounding`）：`[web] <N> search(es) · <名1, 名2, 名3>[ +K]`。
+ *  N = `queries.length`（1 用单数；queries 空而 sources 非空 ⇒ 词位 `grounded`）；来源名取
+ *  `title || uri`，至多 3 个，其余折 ` +K`；无来源 ⇒ ` · ` 段整体不出。两数组皆空 ⇒ 零动作
+ *  （fail-closed——host 同判据已不发）。文案全走 locales（`grounding.*`）；`textContent` 落行
+ *  （来源名是外部串，禁 innerHTML）。 */
+function addGroundingLine(ctx, m) {
+  const queries = Array.isArray(m?.queries) ? m.queries : []
+  const sources = Array.isArray(m?.sources) ? m.sources : []
+  if (queries.length === 0 && sources.length === 0) return
+  const head = queries.length === 0
+    ? t("grounding.grounded")
+    : t(queries.length === 1 ? "grounding.search" : "grounding.searches", { n: queries.length })
+  const names = sources.map((s) => s?.title || s?.uri || "").filter(Boolean)
+  const shown = names.slice(0, 3)
+  const more = names.length > 3 ? t("grounding.more", { k: names.length - 3 }) : ""
+  const tail = shown.length ? t("grounding.sources", { names: shown.join(", "), more }) : ""
+  const el = document.createElement("div")
+  el.className = "grounding-line"
+  el.setAttribute("data-grounding-line", "")
+  el.textContent = t("grounding.line", { head, sources: tail })
   ctx.messagesEl.appendChild(el)
   maybeScrollDown(ctx)
 }

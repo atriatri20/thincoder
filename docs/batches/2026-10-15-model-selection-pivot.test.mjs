@@ -19,8 +19,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
@@ -29,7 +28,6 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, "..", "..")
 const url = (rel) => pathToFileURL(join(ROOT, rel)).href
 const text = (rel) => readFileSync(join(ROOT, rel), "utf8")
-const readJSON = (path) => JSON.parse(readFileSync(path, "utf8"))
 
 registerHooks({
   resolve(spec, context, next) {
@@ -84,13 +82,15 @@ test("用例 1 · 段闭集（fork 裁定保「模型」段 · 2026-10-24 恢复
   assert.ok(anchors.includes("model"), "「模型」段节点应在场（fork 恢复）")
 })
 
-test("用例 2 · `SCOPES` 十二（`SECTIONS` 八名 + 四弹窗组常量）", async () => {
+test("用例 2 · `SCOPES` 十一（`SECTIONS` 八名 + 三弹窗组常量）", async () => {
   const { SECTIONS } = await import(url(VIEWS))
   const line = text(MOUNT).split(/\r?\n/).find((row) => row.includes("const SCOPES = "))
   assert.ok(line !== undefined, "未找到 `SCOPES` 声明")
   const constants = [...line.matchAll(/\b([A-Z][A-Z_0-9]*_MODAL_GROUP)\b/g)].map((m) => m[1]).sort()
-  assert.deepEqual(constants, ["ADD_MODAL_GROUP", "CONSULT_ADD_MODAL_GROUP", "MCP_FORM_MODAL_GROUP", "PROVIDER_CONTEXT_MODAL_GROUP"])
-  assert.equal(SECTIONS.length + constants.length, 12, "fork 8 段（含 model）+ 4 弹窗组（上游 0.11.1 增 PROVIDER_CONTEXT）")
+  // 2026-12-05 重锚（上游 0.12.1 合并）：`PROVIDER_CONTEXT_MODAL_GROUP`（上下文编辑弹窗）随 `modelContext` 撤出
+  // provider 条目退场（上游 2026-12-03 裁定）——四组 ⇒ 三组；SCOPES 十二 ⇒ 十一。
+  assert.deepEqual(constants, ["ADD_MODAL_GROUP", "CONSULT_ADD_MODAL_GROUP", "MCP_FORM_MODAL_GROUP"])
+  assert.equal(SECTIONS.length + constants.length, 11, "fork 8 段（含 model）+ 3 弹窗组")
 })
 
 test("用例 3 · `MODAL_READS` 行集（fork 面——含 `model` 行）", () => {
@@ -114,27 +114,18 @@ test("用例 5 · 词键（fork 恢复 `settings.section.model` ∧ 两语键集
   assert.deepEqual(en, zh)
 })
 
-test("用例 6 · 写回链（会话选定 ⇒ `defaultModel` 同拍在场 ∥ 同值重选 ⇒ 零写）", async () => {
-  const { _setConfigPathForTest, _resetConfigPathForTest, _configPath } = await import(url("thincoder-core/config-io.mjs"))
-  const { carryoverDefaultModel } = await import(url("thincoder-desktop/src/main/settings.mjs"))
-  // 触发支接线锁（源面）：会话选定 ⇒ 写回单点（链零动 = 本批边界；真机面 = T-DSK71 ②③）
-  assert.ok(/carryoverDefaultModel\(patch\.provider, patch\.model\)/.test(text("thincoder-desktop/src/main/agent-host.mjs")), "会话选定 ⇒ 写回单点接线缺失")
-  const path = join(mkdtempSync(join(tmpdir(), "model-pivot-")), "config.json")
-  writeFileSync(path, JSON.stringify({ providers: [] }, null, 2))
-  _setConfigPathForTest(path)
-  assert.equal(_configPath(), path, "测试缝未生效——禁止触真档")
-  try {
-    const first = carryoverDefaultModel("deepseek", "chat")
-    assert.equal(first.ok, true)
-    assert.ok("providerState" in first, "写入发生应携 `providerState`")
-    assert.equal(readJSON(path).defaultModel, "deepseek:chat", "选定后同拍在场")
-    const same = carryoverDefaultModel("deepseek", "chat")
-    assert.equal(same.ok, true)
-    assert.ok(!("providerState" in same), "同值重选应零写（无 `providerState` 键）")
-    const next = carryoverDefaultModel("deepseek", "chat-2") // 正控：异值 ⇒ 再写（证上条非空判）
-    assert.ok("providerState" in next, "异值应再写")
-    assert.equal(readJSON(path).defaultModel, "deepseek:chat-2")
-  } finally {
-    _resetConfigPathForTest()
-  }
+test("用例 6 · 写回链退场（上游 2026-11-30 裁定：换模型只写会话槽，不写回 defaultModel——2026-12-05 重锚）", () => {
+  // 原用例锁「会话选定 ⇒ defaultModel 同拍写回」（`carryoverDefaultModel`）。上游 0.12.1 把该写回径整条退场：
+  // 换模型只改当前会话的槽选定，默认模型只由设置面「默认模型」行显式设定。本用例改锁**退场后的面**。
+  const host = text("thincoder-desktop/src/main/agent-host.mjs")
+  assert.ok(!/carryoverDefaultModel/.test(host), "`setPrefs` 不得再写回 defaultModel（写回单点已退场）")
+  assert.ok(/function setPrefs\(key, patch, cwdOverride\)/.test(host), "fork · cwd 钉扎第三参在场（独立窗口按发窗项目落槽写）")
+  assert.ok(!/carryover/.test(text("thincoder-desktop/src/main/settings.mjs")), "`carryoverDefaultModel` 已随写回径退场")
+  // 渲染面：`session:prefs` 回执不再读 `carryover` 失败码（代码面——注释里的历史说明不计）
+  const wire = text("thincoder-desktop/renderer/composer-wire.mjs")
+  const code = wire.split(/\r?\n/).filter((row) => !/^\s*(\/\/|\*)/.test(row)).join("\n")
+  assert.ok(!/receipt\.carryover/.test(code), "渲染面不再消费 `carryover` 键")
+  // 白名单随写回径的伴生通道一并退场：渠道级上下文两通道（上游退役）不在 preload 白名单
+  const preload = text("thincoder-desktop/src/preload/preload.cjs")
+  assert.ok(!/"provider:setContext"/.test(preload) && !/"provider:setModelContext"/.test(preload), "渠道级上下文两通道已撤出白名单")
 })

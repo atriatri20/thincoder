@@ -322,6 +322,9 @@ export function resolveInCwd(ctx, p) {
 
 /** Resolve a path relative to cwd without boundary check — kept for compatibility (≡ resolveInCwd) */
 export function resolveExternal(ctx, p) {
+  if (typeof p !== "string" || !p.trim()) {
+    throw new Error("path is required (pass a non-empty file or directory path string)")
+  }
   const cwd = realCwd(ctx.cwd)
   return resolve(cwd, p)
 }
@@ -406,6 +409,9 @@ export function detectDanger(command) {
  *  (system.mjs tools, ls filter, tests) keep their import paths unchanged. */
 export {
   globToRegex,
+  firstAbsoluteGlobPattern,
+  absoluteGlobRejection,
+  looksLikeGlob,
   splitGlobPatterns,
   compileGlobMatchers,
   GLOB_EXTGLOB_ERROR,

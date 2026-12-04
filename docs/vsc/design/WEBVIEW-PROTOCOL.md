@@ -39,6 +39,7 @@
 | `agentSettings` | `{settings}` | agent 参数快照，含当前会话 mode，并同步 ADVISOR/MODE 控件。 |
 | `uiPrefs` | `{autoFollow,activityMaxHeight,activityTailLines}` | 缺键或坏值由 webview 归一为 true/32/3。 |
 | `usage` | `{usage,ctxPct,ctxTokens,timers}` | usage 含五个 token 计数键；timers 为 `{count,expired}`。 |
+| `grounding` | `{queries,sources}` | 本回合模型自行发起 Google 搜索的读数；sources 项为 `{uri,title}`（`supports` 不下发），queries 与 sources 均空时不发；webview 在转写中追加 `[web] …` 一行。 |
 | `statusText` | `{kind:"rateWait"|"rateLimited"|"overloaded"|"quota"|"index",seconds?,message?,phase?,done?,total?}` | index done 时清段，活动输出到达也清段。 |
 | `turnFrame` | `{turn,maxTurns}` | 顶层轮次读数。 |
 | `taskProgress` | `{done,inProgress,pending,total,items}` | items 为 task 条目数组。 |
@@ -86,7 +87,7 @@
 | `retry` | 无 | 取最后一条 user 内容，走同一 routeUserTurn，忙时不另开并发回合。 |
 | `abort` | 无 | 仅 running 时中止当前主会话 controller。 |
 | `interrupt` | `{message}` | 以 interrupt reason 中止并续跑，不进入普通队列。 |
-| `selectModel` | `{model,provider?}` | 写 workspaceState 与会话槽；显式实变可写 defaultModel。 |
+| `selectModel` | `{model,provider?}` | 写 workspaceState 与会话槽；只改当前会话的模型，不写 defaultModel。 |
 | `selectReasoning` | `{reasoning}` | 写 workspaceState 推理偏好。 |
 | `newSession` | 无 | busy 时警告并拒绝。 |
 | `switchSession` / `deleteSession` | `{slot}` | busy 时警告并拒绝；delete 保留至少一个会话。 |
@@ -118,6 +119,7 @@
 | `deleteProviderKey` | `{name}` | 只删 key，失败发 providerError。 |
 | `setProviderProxy` | `{name,proxy:boolean}` | true 写 proxy，false 删除；失败发 providerError。 |
 | `saveProviderModelContext` | `{name,model,k}` | k 必须显式存在，null 为清除；缺 k 直接拒绝，成功发 providerContextSaved。 |
+| `setProviderGrounding` | `{name,on:boolean}` | true 写 `providers[].grounding`，false 删该键；失败发 providerError，成∥败均重推状（行面复选框跟真值）。行面判据 = `providerStatus()` 逐行 `format`（仅 `"google"` 渲控件）。 |
 | `setKey` | 无 | 打开 provider key 设置流。 |
 | `testProvider` | `{baseURL,apiKey,format,proxy?,id?}` | 返回 testProviderResult，id 原样回显。 |
 | `saveAgentSettings` | `{settings}` | 写 agent 设置，失败发 providerError(scope=agent)。 |

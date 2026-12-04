@@ -9,6 +9,8 @@
 // 2026-09-29 P2 三拆（#579）：起跑前段 ∕ 回合环 ∕ 模型调用逐字迁 agent/run-start.mjs ∕
 // agent/turn-loop.mjs ∕ agent/chat-call.mjs——本档残留 = 编排 + 状态工厂 + 面（re-export 保面）。
 import { beginRun } from "./agent/run-start.mjs"
+// 派生运行视图（CONTEXT-COMPACTION.md §2.1 档位上下文上限）：直接建 agent 的调用方（用例、端壳、ACP）拿到的 provider 也带档位与档位上限表。
+import { bindProviderContextPolicy } from "./config.mjs"
 import { runTurnLoop } from "./agent/turn-loop.mjs"
 import { finalizeAgentTurn } from "./agent/run-stages.mjs"
 // 跨轮机读投影（CONTEXT-COMPACTION §1.1 ∥ SESSION §2 · 台账 #2395）：完成轮登记点住本档——
@@ -58,8 +60,15 @@ export function createAgent({
   planMode = false, autoApprove = false,
   goal = null, sessionStart = null,
 }) {
+  bindProviderContextPolicy(provider, config) // 派生视图：档位与档位上限表（CONTEXT-COMPACTION.md §2.1）
   return {
     provider, tools, config, cwd, memory, _role: role,
+    // 会话视图：模型语义参数（temperature ∥ thinking ∥ reasoningEffort）——**设置层** `config.modelParams`
+    // 的同一份引用（与 `agent.provider` 同层，2026-12-03 批、台账 #133）。
+    // 模型参数不再是 provider 条目属性（用户裁定「不应该有任何 provider 级别的模型参数」）：
+    // 每调用由调用方经 `chat(provider, { modelParams })` 下发；此处只是会话默认值的支点。
+    // 缺 `config`（用例/子代理的裸建面）⇒ 空对象（三键都不设，不发任何字段）。
+    modelParams: (config && typeof config === "object" ? config.modelParams : null) ?? {},
     overlay, tasks, history,
     planMode, autoApprove, goal,
     _mutatedThisRun: false, _verifiedThisRun: false, _verifyPassed: undefined, _calledAdvisorThisRun: false,
@@ -81,8 +90,8 @@ export function createAgent({
     _tok: null, _tokRatio: 1, // §6.17 估算自校准池化比（{key,num,den}；采样 = turn-loop，清空 = /new）
     _compressFailures: 0,
     _emptyRetries: 0, // empty-response retry budget (per-run; reset on a fresh user turn)
-    // §7.4 task 清单运行期追踪（AGENT-LOOP.md §6 ∥ §7.4）：未更新轮数、一次性陈旧提醒位、交卷收尾推回计数。
-    _turnsSinceTaskUpdate: 0, _taskStaleNudgeSent: false, _taskClosePushbacks: 0,
+    // §7.4 task 清单运行期追踪（AGENT-LOOP.md §7.4）：未更新轮数（供规划步判断清单是否陈旧，不发打扰提醒）。
+    _turnsSinceTaskUpdate: 0,
     // §7.1 `wrote` 判据与注入帽的载体（AGENT-LOOP.md §7.1 · §3 续跑沿用）：
     // `_batchWrites` = `batch` 工具成功写盘的累计数（`onWritten` 各汇聚点自增）；`_designTurnNotices` = 本链已注入的设计轮提醒条数。
     _batchWrites: 0, _designTurnNotices: 0,
@@ -106,7 +115,7 @@ export async function runAgent(agent, input, callbacks = {}, { depth = 0, signal
   try {
     finalResponse = await runTurnLoop(agent, {
       maxTurns, threshold, toolSchemas, toolByName, systemPrompt,
-      depth, signal, autoTurn, upstreamTurn, suspDriven, streamOutput, consumeInjected, consumeQueuedInput, callbacks, distillSignal,
+      depth, signal, autoTurn, upstreamTurn, timerTurn, suspDriven, streamOutput, consumeInjected, consumeQueuedInput, callbacks, distillSignal,
     })
     return finalResponse
   } catch (e) {

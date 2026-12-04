@@ -27,9 +27,9 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 
 - 静态查表按模型名最后一个 `/` 段、大小写不敏感和当前前缀规则。
 - modelContext 与列表 id 按末段相等，不向同族长名发散。
-- 上下文优先级：modelContext[K] → 旧 provider.context[K] → 列表自报 token → 静态表 → DEFAULT_SPEC。
+- 上下文优先级：modelContext[K] → 列表自报 token → 静态表 → DEFAULT_SPEC。旧键 provider.context 已于 2026-11-29 退役，不再参与解析（写在配置里的该键静默忽略）。
 - 列表字段兼容 context_window/context_length/max_model_len。输出上限字段兼容 max_output_tokens/max_completion_tokens。
-- 输出预留优先级（独立于上下文五层链，人显式最高）：providers[].maxTokens → 端自报的输出上限 → anthropic 面 spec.maxOutput → absent 档 min(spec.maxOutput, 服务端默认)。自报值超过静态表 4 倍时告警，照用不截断。
+- 输出预留优先级（四档序，全项目统一编号）：① 本次调用的显式预留（`chat()` 的 `opts.reserveTokens`，引擎内部覆盖，不是用户旋钮）→ ② 端自报的输出上限 → ③ 静态表 maxOutput → ④ 静态表未命中该模型时取模型窗口 ÷ 4。自报值超过静态表 4 倍时告警，照用不截断。用户面渠道级键 providers[].maxTokens 已于 2026-12-03 退役：只停读，不归一 ∥ 不剥键 ∥ 不告警，写它不再影响任何预算读数。
 - 非法值落下一层；异常大值照用并告警，不静默截断。
 - modelContext 的写、清、显示在各端设置 UI 可用，单位统一 K。
 
@@ -46,8 +46,12 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 
 Anthropic 等原生适配保持 tool_use/tool_result 配对，重开会话后能继续工具对话。Gemini thought signature 在当前支持路径捕获并回带。
 
-Google 原生回放将 assistant `tool_calls` 转为 model 角色的 `functionCall`，将 tool 消息转为 user 角色的 `functionResponse`；结果名优先取工具消息 `name`，旧记录缺失时按当前调用 id 约定恢复。两者都无法提供合法名称时明确报错。每个调用的 `extra_content.google.thought_signature` 回带为对应 part 的 `thoughtSignature`，连续同角色内容沿用既有合并规则。
+Google 原生回放将 assistant `tool_calls` 转为 model 角色的 `functionCall`，将 tool 消息转为 user 角色的 `functionResponse`；结果名按消息 `name`、声明面 id 表、调用 id 序号后缀三面依次恢复，三面都取不到时该条结果退出本次请求并留痕，不整轮失败。每个调用的 `extra_content.google.thought_signature` 回带为对应 part 的 `thoughtSignature`；本步首个 `functionCall` 无可回带的签名时用官方哨兵 `skip_thought_signature_validator` 保请求合法（换 provider 续跑与会话截断后的历史靠这一手继续可用），连续同角色内容沿用既有合并规则。
+
+Google 原生发送面的工具参数声明按该渠道可接受的字段投影：JSON Schema 的扩展关键字（如 `additionalProperties`、`$ref`、`$schema`）、数组形 `type` 与布尔属性 schema 不得原样发出。工具声明来自本机工具与外部 MCP 服务器，其 schema 形态差异不能让整轮请求被 400 拒绝。
+
+Google 渠道可按渠道开启搜索接地（`providers[].grounding`）：开启后模型可在回答前自行发起 Google 搜索，响应带回查询、来源与支持段落；未开启时不发内置搜索工具，也不产生搜索费用。开关按渠道存、缺省关闭，三端设置界面同键同判据，只有 Google 格式渠道提供该控件。接地元数据缺席为 null——没有搜索就不出伪来源。
 
 ## 7. 验收
 
-验证各 transport、流帧、配对、错误分类、无 key、窗口五层、模型放行、列表失败、请求头、图像自愈和跨端一致性。具体模型能力以当前一手来源与实测为准。
+验证各 transport、流帧、配对、工具参数投影、错误分类、无 key、窗口四层、模型放行、列表失败、请求头、图像自愈和跨端一致性。具体模型能力以当前一手来源与实测为准。

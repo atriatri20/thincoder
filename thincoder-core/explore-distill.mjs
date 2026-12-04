@@ -17,25 +17,49 @@ import { estimateTokens, rebaseMeasured } from "./token-window.mjs"
 import { specForModel } from "./model-specs.mjs"
 import { isThinkingRequest } from "./think-off.mjs"
 // 拍平投影与位置换算（写面单点档）：本档只读投影、写回落在在途轮的内层。
-import { flattenHistory, flatIndexOf } from "./context-push.mjs"
+import { flattenHistory, flatIndexOf, INJECT_SLOTS, turnBlockOf } from "./context-push.mjs"
+
+function activeCompactionSummaryOf(agent) {
+  const summaryAt = INJECT_SLOTS.indexOf("compaction-summary")
+  const slot = Array.isArray(agent?._inject) ? agent._inject[summaryAt] : null
+  if (typeof slot?.content === "string" && slot.content) return slot.content
+  const ck = agent?._compactCheckpoint?.compactionSummary
+  return typeof ck === "string" && ck ? ck : null
+}
 
 /** Read-only knowledge tools counted as "exploration" (execute writes files → never exploration). */
 export const EXPLORE_TOOLS = new Set([
-  "read", "grep", "glob", "ls", "code_search", "doc_search", "repo_outline",
+  "read", "grep", "glob", "ls", "code_search", "doc_search", "repo_graph",
 ])
 
 /** Summary prompt for turning a burst of exploration results into a semantic summary. */
-export const EXPLORE_SUMMARY_PROMPT = `You are distilling exploration tool results. Summarize the following read-only codebase exploration into a compact semantic summary for the main agent's own context.
+export const EXPLORE_SUMMARY_PROMPT = `You are distilling the read-only exploration already present in the preceding messages of this request.
 
-Requirements:
-- Capture WHAT was discovered, WHERE (which files / directories / symbols), and the KEY CONCLUSIONS — do not list tool calls mechanically
-- Keep actionable facts the main agent needs to continue: code locations, function names, file paths, structure, and open questions the exploration raised
-- Drop raw tool-output noise, repeated lines, and verbatim file dumps — keep only what must be remembered
-- Be honest: mark anything not actually verified as "unverified"; do not present guesses as facts
-- Use bullet points; aim for information completeness, not a hard word limit
+Those preceding read, grep, glob, ls, code_search, doc_search, and repo_graph results are the exploration. Nothing follows this instruction, so do not report the exploration log as empty when those results are present.
 
-Exploration log:
+Summarize only facts those results actually show: what was found, where (files, directories, symbols), and the key conclusions. Do not list tool calls mechanically. Drop raw dumps and repeated lines. Mark anything those results do not verify as "unverified".
+
+This request ends at the last read-only exploration block. Later edits, batch or ledger changes, verification, and the final answer are absent. Do not state batch status, ledger status, or whether the task is finished. Later messages stay in history and override this summary.
+
+Use bullet points.
 `
+
+const EXPLORATION_SUMMARY_HEAD = "[Exploration summary — historical evidence only; later messages in this turn override this summary]"
+
+/** Names of tool calls that happen after the distilled exploration and therefore stay authoritative. */
+function laterAuthorityLine(history, cut) {
+  const names = []
+  for (const message of history.slice(cut)) {
+    if (message?.role !== "assistant" || !Array.isArray(message.tool_calls)) continue
+    for (const call of message.tool_calls) {
+      const name = toolCallName(call)
+      if (name && !names.includes(name)) names.push(name)
+    }
+  }
+  return names.length === 0
+    ? ""
+    : `\n[Later actions remain in history and override this summary: ${names.join(", ")}]`
+}
 
 /** tool_calls name across both stored shapes ({function:{name}} and flat {name}). */
 function toolCallName(tc) {
@@ -96,26 +120,34 @@ async function distillExplorations(history, start, provider, signal, agent, dept
   let summary
   try {
     const spec = specForModel(provider?.model)
-    const distillerProvider = { ...provider, thinking: null }
+    // 模型语义参数逐调用下发（2026-12-03 批，台账 #133）：蒸馏要关思考（`thinking: null`，族别 off 标记）
+    // 且继承会话其余设置——它们不再是 provider 克隆上的字段（`distillerModelParams` 同时供
+    // `isThinkingRequest` 判据与 `opts.modelParams` 一个对象）。
+    const distillerModelParams = { ...(agent?.modelParams ?? {}), thinking: null }
     // Silent by design (D11): thinking:null and no onToken/onReasoning — this internal
     // distillation must not stream to the frontend. signal propagates user cancellation.
     // 会话续写形态（§6.15 / D-CC21）：messages 由单源构造器 buildCompressMessages 产出（不设第二构造
     // 点）；tools 取与回合请求同一声明面（**不带** tool_choice——实测该参数使服务端丢弃 tools 区）；
     // 不覆盖 reasoningEffort ⇒ 与回合侧同源（v3 形态）。extras 缺省 ⇒ 退化面 1（无 system / 无 tools）。
-    // 不带上一次摘要（第五参传 `null`）：摘要累积的射程是压缩（需求 §4「压缩时把上一次摘要全文并入
-    // 摘要请求的输入」），蒸馏只共用前缀、声明与 reasoningEffort（需求 §7）——不在累积之列。
-    const resp = await chat(distillerProvider, {
+    // 前缀缓存对齐：已压缩会话的回合请求在 `system` 之后紧跟 `compaction-summary` 格，蒸馏透传同一条
+    // 生效摘要（未压缩会话为 `null`），避免从第 1 条消息起击穿 KV Prefix Cache（摘要本身不参与累积）。
+    const resp = await chat({ ...provider }, {
+      // 会话设置（模型窗口声明 ∥ 档位上限）——蒸馏调用的窗口封顶与会话同源（2026-12-03 批）。
+      settings: agent?.config,
       // 来源面（AGENT-LOOP.md §5.5.4）：当前 provider 名与当下 spec 由本调用点显式传入，构造器不补默认。
+      // 模型语义参数同处下发：与 `isThinkingRequest` 判据同一个对象（不另算一份）。
+      modelParams: distillerModelParams,
       messages: buildCompressMessages(
         history,
         cut,
         extras?.systemPrompt,
         EXPLORE_SUMMARY_PROMPT,
-        null,
+        activeCompactionSummaryOf(agent),
         provider?.name,
         spec,
-        isThinkingRequest(distillerProvider, spec),
+        isThinkingRequest(distillerModelParams, spec),
         Array.isArray(extras?.tools) && extras.tools.length > 0,
+        { sessionHead: agent?._sessionHead, retained: agent?._retained, turnBlock: turnBlockOf(agent) },
       ),
       tools: extras?.tools,
       signal,
@@ -136,7 +168,10 @@ async function distillExplorations(history, start, provider, signal, agent, dept
 
   const drop = new Set()
   for (const b of blocks) for (let k = b.start; k < b.end; k++) drop.add(k)
-  const note = { role: "user", content: "[Exploration summary]\n" + summary }
+  const note = {
+    role: "user",
+    content: `${EXPLORATION_SUMMARY_HEAD}\n${summary}${laterAuthorityLine(history, cut)}`,
+  }
   const next = []
   let inserted = false
   for (let k = 0; k < history.length; k++) {

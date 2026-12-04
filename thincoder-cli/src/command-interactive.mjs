@@ -6,7 +6,7 @@
  */
 import { isAbsolute, join } from "node:path"
 import { runAgent } from "@thincoder/core/agent.mjs"
-import { loadConfig, configPath } from "@thincoder/core/config.mjs"
+import { bindProviderContextPolicy, loadConfig, configPath } from "@thincoder/core/config.mjs"
 // 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（消费面禁各自枚举——PROVIDER.md §6.20）
 import { waitStatusText } from "@thincoder/core/provider/wait-status.mjs"
 import { assembleAgent, attachManifest, teamConfig, gitAuthor, validateProvider } from "./cli/make-agent.mjs"
@@ -45,7 +45,7 @@ export async function chatCommand(args, ctx) {
   }
   if (headlessCfg.providerState === "fallback" && agent.provider?.name) {
     const m = typeof agent.provider.model === "string" && agent.provider.model ? `:${agent.provider.model}` : ""
-    console.error(`尚未设置默认模型：本次使用 \`${agent.provider.name}${m}\`——/config → 默认模型 设置一次（或 /model 选定即成为默认模型）`)
+    console.error(`尚未设置默认模型：本次使用 \`${agent.provider.name}${m}\`——/config → 默认模型 设置一次（/model 只改当前会话）`)
   }
   if (!agent.provider.apiKey) {
     if (!process.stdin.isTTY) {
@@ -59,6 +59,7 @@ export async function chatCommand(args, ctx) {
       return
     }
     agent.provider = p
+    bindProviderContextPolicy(agent.provider, agent.config) // 派生视图：档位与档位上限表（CONTEXT-COMPACTION.md §2.1）
     agent.activeProvider = p.name
     // Wizard may have configured an embedding key: attach vector search
     const fresh = loadConfig()
@@ -86,11 +87,6 @@ export async function chatCommand(args, ctx) {
       },
       onToolOutput: (name, chunk) => process.stderr.write(chunk),
       onCompress: () => console.error(`\n[context] Context too long, auto-compacted (early conversation summarized by LLM)`),
-      onTaskUpdate: (items) => {
-        const done = items.filter((i) => i.status === "done").length
-        const current = items.find((i) => i.status === "in_progress")
-        console.error(`[task] ${done}/${items.length}${current ? ` ▶ ${current.title}` : ""}`)
-      },
       onUsage: (usage) => {
         usageTotal.prompt += usage.prompt_tokens ?? 0
         usageTotal.completion += usage.completion_tokens ?? 0
@@ -138,8 +134,8 @@ export async function tuiCommand(ctx) {
   if (agent.config?.providerState === "invalid") agent.provider = null
   const config = loadConfig()
   if (data) {
-    // applySession 内部已按槽复合刷新显示面 compactThresholdResolved（auto 时）——判定阈值由
-    // setup.mjs 每 run 现算（§6.17），此处不再需要 switched 分支
+// 判定阈值与 `/config` 显示面都在读数上现算（§2.2 ∥ §6.17）——applySession 只管按槽订正 config.mode
+    // 与运行时 provider 的派生视图，不缓存派生线
     // TUI-OOM-ROOTCAUSE（SESSION.md §6.14）：传 slot → 绑定记录存储（身份核验 + 对账）
     // ——人读线 = 尾窗（磁盘为准）；未传 = 模式 F（全量数组）
     applySession(agent, data, { slot })

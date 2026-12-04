@@ -14,6 +14,7 @@ import { prepareRun } from "./setup.mjs"
 // 与建账同一个位置、同一个条件，但写仍然走 `context-push.mjs` 的单点。
 import { beginTurn, pushInject, setInject } from "../context.mjs"
 import { clearCompletedTasks } from "./task-lifecycle.mjs"
+import { classifyDeliveredAsync } from "./planning-step.mjs"
 // 轮记录的装配面（CONTEXT-COMPACTION.md §1.1：账本 ∥ 轮边界起点 ∥ 完成登记）：本档只用账本一个符号，
 // 跨轮清理挂在 `registerCompletedTurn`（轮完成登记那一刻，`agent.mjs`）。
 import { createTurnLedger } from "./turn-projection.mjs"
@@ -48,8 +49,17 @@ function beginTurnRecord(agent, input, { resume, autoTurn }) {
 /** 步骤三：已结算异步结果的投递（AGENT-LOOP-ASYNC-POOL.md §9「两种投递时点」 D-S3——每次 run 的 prepareRun 之前；
  *  用户轮与自动轮同判）。 */
 async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn }) {
-  // 本回合刚投递的异步 advisor 评审轨迹（供 planning-step 在消化轮首轮单列触发评审结论核实规划）
+  // 本回合真正投递给模型的异步结果清单（含上回合尾 non-suspDriven 注入结转项），供 planning-step 触发专项规划
+  const carried = Array.isArray(agent._carriedAsyncDeliveries) ? agent._carriedAsyncDeliveries : []
+  agent._carriedAsyncDeliveries = []
+  agent._deliveredAsyncItems = [...carried]
   agent._deliveredAdvisorReviews = []
+  const recordDelivered = (e) => {
+    const item = classifyDeliveredAsync(e)
+    if (!item) return
+    agent._deliveredAsyncItems.push(item)
+    if (item.kind === "advisor") agent._deliveredAdvisorReviews.push({ id: e.id, reviewType: item.reviewType })
+  }
   // ASYNC-RESULT-CONTAINER.md D2 (2026-09-08)：pending 单容器 `_pendingAsyncResults`
   // +role——四族（subagent/advisor/escalate/consult）统一停靠；注入器按 role 分发
   // （consult → injectConsultResult；其余 → injectAsyncResult——族分支同 CONSULTATION.md §6.2 D-R17a/b）
@@ -77,9 +87,7 @@ async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn })
         if (!shouldDeliverEntry(e, autoTurn)) continue
         if (e.role === "consult") await injectConsultResult(agent, e)
         else await injectAsyncResult(agent, e)
-        if (e.role === "advisor" && !e.error && !e.cancelled && !(typeof e.report === "string" && /^\s*Advisor:\s*review failure/i.test(e.report))) {
-          agent._deliveredAdvisorReviews.push({ id: e.id, reviewType: e.reviewType ?? null })
-        }
+        recordDelivered(e)
         e._daDelivered = true
         releaseChildHold(e) // 仅释放 `childAgent`——`report` 保留至销账 / 升级（升级终局披露需原文）
       }
@@ -111,9 +119,7 @@ async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn })
     for (const e of taken) {
       if (e.role === "consult") await injectConsultResult(agent, e)
       else await injectAsyncResult(agent, e)
-      if (e.role === "advisor" && !e.error && !e.cancelled && !(typeof e.report === "string" && /^\s*Advisor:\s*review failure/i.test(e.report))) {
-        agent._deliveredAdvisorReviews.push({ id: e.id, reviewType: e.reviewType ?? null })
-      }
+      recordDelivered(e)
       releaseSettledEntry(e)
     }
   }
@@ -167,21 +173,11 @@ function resetRunBookkeeping(agent, { resume, autoTurn, upstreamTurn, timerTurn 
   // 只在链起点复位——续跑（resume:true）不重置、不回退（编号帧公式见 helpers.mjs
   // turnFrame）。与下方 mutation/guard 复位同条件同点（全档唯一复位点）。
   agent._turnSeq = 0
-  // §7.4（AGENT-LOOP.md）：task 运行期陈旧/收尾计数在链起点复位（续跑保留）；
+  // §7.4（AGENT-LOOP.md）：task 未更新轮数在链起点复位（续跑保留）；
   // 新用户回合起点顺手清扫已全员 `done` 的旧清单（例如会话恢复或自动回合遗留）。
   agent._turnsSinceTaskUpdate = 0
-  agent._taskStaleNudgeSent = false
-  agent._taskClosePushbacks = 0
   if (!(autoTurn || upstreamTurn || timerTurn)) {
     clearCompletedTasks(agent)
-  }
-  // AGENT-LOOP-ASYNC-POOL.md §8.8「清扫判据与合法差异」: an auto-turn's guard marks are inherited by the next USER run (not
-  // reset) so auto-turn changes never escape the guard silently.
-  const g = agent._inheritedGuard
-  if (g) {
-    restoreGuard(agent, g)
-    agent._inheritedGuard = null
-    return
   }
   agent._mutatedThisRun = false
   agent._verifiedThisRun = false
@@ -198,7 +194,7 @@ function resetRunBookkeeping(agent, { resume, autoTurn, upstreamTurn, timerTurn 
   // ADVISOR-CONVERGENCE.md §6.4 B 复位点 1（穷举两处之一）：新用户回合起点 · 无继承时——回到完整预算。
   // 「非自动回合」合取：digest / timer / upstream 三类自动回合同样不带 `resume`（同样进本块），
   // 但它们落在周期中间而非起点——不清零，否则「用户回合 → 自动回合 → 用户回合」每段重新拿满 5 条，
-  // 上限被自动回合吃掉。自动回合留下的值经 `INHERITED_GUARD_KEYS` 回填（`if (g)` 支）。
+  // 上限被自动回合吃掉。自动回合留下的值经 `INHERITED_GUARD_KEYS` 回填（下方 `if (g)` 支）。
   if (!(autoTurn || upstreamTurn || timerTurn)) {
     agent._advisorReminders = 0
     agent._advisorHonestySent = false
@@ -212,6 +208,17 @@ function resetRunBookkeeping(agent, { resume, autoTurn, upstreamTurn, timerTurn 
   agent._designTurnNotices = 0
   // F-CC2（§6.16.2）：模型主动压缩的排队槽也是回合级——上一回合末尾未被安全点消费的请求不得跨回合生效
   agent._pendingCompact = null
+  agent._graphReadingPack = []
+  agent._planningRunState = null
+  // AGENT-LOOP-ASYNC-POOL.md §8.8「清扫判据与合法差异」: an auto-turn's guard marks are inherited by the next USER run (not
+  // reset) so auto-turn changes never escape the guard silently.
+  // 先完成全部 per-run 私有字段复位，再覆盖回填继承的护栏键——防止早退漏掉 _emptyRetries / _zeroWriteStreak /
+  // _pendingCompact / _batchWrites / _planningRunState 等非继承字段。
+  const g = agent._inheritedGuard
+  if (g) {
+    restoreGuard(agent, g)
+    agent._inheritedGuard = null
+  }
 }
 
 export async function beginRun(agent, input, callbacks, opts = {}) {

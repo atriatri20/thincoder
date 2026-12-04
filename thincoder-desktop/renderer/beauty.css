@@ -807,27 +807,6 @@ body.sidebar-collapsed .sidebar-settings { justify-content: center; padding: 0; 
 .settings-link:not(:disabled):hover { color: var(--accent-text); }
 .settings-link:disabled { opacity: 0.4; cursor: default; text-decoration: none; }
 
-/* ── 渠道级上下文窗口控件（模型参数批 · 2026-10-10）────────────────────────────
-   副行尾紧凑钮（`ctx 128K` = 生效值）；有渠道级覆写 ⇒ 染主题色（`data-override` —— 一眼可辨自定值）；
-   编辑态 = 窄 K 输入 + 存 ∕ 消（沿钥行编辑态同形）。 */
-.settings-row-sub .settings-ctx-btn {
-  margin-left: auto;
-  padding: 1px 8px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--fg-muted);
-}
-.settings-row-sub .settings-ctx-btn[data-override] {
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  color: var(--accent-text);
-}
-/* 窄输入（特异性须压过基础 `input.settings-field:not([type="checkbox"])` 的 `flex: 1` —— 三件式提权）。 */
-.settings-row-sub input.settings-field.settings-ctx-input { width: 6.5rem; flex: none; margin-left: auto; }
-/* 渠行内档位下拉（窄 —— 压过 `select.settings-field` 的 `min-inline-size: 12rem`）。 */
-.settings-row-sub select.settings-field.settings-ctx-tier { min-inline-size: 7rem; flex: none; }
-
 /* ── 档位下拉（快填菜单 · 模型参数批五轮 · 2026-10-10）──────────────────────────
    `select` 自动吃全站 `appearance: base-select` + `::picker(select)` 卡形（`renderer/beauty.css` 上文）
    ⇒ 与设置页其余下拉（agent 参数 ∕ 会诊 ∕ 协议格式）**同族**；本档只补两处布局位。

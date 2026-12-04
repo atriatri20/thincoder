@@ -2,8 +2,9 @@
  * config-normalize.mjs — load-time normalization: pure functions that wash a dirty disk face
  * into a canonical shape (and the one-time warn flags that report what was dropped). Split out
  * of config.mjs by responsibility (CONTEXT-COMPACTION.md §6.16.9 — C1): defaults (data) ∥ these
- * rules (logic) ∥ request-budget arithmetic. Zero core imports — every function here is pure
- * (the warn flags are process-level once-only guards), so the module adds no cycle.
+ * rules (logic) ∥ request-budget arithmetic. Its only core import is the zero-dependency
+ * `config-warn.mjs` (the warn outlet) — every function here is pure (the warn flags are process-level
+ * once-only guards), so the module adds no cycle.
  *
  * config.mjs re-exports the four load-bearing ones (`sanitizeSubagentModel` ·
  * `sanitizeSubagentModels` · `normalizeProxy` · `normalizeTeamSection`) — importers keep their
@@ -12,6 +13,25 @@
  * part of the public config.mjs surface — `reloadProviders` shares that one judgement by going through
  * `loadConfig`, it does not import them itself.
  */
+
+import { warnConfig } from "./config-warn.mjs"
+import { DEFAULTS } from "./config-defaults.mjs"
+
+/**
+ * 规划步配置归一：布尔 `false` 简写 → `{...DEFAULTS, enabled:false}`；对象 → 局部覆写（未写字段继承
+ * DEFAULTS）；其余（缺键 ∥ 非法形）→ DEFAULTS。
+ *
+ * 单源理由（2026-11-30 端差修复）：本规则原内联在 `loadConfig` 里，VSC 端手抄配置面时漏了本键 ⇒
+ * `agent.config.agent.planningNextMoves` 恒 undefined ⇒ 核 `resolvePlanningConfig` 返回 null ⇒ 规划步
+ * 在 VSC 端整条链路不启动（设置面板能开、能写盘，但 agent 永远读不到）。两端共用本函数。
+ */
+export function normalizePlanningNextMoves(raw) {
+  return raw === false
+    ? { ...DEFAULTS.agent.planningNextMoves, enabled: false }
+    : raw && typeof raw === "object" && !Array.isArray(raw)
+      ? { ...DEFAULTS.agent.planningNextMoves, ...raw }
+      : { ...DEFAULTS.agent.planningNextMoves }
+}
 
 /** 渠道条目丢弃原因（`docs/core/design/PROVIDER.md` §6.29「丢弃要看得见」）：返回闭集四种之一，
  *  可进使用面 ⇒ `null`。**判据单源**——准入谓词 `isUsableProviderEntry` 就是本函数的 `null` 判定，
@@ -70,7 +90,7 @@ let warnedConsultModels = false
 export function warnConsultModelsFiltered(dropped, path) {
   if (warnedConsultModels || dropped.length === 0) return
   warnedConsultModels = true
-  console.warn(`[config] agent.consultModels: ${dropped.length} invalid entr${dropped.length === 1 ? "y ignored" : "ies ignored"} (filtered — startup continues; no crash):\n` +
+  warnConfig(`[config] agent.consultModels: ${dropped.length} invalid entr${dropped.length === 1 ? "y ignored" : "ies ignored"} (filtered — startup continues; no crash):\n` +
     dropped.map((d) => `  - ${d}`).join("\n") +
     `\n  Fix: clean agent.consultModels in ${path} or use /config → consult/escalate pool menu.`)
 }
@@ -96,7 +116,7 @@ let warnedSubagentModels = false // #861：清洗警告——进程级一次性�
 export function warnSubagentModelsFiltered(dropped, path) {
   if (warnedSubagentModels || dropped.length === 0) return
   warnedSubagentModels = true
-  console.warn(`[config] agent.subagentModel/subagentModels: ${dropped.length} invalid entr${dropped.length === 1 ? "y ignored" : "ies ignored"} (filtered — startup continues; no crash):\n` +
+  warnConfig(`[config] agent.subagentModel/subagentModels: ${dropped.length} invalid entr${dropped.length === 1 ? "y ignored" : "ies ignored"} (filtered — startup continues; no crash):\n` +
     `${dropped.map((d) => `  - ${d}`).join("\n")}\n  Fix: clean it in ${path} — "provider:model" | model.`)
 }
 

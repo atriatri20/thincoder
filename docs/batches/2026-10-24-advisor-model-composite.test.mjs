@@ -51,16 +51,20 @@ test("④ 未知渠仍报错（跨渠误配不静默改写）", () => {
   assert.throws(() => resolveChildProvider(parentWith(providers), "nosuch:m"), /unknown provider/)
 })
 
-test("⑤ 五级链 ∕ 覆写层级序（0.10.12 合并批——L1 modelContext > L2 渠旧键 > 覆写 > L3 list > spec ∕ default）", async () => {
+test("⑤ 链序 ∕ 覆写层位（2026-12-05 重锚——上游 0.12.1：L1 config.modelContext > 覆写 > 自报 > 静态表 > 默认；渠道旧键退役）", async () => {
   const { setModelOverrides, providerSpecResolution } = await import("../../thincoder-core/model-specs.mjs")
   setModelOverrides({ "global:deepseek-v4.1-flash": { context: 1000000, maxOutput: 384000, thinking: true } })
   const a = providerSpecResolution({ name: "GLM", model: "global:deepseek-v4.1-flash", baseURL: "http://x/v1" })
   assert.equal(a.source, "override")
   assert.equal(a.spec.context, 1000000)
-  const b = providerSpecResolution({ name: "GLM", model: "global:deepseek-v4.1-flash", modelContext: { "global:deepseek-v4.1-flash": 2000 }, baseURL: "http://x/v1" })
+  // L1 = 设置层顶层 `config.modelContext`（第二参 `settings` 传入，K 单位 ×1024）——高于覆写层
+  const b = providerSpecResolution({ name: "GLM", model: "global:deepseek-v4.1-flash", baseURL: "http://x/v1" }, { modelContext: { "global:deepseek-v4.1-flash": 2000 } })
   assert.equal(b.source, "modelContext")
   assert.equal(b.spec.context, 2048000)
+  assert.equal(b.spec.maxOutput, 384000, "覆写的非窗口叶在 L1 命中时照带")
+  // 旧键 `providers[].context`（上游 2026-11-29 退役）：只停读——带键与不带键读数逐位相等（落覆写层，不再有 provider-override 来源）
   const c = providerSpecResolution({ name: "GLM", model: "global:deepseek-v4.1-flash", context: 500, baseURL: "http://x/v1" })
-  assert.equal(c.source, "provider-override")
-  assert.equal(c.spec.context, 512000)
+  assert.equal(c.source, "override")
+  assert.equal(c.spec.context, 1000000)
+  setModelOverrides({})
 })

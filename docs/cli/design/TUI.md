@@ -34,6 +34,8 @@ fold-block 统一折叠、tail、展开与块内滚动。三层缓存按当前�
 
 滚动状态 `_followTail` 与 scroll 补偿保证新内容跟随、上滚锚定和回底恢复。
 
+task 更新只原位刷新固定面板与状态计数，不追加会话历史行；headless `chat` 同样不逐次打印 `[task]` 进度或清表行。
+
 ## 3. 模态与中断
 
 permission/question/search/interruptPrompt/picker/wizard/secretPrompt 按当前优先级独占；每个分支消费后返回。
@@ -46,17 +48,33 @@ permission/question/search/interruptPrompt/picker/wizard/secretPrompt 按当前�
 
 掩码输入在场时，搜索的键路由和显示面让位，避免明文泄露。
 
-Ctrl+C 区分 picker 取消、当前回合中止、全停武装和空闲退出。Ctrl+I 携消息中断并续跑；无消息中止不续跑。
+Ctrl+C 区分 picker 取消、当前回合中止、全停武装和空闲退出。Ctrl+I 携消息中断并续跑；无消息中止不续跑。例外：响应已收尾（`finishReason` 已在场）时按 Ctrl+I，消息不入历史、不续跑——该窗口的 `[inject] …` 确认与实际效果不符，见 `docs/core/design/AGENT-LOOP.md` §6。
 
-provider 错误显示脱敏原因、Provider/Model 和 Retry；重入清当前流式缓冲。
+provider 错误显示脱敏原因、Provider/Model 和 Retry 三键面：`y` 重试 ∥ `m` 换模型 ∥ `n` 停。
+
+`m` 开的是 `/model` 那套两级选择面（同一个 `openModelPicker`，不另造切模型写面）：选定后直接重试同一回合（同一份 history 续跑），且按 `/model` 语义只写会话槽（换模型只改当前会话的模型，不写回 `config.defaultModel`）；Esc 取消则回到同一个 retry 提示（三个键全部重列），不当作停止。重入清当前流式缓冲。
 
 ## 4. 状态栏与活动
 
 状态栏组合模式、耗时、usage、上下文、标题、timer、团队态与当前 busy/队列提示；所有读数缺失时不伪造。
 
+usage 段的刷新点：每个模型响应一到（`tool-events.mjs` 的 `onUsage`，由 `agent/turn-loop.mjs` 在响应处直接调）就排一帧。旧做法只在累加后不排帧，读数落到下一个可见事件或 ticker 拍——旧行为最多滞后一个 ticker 拍（`agent-turn.mjs` 的 1s ticker 兜底），刷新点不在 usage 到达时刻。排帧口名是 `scheduleRender`，它实绑 `render`（`turn-face.mjs` 的 `scheduleRender: render`）；`render` 先置 `renderRequested` 再转给 `render-loop.mjs` 的 `scheduleRender` 出帧（16ms 节流 + 行 diff）。直接调后者而 `renderRequested` 为假时，它在 `if (!renderRequested) return` 处静默返回，不出帧。
+
+usage 段的口径：**整会话总流量**（用户 2026-11-28 23:21 裁定）。
+
+计的是：主 agent 自身的每次响应，加上 spawn 子代理 / escalate / consult / eng-coder 审计——四处 spawn 共用 `spawn-child.mjs` 的 `wrapChildCallbacks`，它把子代理的 `onUsage` 转给父回调（载荷原值，不剥文本、不加前缀）。以 `step` 分叉的 usage 也走父 callbacks 单计（`step.mjs` 的 `onUsage`），不双算。
+
+内核的 `agent._cacheHitTokens` / `_cacheMissTokens` / `_usageTurns` 仍按每个 agent 各自记（`turn-loop.mjs`「every agent (parent or child) keeps its own hit/miss」）——那是 `context` 工具报缓存效率的口径。两个口径不同不相混：状态行显示整会话，内核 tally 服务单 agent 的上下文自助日报。
+
+advisor 评审的模型轮同样计入：`advisor/loop.mjs` 每拿到一轮模型响应、在分派工具之前把 `response.usage` 交给 `seams.onUsage`，两个调用点（`agent-tools/advisor.mjs` 的同步评审、`advisor-async.mjs` 的异步评审条目）把它接到父会话的 `onUsage`。评审轮常常一轮就吃满上下文，不接它，读数就少了主会话里最长的那一段。缺 `usage` 的响应（夹具 / 旧 provider）不交，也不补 0：读数缺失时状态行应留白。拒发与无模型响应的失败路径自无 usage 可交。
+
 跨实例待取提示：本端有一轮在飞且 inbox 里有未取消息时，状态栏出一段待取条数（沿「已排队 N 条消息」一脉，归同一行组），条数归零即摘除。它与受阻行（`inboxBlockedLine` 那一条一次性行）是两件事，互不顶替。
 
 attention 由审批、提问和回合结束派生。子代理运行块在底部，终态冻结入流；普通工具块使用 TUI-TOOL-OUTPUT。
+
+**reminder 镜像边界**：B 段 reminder 默认只供模型，不进入用户会话。白名单仅保留 timer、提示槽降级、图像载荷或回执图被丢弃、异常/无停因收尾、MCP 启动连接失败与 SSH 会话断线；这些提醒仍按原截断规则落行，其余规划、task、verify/advisor 与守卫提醒不镜像。
+
+**搜索接地读数（`PROVIDER.md` §10.1）**：接地开启的 Google 渠每轮响应可能带回 `grounding`（查询条数 ∥ 来源），`tool-events.mjs` 的 `onGrounding` 把它在正文之后落一行 dim 读数：`[web] 2 searches · a.example, b.example +1`。N = 查询条数（1 条用 `search`，多条 `searches`）；只有来源、没有查询句 ⇒ N 位写 `grounded`；来源名取 `title ∥ uri`，最多 3 个，余项折 ` +K`，一条来源都没就不出该段。**元数据只作本回合读数**：不进 `agent.history`、不进下一次请求、不落会话文件（`agent/turn-loop.mjs` 只转发回调）；接地关 ∥ 非 Google 渠 ∥ 模型没搜时该回调根本不触发，因此零行、不报「搜了 0 次」。
 
 ## 5. 队列与历史数值
 

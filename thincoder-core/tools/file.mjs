@@ -22,7 +22,7 @@ import { writeThroughPath, clearDirty, clearLastWrite, lineAnchorVerdict, lineAn
 import { specForModel } from "../config.mjs";
 // 层标识（机制 = `docs/core/design/DOC-SYSTEM.md` §3.1「层标识」）：`read` 的输出就是一份档，
 // 所以它带层标识；它**不**参与默认排除（点名读是显式请求——`docs/core/design/TOOLS.md` §7.1）。
-import { docLayerName } from "./process-doc-mark.mjs";
+import { docLayerName, layerLabel } from "./process-doc-mark.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { join, relative, dirname } from "node:path";
@@ -66,6 +66,24 @@ export async function appendWriteContext(abs, writeLine, baseResult) {
   return `${baseResult}\ncontext (L${start}-L${end}):\n${ctxLines.join("\n")}`
 }
 
+/**
+ * `read` 的图谱头取数（需求 F8 / 验收 11，设计 §4.1「read 的图谱头」）。
+ *
+ * 动态 `import`：`doc-graph/read-work-graph.mjs` 会拉进图谱面（含它自己的 `node:sqlite` 取数链），静态引它
+ * 等于把库面拖进端壳静态闭包 —— 与 `tools/search.mjs` 对 `search-augment.mjs` / `glob-work-graph.mjs` /
+ * `ls-work-graph.mjs` 同一条纪律。「没有头」的各种情形与各自的处置**只在 `doc-graph/read-work-graph.mjs`
+ * 的档头**枚举一次（含「增强模块取不到」那一支），这里不重复、也不报计数（重复必漂，本批已漂过一次）。
+ */
+async function readGraphHead(abs, ctx, selfFullRead) {
+  try {
+    const { buildReadGraphHead } = await import("../doc-graph/read-work-graph.mjs")
+    return await buildReadGraphHead({ abs, ctx, selfFullRead })
+  } catch {
+    // 连增强模块都取不到 —— 也是「图谱没用成」的一种，给一行可见降级，不静默（需求 F8）。
+    return "[graph] repo_graph 增强模块未加载；read 正文不受影响。\n"
+  }
+}
+
 export const readTool = {
   name: "read",
   description: DESC("read"),
@@ -83,7 +101,10 @@ export const readTool = {
   },
   readonly: true,
   async execute(args, ctx) {
-    const p = args.path ?? args.filePath
+    const p = args?.path ?? args?.filePath
+    if (typeof p !== "string" || !p.trim()) {
+      throw new Error("read: path is required (pass a non-empty file path string via `path`)")
+    }
     const abs = args.allowExternal ? resolveExternal(ctx, p) : resolveInCwd(ctx, p)
     // Large file guard: check size first, reject reading entire file if >10MB (offset/limit only affect the returned slice, not buffering)
     const st = await stat(abs).catch(() => null)
@@ -94,8 +115,14 @@ export const readTool = {
     clearLastWrite(abs) // 2026-08-31：read 同时清写入快照（新视图以 read 为准）
     const lines = content.split("\n")
     // 层标识单起一行：掺进正文行会破坏 `L<n>\t<正文>` 这个逐字格式。图片走 `read_image`（另一条出口），
-    // 失败走 throw——两者都没有这一行，因为那里没有编号正文。
-    const layerLine = `[${docLayerName(abs)}]`
+    // 失败走 throw——两者都没有这一行，因为那里没有编号正文。代码档没有层可标（`layerLabel` 只认文档档），
+    // 那时整行不出，不刷一个 `[unlayered]` 充数。
+    const lab = layerLabel(abs)
+    const layerHead = lab ? `${lab}\n` : ""
+    // 图谱头（需求 F8 / 验收 11）：层标识之后、正文之前的一段独立元信息，与层标识同一条规矩
+    // （元信息单起一行、绝不掺进正文行）。「没有头」的各种情形与处置见 `doc-graph/read-work-graph.mjs`
+    // 档头 —— 只在那一处枚举，这里不重复、不报计数；读档本身一律不因图谱受阻。
+    const metaHead = layerHead + (await readGraphHead(abs, ctx, args.offset === undefined && args.limit === undefined))
     const offset = Math.max(1, args.offset ?? 1)
     const limit = Math.min(args.limit ?? MAX_READ_LINES, MAX_READ_LINES)
     const windowEnd = offset - 1 + limit // index just past the requested window
@@ -111,7 +138,7 @@ export const readTool = {
     // 也走旧路径。与 hashes 模式照常交互（头尾行 hash 照算）。
     if (windowEnd >= lines.length || lines.length <= MAX_READ_LINES) {
       const suffix = windowEnd < lines.length ? `\n... (${lines.length} lines total, use offset to continue)` : ""
-      return `${layerLine}\n${truncate(render(lines.slice(offset - 1, windowEnd), offset) + suffix)}`
+      return `${metaHead}${truncate(render(lines.slice(offset - 1, windowEnd), offset) + suffix)}`
     }
     const head = render(lines.slice(offset - 1, windowEnd), offset)
     // 尾区 = 文件末 READ_TAIL_LINES 行；尾区起点落在窗口内（重叠）→ 尾区从窗口后开始
@@ -120,8 +147,8 @@ export const readTool = {
     const middle = tailStart - windowEnd
     const tail = render(lines.slice(tailStart), tailStart + 1)
     return middle > 0
-      ? `${layerLine}\n${head}\n…(truncated: ${middle} lines in middle, use offset to continue)\n${tail}`
-      : `${layerLine}\n${head}\n${tail}`
+      ? `${metaHead}${head}\n…(truncated: ${middle} lines in middle, use offset to continue)\n${tail}`
+      : `${metaHead}${head}\n${tail}`
   },
 }
 

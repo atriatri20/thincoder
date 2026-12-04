@@ -1,7 +1,7 @@
 /**
  * events.mjs — 渲染面事件归约核心（事件通道 → 切片写者**单源** · 批档 §2.2(e) / §2.11⑧ · `docs/desktop/design/IPC.md` §1）：
  * 切片写者的**单源**——主进程只产事件 / 回执，值面落树全在本档；订阅接线面出档 `renderer/events-subscribe.mjs`
- *（二十六通道表 · `attachEvents` · 回合尾窄口携键 —— 300 行拆分层落形）；问题 / 任务切片面出档 `renderer/questions.mjs`、
+ *（二十七通道表 · `attachEvents` · 回合尾窄口携键 —— 300 行拆分层落形）；问题 / 任务切片面出档 `renderer/questions.mjs`、
  * **宿主唤醒面四切片**（挂起 ∕ 消化 ∕ 到期 ∕ 取件）= **出档 `renderer/events-wake.mjs`**（R5 先拆后改 —— 本档触 500
  * 硬限；四归约体 + 共件 `countOf` 迁入该档，本档引四件分派，无环）；
  * 位标面出档 `renderer/badges.mjs`（桌面残余批拆档产物 —— `clearQuestion` 本档 re-export 保导出名面）；
@@ -71,7 +71,7 @@ import { onDigest, onInbox, onSusp, onTimer } from "./events-wake.mjs"
 // 本档 `reduce` 分派 + `onActivity` ∕ `onError` 复用原语（无环：该档零反向 import）。
 import { clearCursor, forActive, onReasoning, onToken, onToolCall, onToolOutput, onToolResult, settleReasoning, sweepRunningTools } from "./events-blocks.mjs"
 // 读数与切片归约径出档（同批）：读数槽族 + 目标 / 队列 / 台账切片——本档分派 + `onActivity` 复用 `withReading`。
-import { onGoal, onLedger, onQueue, onUsage, withReading } from "./events-slices.mjs"
+import { onGoal, onGrounding, onLedger, onQueue, onUsage, withReading } from "./events-slices.mjs"
 
 /** 审批池条目键白名单（零新键 —— 消费面 `views/approval.mjs` / `views/activity.mjs` 读取集）。
  *  **对齐第三批增两键**：`owner`（子代理门归属串 —— 核 `opts.owner.label` 原样）/ `diff`（核 `diffInfo` 原样）
@@ -99,7 +99,7 @@ function withPool(state, { approvals = null, running = null } = {}) {
   return { ...state, pool: { ...pool, approvals: nextApprovals, approval: nextApprovals.length, running: nextRunning } }
 }
 
-// ─── 纯归约（二十四通道 → 切片；`ev:config` = 纯信号窄口不入归约）────────────
+// ─── 纯归约（二十五通道 → 切片；`ev:config` = 纯信号窄口不入归约）────────────
 
 /** `ev:approval`——待决项入池（载荷白名单 `APPROVAL_KEYS` + 去 `undefined` ⇒ 零新载荷键；条目另携**起源键**
  *  `item.key = ev.key ?? null` —— 内部簿记，消费面读取集零扩）· `pool.approval` = 待决数 ·
@@ -210,9 +210,10 @@ function onError(state, ev, now) {
   return { ...blocks, tabBadges: marked.badges }
 }
 
-/** 流面通道集（会话切换批 · 2026-10-24）：块面写者键门（`forActive`）所辖七通道——非活动会话的这些
- *  事件入**积压队列**（原语义 = 直接弃写 ⇒ 切回后磁盘整置，在飞尾全丢），切回时 `openSession` 回放。 */
-const BLOCK_CHANNELS = new Set(["ev:token", "ev:reasoning", "ev:tool-call", "ev:tool-output", "ev:tool-result", "ev:error", "ev:activity"])
+/** 流面通道集（会话切换批 · 2026-10-24）：块面写者键门（`forActive`）所辖通道——非活动会话的这些
+ *  事件入**积压队列**（原语义 = 直接弃写 ⇒ 切回后磁盘整置，在飞尾全丢），切回时 `openSession` 回放。
+ *  （上游 0.12.1 合并增 `ev:grounding`——接地读数行同是块面写者，离场期同样入队回放。） */
+const BLOCK_CHANNELS = new Set(["ev:token", "ev:reasoning", "ev:tool-call", "ev:tool-output", "ev:tool-result", "ev:error", "ev:activity", "ev:grounding"])
 /** 积压队列帽（保尾）：单会话离场期事件上限（token 级事件 ~200B —— 4000 ≈ 800KB 上界）。 */
 const PENDING_CAP = 4000
 
@@ -252,6 +253,8 @@ export function reduce(state, ev, now = Date.now()) {
     case "ev:inbox": return onInbox(state, ev)
     case "ev:queue": return onQueue(state, ev)
     case "ev:usage": return onUsage(state, ev)
+    // Google 搜索接地（本回合搜索读数 —— 核 `onGrounding` ⇒ 归约体入对话流转写：行块）
+    case "ev:grounding": return onGrounding(state, ev)
     case "ev:ledger": return onLedger(state, ev)
     case "ev:subagent": return onSubagent(state, ev, now)
     // 目标面切片（R5 —— 产点 = 宿主桥 goal 工具结果时点采样；表外状态 ⇒ 零写）

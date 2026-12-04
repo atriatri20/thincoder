@@ -4,14 +4,10 @@
  * 整块落装配函数体内；守卫谓词写死 = `typeof window !== "undefined"`（沙箱预载处为渲染进程上下文 ⇒ 装配；
  * 主进程 `createRequire` 读取与平 node 测试无 `window` ⇒ 零装配、不触 `electron`）。
  * 白名单 `CHANNELS` **单源**（主侧经 `createRequire` 读之据以注册——`src/main/ipc-registry.mjs`）；非白名单通道**立即 reject**（不入 IPC）。
- * 请求白名单 = **七十项**（R7 五十二项基线 ∪ fork 增项：独立打包批 `shell:openPath` ∕ 统一 Header 批
- *  `menu:popup` ∥ `window:control` ∕ 会话归档批三 ∕ 模型参数能力批 `provider:setContext` ∥ `model:spec` ∥
- *  `model:specSave` ∥ `model:specReset` ∕ 图文消息批 `image:read` ∕ 用量与导出批 `usage:stats` ∥
- *  `session:export` ∥ B1 团队族四 ∥ **上游 0.10.9 增二** `secret:respond`（SSH 凭据门出口）∥
- *  `team:rotate`（团队 token 轮换）——2026-10-24 上游合并批逐项并集、零重复）
- * 请求白名单 = **五十四项**（三十五 ⇒ 三十八 ⇒ 三十九 ⇒ 四十三 ⇒ 四十五 ⇒ 四十六 ⇒ 四十七 ⇒ 四十八 ⇒ 五十一 ⇒ 五十二 ⇒ 五十三 ⇒ 五十四 —— R7 设置补充三项：`settings:env` ∕ `settings:tools` ∕ `mcp:tools` · 模型菜单全渠扇出批增 `model:catalog` · B10 W2 设置面四增：`provider:setKey` ∕ `provider:delKey` ∕ `provider:models` ∕ `provider:setProxy` · B10 W3 MCP 两增：`mcp:update` ∕ `mcp:reconnect` · 菜单体系批一增 `theme:state`（勾选态回读——D36）· 子代理面板批一增 `panel:state`（渲染面实况回读上报——渲染→主单向）· B1 批三增：`team:status` ∕ `team:login` ∕ `team:logout`（团队族）· 登录面补全批一增：`team:verify`（团队登录态活校验——定序末位）· SSH 会话批一增：`secret:respond`（凭据门出口——定序末位）· team-token-rotation 批一增：`team:rotate`（轮换出口——定序末位））= 配置读取 + 项目面（打开 —— 原生目录选择 / 最近目录）+ 会话面（列表 / 新建 / 切换 / 重命名 /
->>>>>>> upstream/main
-  ∥ **上游 0.10.12 增一** `provider:setModelContext`（按模型 K 声明——上下文写面批）
+ * 请求白名单 = **六十九项**（上游基线五十五项〔三十五 ⇒ … ⇒ 五十四 ⇒ 五十五 —— R7 设置补充三项：`settings:env` ∕ `settings:tools` ∕ `mcp:tools` · 模型菜单全渠扇出批增 `model:catalog` · B10 W2 设置面四增：`provider:setKey` ∕ `provider:delKey` ∕ `provider:models` ∕ `provider:setProxy` · B10 W3 MCP 两增：`mcp:update` ∕ `mcp:reconnect` · 菜单体系批一增 `theme:state`（勾选态回读——D36）· 子代理面板批一增 `panel:state`（渲染面实况回读上报——渲染→主单向）· B1 批三增：`team:status` ∥ `team:login` ∥ `team:logout`（团队族）· 登录面补全批一增：`team:verify`（团队登录态活校验——定序末位）· SSH 会话批一增：`secret:respond`（凭据门出口——定序末位）· team-token-rotation 批一增：`team:rotate`（轮换出口——定序末位）· **Google 搜索接地批一增：`provider:setGrounding`（Google Search 接地旗——定序末位）**〕
+ *  + **fork 增项十四**：独立打包批 `shell:openPath` ∕ 统一 Header 批 `menu:popup` ∥ `window:control` ∕ 会话归档批三（`session:archive` ∥ `session:unarchive` ∥ `sessions:archived`）∕ 会话目录 `sessions:catalog` ∕ 会话窗批 `session:openWindow` ∕ 模型覆写表三通道 `model:spec` ∥ `model:specSave` ∥ `model:specReset` ∕ 图文消息批 `image:read` ∕ 用量与导出批 `usage:stats` ∥ `session:export`。
+ *  **2026-12-03（上游 0.12.1 合并）**：`provider:setModelContext` ∥ `provider:setContext` 随渠道级模型语义键退役一并撤除（用户裁定——按模型声明走顶层 `config.modelContext` ∥ fork 覆写表）。）
+ * = 配置读取 + 项目面（打开 —— 原生目录选择 / 最近目录）+ 会话面（列表 / 新建 / 切换 / 重命名 /
  * 删除 / 恢复）+ 审批响应（`approval:respond` —— 出口动作面，见 `src/main/ipc.mjs`）+ 作答响应
  * （`question:respond` —— `question` 工具真作答面）+ **凭据响应（`secret:respond` —— SSH 会话批增凭据门出口，
  * `ctx.onSecretInput` 缝的返回路；值零入上下文）** + 历史页（`history:page`）
@@ -38,8 +34,8 @@
  * `model:list` → `settings:agent` → `mcp:list` → `mcp:save` → `mcp:remove` → `config:write` → `ledger:read` →
  * `batch:status` → `question:respond` → `session:prefs` → `subagent:stop` → `file:open` → `session:flags` → `at:complete` → `session:gc` → `session:index` → `index:build` → `index:status` →
  * `settings:env` → `settings:tools` → `mcp:tools` → `model:catalog` → `provider:setKey` → `provider:delKey` →
- * `provider:models` → `provider:setProxy` → `mcp:update` → `mcp:reconnect` → `record:append` → `theme:state` → `panel:state` → `team:status` → `team:login` → `team:logout` → `team:verify` → `secret:respond` → `team:rotate` → `provider:setModelContext`；顺序供白名单定序断言 —— 主侧据以注册）。
- * 出站订阅面 `on(name, cb)`：白名单 = **二十六条** `ev:*`（`EVENT_CHANNELS` —— 菜单体系批增 `ev:menu`；SSH 会话批增 `ev:secret`；桌面取件行批增 `ev:inbox`）——表外名 **throw**（不入 IPC）；
+ * `provider:models` → `provider:setProxy` → `mcp:update` → `mcp:reconnect` → `record:append` → `theme:state` → `panel:state` → `team:status` → `team:login` → `team:logout` → `team:verify` → `secret:respond` → `team:rotate` → `provider:setGrounding`；顺序供白名单定序断言 —— 主侧据以注册）。
+ * 出站订阅面 `on(name, cb)`：白名单 = **二十七条** `ev:*`（`EVENT_CHANNELS` —— 菜单体系批增 `ev:menu`；SSH 会话批增 `ev:secret`；桌面取件行批增 `ev:inbox`；Google 搜索接地批增 `ev:grounding`）——表外名 **throw**（不入 IPC）；
  * 返回退订函数（同 listener 引用 ⇒ 二次退订零抛）。
  */
 const CHANNELS = Object.freeze([
@@ -56,7 +52,7 @@ const CHANNELS = Object.freeze([
   "settings:env", "settings:tools", "mcp:tools",
   "model:catalog",
   "model:spec", "model:specSave", "model:specReset",
-  "provider:setKey", "provider:delKey", "provider:models", "provider:setProxy", "provider:setContext",
+  "provider:setKey", "provider:delKey", "provider:models", "provider:setProxy",
   "mcp:update", "mcp:reconnect",
   "record:append",
   "theme:state",
@@ -66,9 +62,9 @@ const CHANNELS = Object.freeze([
   "team:status", "team:login", "team:logout", "team:verify",
   "secret:respond",
   "team:rotate",
-  "provider:setModelContext",
+  "provider:setGrounding",
 ])
-/** 出站订阅白名单（序同桥面表；名面与主侧 `webContents.send` 用名同；**二十六条** = 回调映射十四条（含 **R4 增 `ev:statusText` ∕ `ev:compress`**——桥 `onWait` ∕ `onCompressStart` ∕ `onCompress` ∕ `onCompressFail` 映射；**SSH 会话批增 `ev:secret`**——桥 `onSecretInput` 映射，凭据门）+ 宿主自产十二条（`ev:usage` / `ev:error` / `ev:susp` / `ev:digest` / `ev:ledger` [`ev:timer` —— timer-wake 阶段 2 增] / [`ev:queue` —— 「回合中插入」批增] / [`ev:flags` —— R1 输入面板移植增：工具驱动翻转 ∕ 写回执后] / [`ev:goal` —— **R5 增**：goal 工具结果时点采样] / [`ev:config` —— **R8 增**：config 写盘感知——宿主 watch onChange 出站，渲染面设置面复读] / [`ev:menu` —— **D36 增**：菜单动作（主→渲染单向；六动作闭集——#817 收正（五 ⇒ 六：+`openSettings`）；纯信号）] / [`ev:inbox` —— **桌面取件行批增**：跨实例取件面行痕（取件回调两径 `onTake` reject ∥ `onBlocked`；行痕族第四员）]）—— 非回调映射；计数族 = 本表实数（**二十六条**）；档面登记者 = `docs/desktop/design/IPC.md` §1 事件映射段（二十六通道表）。 */
+/** 出站订阅白名单（序同桥面表；名面与主侧 `webContents.send` 用名同；**二十七条** = 回调映射十五条（含 **R4 增 `ev:statusText` ∕ `ev:compress`**——桥 `onWait` ∕ `onCompressStart` ∕ `onCompress` ∕ `onCompressFail` 映射；**SSH 会话批增 `ev:secret`**——桥 `onSecretInput` 映射，凭据门；**Google 搜索接地批增 `ev:grounding`**——桥 `onGrounding` 映射，本回合搜索读数〔回调映射第十五条〕）+ 宿主自产十二条（`ev:usage` / `ev:error` / `ev:susp` / `ev:digest` / `ev:ledger` [`ev:timer` —— timer-wake 阶段 2 增] / [`ev:queue` —— 「回合中插入」批增] / [`ev:flags` —— R1 输入面板移植增：工具驱动翻转 ∕ 写回执后] / [`ev:goal` —— **R5 增**：goal 工具结果时点采样] / [`ev:config` —— **R8 增**：config 写盘感知——宿主 watch onChange 出站，渲染面设置面复读] / [`ev:menu` —— **D36 增**：菜单动作（主→渲染单向；六动作闭集——#817 收正（五 ⇒ 六：+`openSettings`）；纯信号）] / [`ev:inbox` —— **桌面取件行批增**：跨实例取件面行痕（取件回调两径 `onTake` reject ∥ `onBlocked`；行痕族第四员）]）—— 非回调映射；计数族 = 本表实数（**二十七条**）；档面登记者 = `docs/desktop/design/IPC.md` §1 事件映射段（二十七通道表）。 */
 const EVENT_CHANNELS = Object.freeze([
   "ev:token", "ev:reasoning", "ev:activity", "ev:subagent", "ev:subchunk", "ev:tool-call", "ev:tool-output", "ev:tool-result",
   "ev:approval", "ev:question", "ev:secret", "ev:task", "ev:susp", "ev:digest", "ev:usage", "ev:error", "ev:ledger", "ev:timer",
@@ -79,6 +75,7 @@ const EVENT_CHANNELS = Object.freeze([
   "ev:config",
   "ev:menu",
   "ev:inbox",
+  "ev:grounding",
 ])
 const BRIDGE_KEY = "thincoder"
 

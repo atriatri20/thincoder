@@ -256,6 +256,17 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.85 (2026-12)
+- **Core `^0.12.1`** — the `read` tool now carries a graph header (related-but-unread surfaces, placed after the layer badge), `outline` resolves against the same base as every other entry, and graph failures surface a visible `[graph] …` degradation line instead of staying silent; CommonMark inline parsing no longer drops links after an unclosed code-span run or inside angle/quote destinations.
+- Gemini search grounding: `providers[].grounding` goes on the request and the response metadata is surfaced; the per-turn search readout line ships with the other ends.
+- The task panel updates in place — interactive and headless sessions no longer append `[task]` progress/clear lines.
+- Ordinary reminders are no longer mirrored to the user side; planning/task/guard prompts stay on the model side.
+
+### 0.12.84 (2026-11)
+- **Core `^0.11.4`** — numpad and SS3 key decoding (NumLock on/off), the explicit `enter` key name accepted across busy/search/wizard gates, the search face never stacks over picker/wizard/interrupt-prompt, and paste-in-flight no longer submits half text.
+- The planning step backs off one turn after a failed run instead of retrying every turn.
+- Work-mode label `MIN` → `TINY`; the task list clears itself when every item is done.
+
 ### 0.12.81 (2026-11)
 - **Core `^0.11.1`** — ssh file transfer (`put` / `get`, single file, classic SCP by default); the write gate now reaches `ssh` (`get` only); task-book action tables carry a reason column; SSE first-chunk / mid-stream split; ledger contract unified on one sentence.
 - `ledger/count`: the boundary follows the caller `cwd` (cross-project read face).
@@ -305,7 +316,7 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 - **ACP face round 2 (#870–#873)** — `resource_link` (@ file references from Zed, with three graceful degradations); `usage_update` `{used,size}` + ISO `updatedAt`; stable session identity (slot-key ids, delete→new); `set_config_option` returns full `configOptions` + a `type` discriminator.
 - **`thincoder ledger list --json` (#886)** — read-only ledger interface (multi-project / empty set / fully read-only).
 - **OpenCode Go presets (#906)** — `opencode-go` / `opencode-go-anthropic` available in `/model` and config (dual-protocol sides).
-- **Session-default model carryover (#883)** — picking a model inside a session writes it back as `defaultModel` for new sessions (no silent failures).
+- **Session-default model carryover (#883)** — picking a model inside a session writes it back as `defaultModel` for new sessions (no silent failures). *(Superseded 2026-11-30: model switching is session-scoped — it changes only that session's model; `defaultModel` is set explicitly via `/config` → default model.)*
 - **Core `^0.10.3`** — MCP 404 self-heal, turn-loop abort front-guards (Stop wins over the continue prompt), big edit-receipt summary line, manifest unknown-keys warning.
 - Fixed: ACP batch-2 follow-ups (delete→new disposal, `updatedAt` clamp); Home full-index version gate (#867); `/undo` bounds, console cap, advisor lightweighting (#863); ledger ghost-root discovery (#899).
 
@@ -597,7 +608,7 @@ reasoning_content and tool_calls pairing untouched
 
 ### 0.5.0 (2026-07)
 - **Codebase understanding**: `repo_outline` (dependency outline, auto-injected at startup), `code_search` (FTS5 + vectors + JSDoc), `doc_search` (chunked by ## headings), auto-incremental indexing on file writes
-- **Model adaptation**: 5 built-in presets (DeepSeek/Kimi/GLM/Qwen/MiniMax), maxTokens maxed out, truncation resume, thinking-mode APIs auto-matched
+- **Model adaptation**: 5 built-in presets (DeepSeek/Kimi/GLM/Qwen/MiniMax), truncation resume, thinking-mode APIs auto-matched
 - Session 5-slot archiving, `/session` switching, tool results shown after restore
 - Subagent streaming output visible, final reports in the conversation area
 - File tools confined to the working directory, permission preview above the input box
