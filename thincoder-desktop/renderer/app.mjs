@@ -444,7 +444,8 @@ function heartbeatTick() {
   if (Array.isArray(codes) && codes.includes("running")) paintStatus(state)
 }
 const heartbeat = createHeartbeat({ tick: heartbeatTick })
-globalThis.addEventListener?.("unload", () => heartbeat.stop())
+// pagehide 而非 unload：Chromium 152+ 默认禁用 unload（注册即报 Permissions policy violation，回调永不触发）。
+globalThis.addEventListener?.("pagehide", () => heartbeat.stop())
 
 /** 帧分派面表（五面回调注入 —— 每面每帧至多一次；面序 = 会话控制条 → 状态行 → 对话流 → 池区 → 卡面）。 */
 const faces = {
