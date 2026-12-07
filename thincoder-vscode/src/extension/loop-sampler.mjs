@@ -61,7 +61,7 @@ export function hostBusy() {
   return _lags.some((r) => now - r.at >= 0 && now - r.at <= WINDOW_MS)
 }
 
-/** 端侧探针失败分类装配（`SETTINGS.md` §2.12 · `PROVIDER.md` §6.16 M8/M9 补）：
+/** 端侧探针失败分类装配（`SETTINGS.md` §2.12 · `PROVIDER.md` §5 规格 补）：
  *  宿主忙 = **证据**覆盖 ⇒ `hostBusy`（非渠道故障——展示面不得误判渠道）；
  *  否则取核分类（`timeout` / `malformed`——分类单源在核 `classifyProbeFailure`）。 */
 export function probeFailureOf(error) {

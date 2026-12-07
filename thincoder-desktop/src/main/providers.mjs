@@ -58,7 +58,7 @@ function hasKeyOf(entry) {
   return typeof entry?.apiKey === "string" && entry.apiKey.length > 0
 }
 
-/** 派生条目隐藏判据（B1 批 · 台账 #1212 —— 单源 = `docs/core/design/TEAM.md` §2.4 ∥ `PROVIDER.md` §6.25）：
+/** 派生条目隐藏判据（B1 批 · 台账 #1212 —— 单源 = `docs/core/design/TEAM.md` §2.4 ∥ `PROVIDER.md` §7 模型选择）：
  *  `derived === true` ∧ 无 key ⇒ **本消费面隐藏**（退出后的单条过滤规则——登录态（有 key）照常在场；
  *  四消费面各一处过滤，本档 = 桌面 `provider:list` 面）。 */
 function isHiddenDerived(entry) {
@@ -178,6 +178,8 @@ export function providerSave(payload) {
   }
   if (err) return { ok: false, reason: err }
   probeAfterWrite(name) // S3：加渠道 = 配置写入面 —— 写后探一次（零阻断）
+  // 会话级投影（2026-12-07 三端一致批）：本出口触点在设置面（无会话槽在手）⇒ 纯 config 级，
+  // `sessionUsable` = config 面是否有模型（槽面刷新由 `session:prefs` ∥ `history:page` 两径承担）。
   return { ok: true, reason: null, providerState: providerStateOf(loadConfig()) }
 }
 

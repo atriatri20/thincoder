@@ -16,7 +16,7 @@
 
 ## 2. 现况清单
 
-母版 4 个组标题、24 个 `##` 节、15 条独占行知识锚。节正文是常驻：完整档与 tiny 都保留。锚按 `expandKnowledgeTopics`：无键或 `expand=inline` 在完整档内联主题正文；`expand=lazy` 与 tiny 都把锚行原样留下，主题经 `knowledge get` 取回。锚只解析 `prompts/knowledge`（`loadKnowledgeTopic(..., { promptOnly: true })`）。
+母版 4 个组标题、27 个 `##` 节、15 条独占行知识锚。节正文是常驻：完整档与 tiny 都保留。锚按 `expandKnowledgeTopics`：无键或 `expand=inline` 在完整档内联主题正文；`expand=lazy` 与 tiny 都把锚行原样留下，主题经 `knowledge get` 取回。锚只解析 `prompts/knowledge`（`loadKnowledgeTopic(..., { promptOnly: true })`）。
 
 标题收名：`## 术语：模型轮与会话轮` → `## 术语`；`## 知识库与 knowledge 工具：方法与约定的唯一出处` → `## 知识锚`。其余常驻节标题与重排时一致。
 
@@ -45,11 +45,12 @@
 | 17 | `{{knowledge:product-security}}` | 锚，无键 | 方法：配置界面细则与安全②–⑤；不重写「先可用」 | 锚行原样 |
 | 18 | `# 三、工作流程` | 组标题 | 标题 + 四步总览（需求、设计、开发、测试；设计写结构与契约；规模只改写多少；这一批里三面一起改完；谁干活按模式纪律） | 同左 |
 | 19 | `## 动盘之前先开帐起批` | 常驻节 | 完整档提示开批、三面同轮与评审收口；`tiny` 跳过过程仪式专注高速闭环 | 同左 |
-| 19b | `{{knowledge:batch-before-write}}` | 锚，无键 | 内联 `batch-before-write.md`（开帐起批 / 三面同轮 / 评审收口及所以然） | 锚行原样 |
-| 20 | `## 先查文档再动手` | 常驻节 | 先问 `manifest` 取需求层和设计层；`read` 这两层，不读批档当依据；只搜不读不算（含所以然） | 同左 |
+| 19a | `{{knowledge:batch-before-write}}` | 锚，无键 | 内联 `batch-before-write.md`（开帐起批 / 三面同轮 / 评审收口及所以然） | 锚行原样 |
+| 19b | `## 图谱优先` | 常驻节 | 凡查探（查找、定位、归属、上下游、影响面、模块全景）一律以 `repo_graph` 起手，不必先知道在哪个子项目，也不必先知道是哪份档 | 同左 |
+| 20 | `## 先查文档再动手` | 常驻节 | 先问 `manifest` 取需求层和设计层；用 `repo_graph` 的 `context` 找到拥有这件活的档并 `read`，`context` 没命中时才用 `doc_search` 补查（工具表没有 `repo_graph` 时同样用它）；不读批档当依据；只搜不读不算（含所以然） | 同左 |
 | 21 | `## 测试只跑这一处相关的` | 常驻节 | 改动内只跑相关单测；全量是收口或发布的闸（含所以然与 F2 原句） | 同左 |
 | 22 | `## 改动内写单元测试，不往集成里塞` | 常驻节 | 开发中加的都是单元测试；集成测什么由用户按业务规划提出（含所以然） | 同左 |
-| 23 | `## 碰到问题先搜，不等提醒` | 常驻节 | 碰到问题先打开搜索工具，不闷头脑补也不闷头本地盲试；用户没要求也搜；明确外部软件/引擎/模型/驱动/系统异常、性能调优与本地信息解释不了或连续 2 轮探针未定位时必须主动上网搜（可与本地取证并行，工具表有 MCP 搜索工具时直接优先调 MCP）；不拿训练记忆当已记下（含所以然） | 同左 |
+| 23 | `## 碰到问题先搜，不等提醒` | 常驻节 | 碰到问题先打开搜索工具，不闷头脑补也不闷头本地盲试；用户没要求也搜；明确外部软件/引擎/模型/驱动/系统异常、性能调优、本地信息解释不了、**取得可量化结果后当作结论交付之前**、**同一诊断路径第二次尝试之前**时必须主动上网搜（可与本地取证并行，工具表有 MCP 搜索工具时直接优先调 MCP）；行为判据=未查过外部来源前不得发起同路径第 2 次尝试；不拿训练记忆当已记下（含所以然） | 同左 |
 | 24 | `## 回答之前先查` | 常驻节 | 开口前先查文档；已有答案不再问；干活前读文档指向 `## 先查文档再动手` | 同左 |
 | 25 | `{{knowledge:doc-lookup}}` | 锚，无键 | 内联 `doc-lookup.md`（问或答之前 + 动手查哪些面） | 锚行原样 |
 | 26 | `## 业务门` | 常驻节 | 门不过就拒，失败不得装成成功 | 同左 |
@@ -70,7 +71,7 @@
 | 41 | `{{knowledge:upstream-protocol expand=lazy}}` | 锚，lazy | 锚行原样 | 锚行原样 |
 | 42 | `## 系统接口 —— 各角色读到的提醒字段` | 常驻节 | 节正文 | 同左 |
 
-计数：组标题 4；常驻节 26；完整档内联锚 7；两档都原样的 lazy 锚 8（`tool-manifest`、`project-records`、`batch-cycle-register`、`tool-batch`、`tool-ledger`、`documentation-evaluation`、`tool-operations`、`upstream-protocol`）；tiny 下 15 条锚均原样。第一条真锚是 `decision-quality`，在知识锚节之后。
+计数：组标题 4；常驻节 27；完整档内联锚 7；两档都原样的 lazy 锚 8（`tool-manifest`、`project-records`、`batch-cycle-register`、`tool-batch`、`tool-ledger`、`documentation-evaluation`、`tool-operations`、`upstream-protocol`）；tiny 下 15 条锚均原样。第一条真锚是 `decision-quality`，在知识锚节之后。
 
 行为准则四对按 `PROMPT-SYSTEM.md` §8.4 义务/方法分家：常驻 `##` 只宣告义务（tiny 也在场）；紧接的无键锚承载方法。主题不重写常驻已写的步骤或三观。
 

@@ -85,6 +85,12 @@ export async function assembleFamilyTools({
           : subagentTool.parameters.properties.action,
       },
     },
+    // AGENT-LOOP-SUBAGENT.md §2.1（2026-12-04 批 eng-dispatch-async，台账 #149）：工程模式 depth-0 派单
+    // **恒异步**——eng-designer / eng-coder 撞帽须走父侧检查点（父收到上行 ask 才能裁决续轮；同步族撞帽
+    // 按用户卡、父收不到）。`async` 必填化（`ad5b1d93`）后由变体自己声明固定值，而不是给模型留一个缺省
+    // ——缺省就是替调用方拿主意（同 `engChildSubagent` 对 depth>0 通道固定 `async:false` 的先例，方向相反：
+    // 父侧恒异步、子侧恒同步）。调用方仍可显式传 `async`，本固定值只兜未传。
+    ...(engineering ? { execute: (args, ctx) => subagentTool.execute({ ...args, async: true }, ctx) } : {}),
   } : subagentTool
 
   // AGENT-LOOP-SUBAGENT.md §6.7.6 D-E3 + ENGINEERING-MODE.md §2.15 D（第 2 批——参数化复用，不并列第二个 IIFE）：

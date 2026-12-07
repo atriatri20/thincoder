@@ -5,6 +5,8 @@
 import { isAbsolute, posix, relative, resolve, win32 } from "node:path"
 
 import { clusterGraph } from "./clusters.mjs"
+import { layerTableOf, pairedDocPath } from "./doc-types.mjs"
+import { docLayers, loadProjectDeclaration } from "../declaration.mjs"
 import { processDocPredicate } from "./process-docs.mjs"
 import { resolveProjectRootForFile, resolveQueryRoot } from "./roots.mjs"
 import { syncGraph } from "./store.mjs"
@@ -15,6 +17,20 @@ export const pathKey = (p) => process.platform === "win32"
   ? slash(win32.resolve(p)).toLowerCase()
   : posix.resolve(p)
 export const edgeText = (symbols) => symbols.length > 0 ? symbols.slice(0, 6).join(", ") : "side-effect import"
+
+/** 层上下文（`docRoot` 声明投影）：`{ layerTable, layers }`；无声明 / 读失败 ⇒ `null`（下游回落）。
+ *  本档静态引 `store.mjs` 已在 `node:sqlite` 闭包内，故可静态引 `declaration.mjs`。
+ *  导出供 `ls-work-graph.mjs` 复用（ls 是同一配对机制的第四个消费面，不能各写一份）。 */
+export function layerContextFor(root) {
+  try {
+    const decl = loadProjectDeclaration(root)
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return layerTable ? { layerTable, layers } : null
+  } catch {
+    return null
+  }
+}
 
 function rootsForHits(args, ctx, hitPaths) {
   const cwd = resolve(String(ctx.cwd ?? ctx.agent?.cwd ?? "."))
@@ -87,18 +103,16 @@ export function sectionIndex(db) {
   return index
 }
 
-function pairedDocumentPath(path, byPath) {
-  const peer = path.includes("/design/")
-    ? path.replace("/design/", "/requirements/")
-    : path.includes("/requirements/") ? path.replace("/requirements/", "/design/") : ""
-  return peer && byPath.has(peer) ? peer : ""
+function pairedDocumentPath(path, byPath, layerContext = null) {
+  const peer = pairedDocPath(path, { layerTable: layerContext?.layerTable ?? null, layers: layerContext?.layers ?? null, has: (p) => byPath.has(p) })
+  return peer || ""
 }
 
-function documentLine(doc, sections, byPath) {
+function documentLine(doc, sections, byPath, layerContext = null) {
   const line = Math.min(...doc.lines)
   const section = (sections.get(doc.path) ?? []).filter((item) => item.line <= line).at(-1)
   const location = section ? `${doc.path} §${section.title}:L${line}` : `${doc.path}:L${line}`
-  const peer = pairedDocumentPath(doc.path, byPath)
+  const peer = pairedDocumentPath(doc.path, byPath, layerContext)
   return `  - ${location}${peer ? ` — paired: ${peer}` : ""} · covers ${doc.seeds.size} matched file${doc.seeds.size === 1 ? "" : "s"}`
 }
 
@@ -106,7 +120,7 @@ export function addKnowledgeLines(lines, model, sharedOnly = false) {
   const docs = sharedOnly ? model.docs.filter((doc) => doc.seeds.size >= 2) : model.docs
   const tests = sharedOnly ? model.tests.filter((test) => test.seeds.size >= 2) : model.tests
   if (docs.length > 0) {
-    lines.push("Contracts:", ...docs.slice(0, 4).map((doc) => documentLine(doc, model.sections, model.byPath)))
+    lines.push("Contracts:", ...docs.slice(0, 4).map((doc) => documentLine(doc, model.sections, model.byPath, model.layerContext)))
     if (docs.length > 4) lines.push(`  … ${docs.length - 4} contract documents omitted`)
   }
   if (tests.length > 0) {
@@ -139,7 +153,7 @@ function contractCells(model, sharedOnly) {
   const cells = docs.slice(0, 4).map((doc) => {
     const line = Math.min(...doc.lines)
     const section = (model.sections.get(doc.path) ?? []).filter((item) => item.line <= line).at(-1)
-    const peer = pairedDocumentPath(doc.path, model.byPath)
+    const peer = pairedDocumentPath(doc.path, model.byPath, model.layerContext)
     return `${doc.path}${section ? ` §${section.title}` : ""}${peer ? ` — paired: ${peer}` : ""} covers ${doc.seeds.size}`
   })
   return { total: docs.length, line: `${cells.join(" · ")}${docs.length > 4 ? ` … ${docs.length - 4} omitted` : ""}` }
@@ -234,7 +248,7 @@ function buildRootGraph(root, absoluteHits, sync, sink = null, base = null) {
       connectorOmitted: connectorSelection.omitted,
       docs: directDocuments(db, seeds, byPath, isProc),
       tests: directTests(imports, seeds, byPath, isProc),
-      sections: sectionIndex(db), byPath,
+      sections: sectionIndex(db), byPath, layerContext: layerContextFor(root),
     }
     return renderSeedGraph(model)
   } finally {

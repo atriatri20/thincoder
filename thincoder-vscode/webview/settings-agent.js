@@ -7,6 +7,29 @@ import { t } from "./i18n.js"
 import { SS, effortSelectView, advisorEffortCurrent, advisorEffortPayloadValue } from "./settings-state.js"
 import { readConsultRowsFromDom, collectConsultRows, mountModelMenus, bindConsultRows } from "./settings-models.js"
 
+/** 规划步推理档的归属模型（CONFIG.md §5.7）：优先取已配的规划模型（`agent.planningNextMoves.model`，
+ *  可能是 `provider:model` 复合串 —— 取模型段），缺 ⇒ **回落会话模型**（与核同源：核
+ *  `resolvePlanningModelParams` 在规划模型缺席时把 effort 叠加到 `agent.modelParams`，生效模型 = 会话模型；
+ *  **不是**顾问模型）。`SS.modelPrefs` 的激活模型 / `SS.agentSettings.advisor.model` 都不是——用
+ *  面板快照里的会话激活模型（`as.activeModel`，由扩展侧 `model.current` 提供）。零假造。 */
+function planningEffortTarget(as) {
+  const raw = as?.planningNextMoves?.model
+  if (typeof raw === "string" && raw !== "") {
+    const at = raw.indexOf(":")
+    return at > 0 ? raw.slice(at + 1) : raw
+  }
+  return typeof as?.activeModel === "string" ? as.activeModel : ""
+}
+
+/** 规划步强度档载荷（CONFIG.md §5.7）：`""`（未注册占位）/ `"—"`（中性）/ 缺控件 ⇒ `null`（**删键** ——
+ *  回「继承会话」）；其余档原样上送。与 advisor 面 `advisorEffortPayloadValue` 的差口 = `none`：
+ *  规划步直接用 `reasoningEffort` 字符串，没有 `thinking` off 形接线，故不做 `none` 特判。
+ *  `null`（非 `""`）是关键——写面把空串当「不写」（盘上旧值存活），把 `null` 当「删键」。 */
+function planningEffortPayload(v) {
+  const s = typeof v === "string" ? v.trim() : ""
+  return s === "" || s === "—" ? null : s
+}
+
 /** Agent card HTML (run parameters + subagent model assignments). */
 export function agentCardHtml() {
   let html = ""
@@ -44,6 +67,13 @@ export function agentCardHtml() {
   // 规划步（CONFIG.md §5.7）：总开关 + 节拍两控件。勾选态判据与运行同向：`enabled !== true` 即不跑。
   html += `<label class="switch" title="${t("settings.planningNextMovesHelp")}"><input type="checkbox" id="ag-planning" ${as.planningNextMoves?.enabled === true ? "checked" : ""}> ${t("settings.planningNextMoves")}</label>`
   html += `<div class="key-field"><label title="${t("settings.planningIntervalTurnsHelp")}">${t("settings.planningIntervalTurns")}</label><input id="ag-planning-interval" type="number" min="1" step="1" value="${as.planningNextMoves?.intervalTurns ?? 4}"></div>`
+  // 规划步模型与思考强度（CONFIG.md §5.7）：模型槽（`provider:model` 复合串，空 = 继承会话模型）+ 强度档
+  // （候选 = 该规划模型 effortEnum，空 = 继承）。模型槽沿 `submodel-slot-*` 同款挂载（`mountModelMenus`）。
+  html += `<div class="key-field"><label title="${t("settings.planningModelHelp")}">${t("settings.planningModel")}</label><span id="planning-model-slot" class="submodel-slot" data-value="${escHtml(as.planningNextMoves?.model || "")}"></span></div>`
+  {
+    const effView = effortSelectView(planningEffortTarget(as), as.planningNextMoves?.reasoningEffort)
+    if (effView) html += `<div class="key-field"><label title="${t("settings.planningEffortHelp")}">${t("settings.planningEffort")}</label><select id="ag-planning-effort">${effView.levels.map((e) => `<option value="${escHtml(e)}" ${effView.selected === e ? "selected" : ""}>${escHtml(e)}</option>`).join("")}</select></div>`
+  }
   html += `<div class="settings-subtitle">${t("settings.submodelSection")}</div>`
   html += `<div class="key-field"><label title="${t("settings.submodelHelp")}">${t("settings.submodelGlobal")}</label><span id="submodel-slot-global" class="submodel-slot" data-value="${escHtml(as.subagentModel || "")}"></span></div>`
   html += `${["explore", "plan", "coder", "eng-coder", "eng-designer"].map((role) => `
@@ -160,9 +190,14 @@ export function bindAgentControls() {
         injectDocs: chk("ag-injectdocs"),
         injectMemories: chk("ag-injectmemories"),
         // 规划步（CONFIG.md §5.7）：enabled 显式布尔；intervalTurns 采集原串，空串 = 不回写，值域由写面 `positiveIntValue` 判。
+        // model：空槽（`""`）⇒ `null`（**显式删键** = 回继承会话模型）；非空 = `provider:model` 复合串。
+        // reasoningEffort：select 未渲染（枚举空）⇒ **不发**该字段（缺席 ≠ 清空——手写键存活，沿 advisor 面的 `advEffortEl` 守卫）；
+        // 渲染了 ⇒ `planningEffortPayload` 把「—」/空 ⇒ `null`（删键回继承）。
         planningNextMoves: {
           enabled: chk("ag-planning"),
           intervalTurns: get("ag-planning-interval") ?? "",
+          model: (() => { const v = document.getElementById("planning-model-slot")?.dataset.value || ""; return v === "" ? null : v })(),
+          ...(document.getElementById("ag-planning-effort") ? { reasoningEffort: planningEffortPayload(get("ag-planning-effort")) } : {}),
         },
         advisor: {
           // null (not undefined) for empty slots: JSON serialization drops undefined
@@ -191,14 +226,18 @@ export function bindAgentControls() {
     "ag-verifyguard": ["verifyGuard"], "ag-autothink": ["autoThink"], "ag-pool-engcoder": ["poolLimits"],
     "ag-injectprojectrules": ["injectProjectRules"],
     "ag-injectdocs": ["injectDocs"], "ag-injectmemories": ["injectMemories"],
-    // 规划步两控件（CONFIG.md §5.7）：同类字段组提交 —— 只发 `planningNextMoves` 这一组。
+    // 规划步四控件（CONFIG.md §5.7）：同类字段组提交 —— 只发 `planningNextMoves` 这一组。
     "ag-planning": ["planningNextMoves"], "ag-planning-interval": ["planningNextMoves"],
+    "ag-planning-effort": ["planningNextMoves"],
     "ag-pool-other": ["poolLimits"], "ag-pool-advisor": ["poolLimits"],
     // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：改动只发该组字段（buildAgentPayload 已收三键）。
     "ag-cap-tiny": ["contextCaps"], "ag-cap-normal": ["contextCaps"], "ag-cap-eng": ["contextCaps"],
     "consult-turns": ["consultTurns"], "consult-timeout": ["consultTimeoutMs"], "adv-effort": ["advisor"],
   }
   const SLOT_FIELDS = ["subagentModel", "subagentModels", "advisor", "consultModels"]
+  // 规划模型槽（`planning-model-slot`，`settings-models.js` 挂载）的保存：只发 `planningNextMoves` 组。
+  // 该槽不是 `input`/`select`，不在上面的 `EDIT_FIELDS` change 绑定面内，走自派事件（见 `mountModelMenus`）。
+  document.getElementById("planning-model-slot")?.addEventListener("planning-model-changed", () => autoSaveAgent(["planningNextMoves"]))
   const autoSaveAgent = (fields = null) => {
     try {
       const { settings } = buildAgentPayload()

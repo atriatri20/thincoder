@@ -130,7 +130,7 @@ export function applySlotSessionState(agent, { slot, engState, planModeOverride 
     // `ctx?.agent?.config?.browser?.allowDomains`——缺段 ⇒ 白名单恒空（用户在 config.json 里配的
     // allowDomains 在 VSC 端完全失效）。直呼/旧 cfgBag（缺 browser）→ DEFAULTS.browser（空 = 不设限）。
     browser: cfg.browser ? { ...cfg.browser } : { ...DEFAULTS.browser },
-    // 顶层 defaultModel（PROVIDER.md §6.16 M3）：核读点 = `session-lifecycle.mjs` 的
+    // 顶层 defaultModel（PROVIDER.md §7 模型选择）：核读点 = `session-lifecycle.mjs` 的
     // `agent.config?.defaultModel`（会话恢复的模型面）——缺键 ⇒ 该段恒 undefined。
     defaultModel: cfg.defaultModel ?? null,
   }

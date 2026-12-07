@@ -19,7 +19,7 @@
  *  - `doc-graph/store.mjs`（动态）：库与同步，其下再分 `schema` / `walk` / `resolvers` / `edges`。
  *
  * W8 契约②：库面一律动态 import（`store.mjs` 与 `process-docs.mjs` 的静态闭包都达 `node:sqlite`），
- * 端壳静态闭包零命中 `node:sqlite`。本档静态引的五个子档都不碰 sqlite。
+  * 端壳静态闭包零命中 `node:sqlite`。本档静态引的六个子档都不碰 sqlite。
  */
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, resolve, relative } from "node:path"
@@ -29,12 +29,15 @@ import { edgeLabel, fmtItem, formatAmbiguousNote, formatOtherCandidatesNote, pag
 import { buildDocDistribution, formatDocDistribution, uniqueMigrationCandidate } from "./doc-graph/output-annotations.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
 import { normKey, resolveTargetInDb } from "./doc-graph/target-resolve.mjs"
+import { MAX_PACK_TARGETS, PACK_CALLERS, PACK_DOCS, PACK_PINNED_DOCS, PACK_SIBLINGS, PACK_TARGETS_OUT } from "./doc-graph/pack-quotas.mjs"
 
 // 消费者（`advisor/run.mjs` 静态引、`rebuild-cmd.mjs`）的导入路径保持不变：判定逻辑住子档，
 // 公开符号从这里再导出，拆分对它们是零改动。
 export { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
+// `readingPack` 条目的四个角色 + 标准层。未登记的角色按 `doc` 归（旧行为落回同一个桶）。
+const PACK_ROLES = ["doc", "standards", "target", "caller", "sibling"]
 
 /** 解析 `absRoot` 项目声明的标准层根（根相对），筛出已入图的 standards 档。
  *  `declaration.mjs` 的静态闭包经 `memory/*` 达 `node:sqlite`，故**动态** import（与 `store.mjs` 同一条 W8 契约②）。
@@ -48,6 +51,22 @@ async function standardsDocsForAsync(absRoot, byPath) {
     return standardsDocsOf(byPath, roots)
   } catch {
     return []
+  }
+}
+
+/** 解析项目的**层上下文**（`docRoot` 声明投影）：`{ layerTable, layers }`。
+ *  `layers` = `docLayers(decl)` 回执（按声明根配对的兄弟层表需要它）；`layerTable` = 前缀→层查表。
+ *  无声明 / 读失败 / 全 `null` ⇒ `null`（下游回落）。 */
+export async function resolveLayerContext(absRoot) {
+  try {
+    const { loadProjectDeclaration, docLayers } = await import("./declaration.mjs")
+    const { layerTableOf } = await import("./doc-graph/doc-types.mjs")
+    const decl = loadProjectDeclaration(absRoot)
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return layerTable ? { layerTable, layers } : null
+  } catch {
+    return null
   }
 }
 
@@ -104,7 +123,8 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
     const { db, fileCount, skippedCold } = await lease.sync(absRoot, { maxColdFiles })
     // 冷仓跳过要把档数带出去：降级说明写「? files exceed 2500」等于没说（需求 F8「可见降级说明」）。
     if (skippedCold || !db) return { ok: false, skippedCold: true, fileCount, readingPack: [], text: "" }
-    const resolved = resolveTargetInDb(db, query, isProc)
+    const layerTable = (await resolveLayerContext(absRoot))?.layerTable ?? null
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable })
     if (resolved.kind === "empty") {
       throw new Error("repo_graph(context)：query 缺失（请传源码路径、符号名、文档路径或关键词）")
     }
@@ -121,8 +141,8 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
 
     const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates } = resolved
     const pack = file.kind === "doc"
-      ? buildDocContextPack(db, file, byPath, isProc)
-      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc, await standardsDocsForAsync(absRoot, byPath))
+      ? buildDocContextPack(db, file, byPath, isProc, await resolveLayerContext(absRoot))
+      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc, await standardsDocsForAsync(absRoot, byPath), await resolveLayerContext(absRoot))
     const notes = []
     if (matchedHeading) notes.push(`> 命中章节：${matchedHeading.title} (L${matchedHeading.line})`)
     // 候选词命中必须自报身份：它答的是「哪份文档谈到这个词」，**不是**「符号定义在这里」。
@@ -154,7 +174,7 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
   const { syncGraph } = await import("./doc-graph/store.mjs")
   const { db } = syncGraph(absRoot)
   try {
-    const resolved = resolveTargetInDb(db, query, isProc)
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable: (await resolveLayerContext(absRoot))?.layerTable ?? null })
     if (resolved.kind === "ambiguous") return ambiguousText("impact", query, resolved)
     if (resolved.kind !== "file") {
       return `repo_graph(impact)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
@@ -255,7 +275,7 @@ export async function queryOverview(root, { maxColdFiles = 0, compact = false } 
     if (compact && codeFiles.length === 0) return ""
     const testFiles = files.filter((f) => f.kind === "test")
     const docFiles = files.filter((f) => f.kind === "doc" && !isProc(f.path))
-    const docDistribution = buildDocDistribution(docFiles)
+    const docDistribution = buildDocDistribution(docFiles, (await resolveLayerContext(absRoot))?.layerTable ?? null)
     const langCounts = new Map()
     for (const f of codeFiles) langCounts.set(f.lang, (langCounts.get(f.lang) ?? 0) + 1)
 
@@ -373,7 +393,9 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
   const { syncGraph } = await import("./doc-graph/store.mjs")
   const { db } = syncGraph(absRoot)
   try {
-    const resolved = resolveTargetInDb(db, query, isProc)
+    // 层表解析一次（同时服务候选排序与迁移候选的「同一文档类型根」判据，不各自解析两次）
+    const refLayerTable = (await resolveLayerContext(absRoot))?.layerTable ?? null
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable: refLayerTable })
     if (resolved.kind === "ambiguous") return ambiguousText("refs", query, resolved)
     if (resolved.kind !== "file") {
       return `repo_graph(refs)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
@@ -413,7 +435,7 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
           ? [`  - （offset=${pageOffset} 超出出边总数 ${outEdges.length}，调小 offset 回看）`]
           : [
               ...outEdges.slice(pageOffset, pageOffset + pageSizeN).map((e) => {
-                const candidate = e.state === "missing" ? uniqueMigrationCandidate(e.dst, docFiles) : ""
+                const candidate = e.state === "missing" ? uniqueMigrationCandidate(e.dst, docFiles, refLayerTable) : ""
                 return `  - 本档 (L${e.line}) --${e.kind}--> ${e.dst}${edgeLabel(e)}${e.state === "missing" ? " · [断链 missing]" : ""}${candidate ? ` · 疑似迁移候选：${candidate}` : ""}`
               }),
               ...pageNote(outEdges.length, Math.min(pageOffset + pageSizeN, outEdges.length), "出边尚有", nextHint("出边", outEdges)),
@@ -506,8 +528,15 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
       const absP = isAbsolute(String(p)) ? resolve(String(p)) : resolve(absRoot, String(p))
       readSet.add(normKey(absP))
     }
-    const merged = new Map() // normPath -> { path, lines, role }
-    const add = (item, subRoot = absRoot) => {
+    // 每个目标各留一份**分角色**的有序清单。`readingPack` 在单个目标内部已经排过序
+    // （文档打分、兄弟模块亲和、`docPriorityRank` 都在 `context-pack.mjs` 完成）——
+    // 所以这里不重新发明排序，只决定**多个目标之间怎么合并**。
+    // 旧实现把它们串成一条队列再从头截，于是 target#1 单独就填满全部格位（实测 N=1 得 8/10 行，
+    // N≥4 新增恒为 0）。改成按轮次交替取，「每个目标保底 1 格」自然成立。
+    const groups = []
+    const newGroup = () => ({ doc: [], standards: [], target: [], caller: [], sibling: [] })
+    let sawAny = false
+    const addTo = (group, item, subRoot) => {
       if (!item?.path) return
       const absItem = isAbsolute(item.path) ? resolve(item.path) : resolve(subRoot, item.path)
       const displayPath = slash(relative(absRoot, absItem)) || item.path
@@ -515,12 +544,20 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
       const kSub = normKey(item.path)
       const kAbs = normKey(absItem)
       if (readSet.has(kDisplay) || readSet.has(kSub) || readSet.has(kAbs)) return
-      if (!merged.has(kDisplay)) merged.set(kDisplay, { path: displayPath, lines: item.lines ?? 0, role: item.role })
+      sawAny = true
+      const role = PACK_ROLES.includes(item.role) ? item.role : "doc"
+      group[role].push({ path: displayPath, lines: item.lines ?? 0, role: item.role })
     }
 
-    for (const item of pinnedPack) add(item, absRoot)
+    // `pinnedPack`（显式 `repo_graph(context)` 登记的必读清单）单列一组排在首位：
+    // 轮转从它开始 ⇒ 四类格位都 pinned 优先、目标补足；但只有**文档格**把 pinned 单列（`PACK_PINNED_DOCS`），
+    // 所以「每个目标保底一格」只在文档那一面字面成立，目标/调用方/兄弟三类在 pinned 非空时会被挤占。
+    const pinnedGroup = newGroup()
+    pinnedGroup.pinned = true // 显式登记的必读清单单列 `PACK_PINNED_DOCS` 格，不与目标抢位置（见 `missingDocs` 处注释）
+    for (const item of pinnedPack) addTo(pinnedGroup, item, absRoot)
+    groups.push(pinnedGroup)
 
-    const targets = [...new Set(targetFiles.filter(Boolean))].slice(0, 3)
+    const targets = [...new Set(targetFiles.filter(Boolean))].slice(0, MAX_PACK_TARGETS)
     if (targets.length > 0) {
       const lease = graphLease ?? (ownLease = createGraphLease())
       let skipped = 0
@@ -533,7 +570,9 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
         const res = await queryContextPack(subRoot, q, { maxColdFiles: 2500, graphLease: lease })
         if (res?.skippedCold) { skipped++; coldFileCount = coldFileCount ?? res.fileCount ?? null; continue }
         if (res?.ok && Array.isArray(res.readingPack)) {
-          for (const item of res.readingPack) add(item, subRoot)
+          const g = newGroup()
+          for (const item of res.readingPack) addTo(g, item, subRoot)
+          groups.push(g)
         }
       }
       // 全部目标都因冷仓被跳过 ⇒ 图没用成；否则图能用，`null` 就是「确实没有关联面」。
@@ -542,21 +581,54 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
         : { available: true })
     }
 
-    if (merged.size === 0) return null
-    const items = [...merged.values()]
-    // 标准层（role="standards"）与需求/设计档同归 `missingDocs`：对护栏消费者它们都是「动笔前该读的权威文档」，
-    // 分成两段只会让每个消费点各写一次合并逻辑（`graphMissingRows`、`getEditGraphNote`、规划步对账都一样）。
-    // 标准层给一格保底名额：它排在需求/设计档之后，若只按顺序 slice(0,3) 会被三份 design 全挤掉
-    // （实测本仓 planning-step.mjs 正是如此）—— 而它恰恰是「最容易整个被漏掉、又必须读」的一层。
-    const allDocs = items.filter((x) => x.role === "doc" || x.role === "standards")
-    const stdDocs = allDocs.filter((x) => x.role === "standards").slice(0, 1)
-    const restDocs = allDocs.filter((x) => !stdDocs.includes(x))
-    const missingDocs = [...restDocs.slice(0, Math.max(0, 3 - stdDocs.length)), ...stdDocs].slice(0, 3)
-    const missingTargets = items.filter((x) => x.role === "target").slice(0, 2)
-    const missingCallers = items.filter((x) => x.role === "caller").slice(0, 3)
-    const missingSiblings = items.filter((x) => x.role === "sibling").slice(0, 2)
+    if (!sawAny) return null
+
+    // 轮转取：第 r 轮让每个目标各出它第 r 个该角色条目。同一路径在多目标重复出现时只保留
+    // 最先被取到的那次（`seen` 全局一份、跨角色也去重，先取的胜出）。
+    const seen = new Set()
+    const pick = (role, n, onlyPinned = null) => {
+      const lists = groups.filter((g) => (onlyPinned === null ? true : Boolean(g.pinned) === onlyPinned)).map((g) => g[role] ?? [])
+      const maxLen = lists.reduce((m, l) => Math.max(m, l.length), 0)
+      const out = []
+      for (let r = 0; r < maxLen && out.length < n; r++) {
+        for (const l of lists) {
+          const it = l[r]
+          if (!it) continue
+          const k = normKey(it.path)
+          if (seen.has(k)) continue
+          seen.add(k)
+          out.push(it)
+          if (out.length >= n) break
+        }
+      }
+      return out
+    }
+
+    // 标准层（role="standards"）与需求/设计档同归 `missingDocs`：对护栏消费者它们都是「动笔前该读的
+    // 权威文档」。标准层先取并占一格保底 —— 它排在需求/设计档之后，若按顺序截会被几份 design 全挤掉
+    // （实测本仓 planning-step.mjs 正是如此），而它恰恰是最容易整个被漏掉、又必须读的一层。
+    // 文档格由三段构成：pinned 独享 `PACK_PINNED_DOCS` 格（不与目标抢）+ 每个目标保底一格 + 标准层保底一格。
+    // 假设让 pinned 挤进同一条轮转，成本会全落在**最后一个**目标上 —— 实测 pinned=2 时第 4 个
+    // 跳域目标的设计档被挤掉，「每个目标保底一格」这句话就不成立了。
+    const pinnedDocs = pick("doc", PACK_PINNED_DOCS, true)
+    // 标准层那一格的来源按「pinned 优先、目标兜底」取：只取目标组会把 pinned 里显式登记的标准层
+    // 整条丢掉（`addTo` 会把它记进 pinned 组，`pick(..., false)` 再也看不到它）。全程最多 1 格。
+    const pinnedStd = pick("standards", 1, true)
+    const stdDocs = pinnedStd.length > 0 ? pinnedStd : pick("standards", 1, false)
+    // pinned 只取 `PACK_PINNED_DOCS` 格：`PACK_DOCS` 恰好等于「每目标 1 + 标准层 1 + pinned 预留」
+    // （`PACK_DOCS = PACK_DOCS_MIN + PACK_PINNED_DOCS`），余量为零。让溢出继续抢格就等于用
+    // 「上一轮登记的旧清单」顶掉「本轮目标的所属设计档」—— 实测 pinned=3 起目标就开始掉格、
+    // pinned=6 时目标文档整列归零，那条「每个目标保底一格」直接失效。
+    // 溢出也**不静默丢掉**：数出被截份数交给 `graphMissingRows` 报（P1-5 输出诚实性）。
+    const docBudget = Math.max(0, PACK_DOCS - stdDocs.length)
+    const targetDocs = pick("doc", Math.max(0, docBudget - pinnedDocs.length), false)
+    const missingDocs = [...pinnedDocs, ...targetDocs, ...stdDocs]
+    const pinnedTruncated = Math.max(0, pinnedGroup.doc.length - pinnedDocs.length)
+    const missingTargets = pick("target", PACK_TARGETS_OUT)
+    const missingCallers = pick("caller", PACK_CALLERS)
+    const missingSiblings = pick("sibling", PACK_SIBLINGS)
     if (missingDocs.length + missingTargets.length + missingCallers.length + missingSiblings.length === 0) return null
-    return { missingDocs, missingTargets, missingCallers, missingSiblings }
+    return { missingDocs, missingTargets, missingCallers, missingSiblings, pinnedTruncated }
   } catch (error) {
     note({ available: false, reason: "error", message: error?.message || String(error) })
     return null
@@ -625,9 +697,10 @@ export async function getTurnZeroGraphPack(root, inputText, fullReadFiles = new 
       const isProc = processDocPredicate(projRoot)
       const { db, skippedCold } = await lease.sync(projRoot, { maxColdFiles: 2500 })
       if (skippedCold || !db) continue
+      const layerTable = (await resolveLayerContext(projRoot))?.layerTable ?? null
       for (const q of candidates) {
         if (matchedAbsPaths.length >= 2) break
-        const resolved = resolveTargetInDb(db, q, isProc)
+        const resolved = resolveTargetInDb(db, q, isProc, { layerTable })
         // Turn 0 仅采纳高置信度命中（exact / suffix / symbol），不采纳宽泛 substring / tokens
         if (resolved.kind === "file" && (resolved.matchTier === "exact" || resolved.matchTier === "suffix" || resolved.matchTier === "symbol") && resolved.file?.path) {
           const absHit = resolve(projRoot, resolved.file.path)

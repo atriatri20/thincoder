@@ -3,7 +3,7 @@
  * Model-merge schema v2 (2026-09-10 MODEL-SELECTION; 2026-10-09 清除批：渠道单值模型退场):
  * providers[] carry NO channel default model (`providers[].model` retired — 渠道不是模型选择
  * 单位); the candidates list field models[] is gone — the available-model list is fetched from
- * the provider at runtime (`GET /models`, PROVIDER.md §16). config.defaultModel (top level,
+ * the provider at runtime (`GET /models`, PROVIDER.md §5 规格). config.defaultModel (top level,
  * "provider:model" composite) is the new-session starting point; activeProvider/activeModel
  * are gone from config (session slots keep their own double fields). Legacy fields migrate
  * on load (write-back failure never blocks startup).
@@ -51,7 +51,7 @@ export { specForModel, providerSpec, providerSpecResolution, specMatch, formatCo
 // 转口给核内五个构造点调用方——`isThinkingRequest` 只有一个所有者，本档不复制判据。
 import { isThinkingRequest } from "./think-off.mjs"
 export { isThinkingRequest }
-// 上下文解析链的取值校验单点（PROVIDER.md §6.15）：装载归一与读面共用一个谓词。
+// 上下文解析链的取值校验单点（PROVIDER.md §6 窗口解析链：五层）：装载归一与读面共用一个谓词。
 import { positiveInt, warnContextOnce } from "./model-context.mjs"
 // 值告警的唯一出口（`CONFIG.md` §2.4）：stderr 不是终端时静默——装载期告警的读者是改文件的人，
 // 被当子进程拉起时它只是调用方回执里的噪声。
@@ -77,7 +77,7 @@ export function isBailianHost(baseURL) {
 }
 
 /**
- * Resolve the Bailian `enable_thinking` switch for qwen hybrid-thinking models (`docs/core/design/PROVIDER.md` §6.12).
+ * Resolve the Bailian `enable_thinking` switch for qwen hybrid-thinking models (`docs/core/design/PROVIDER.md` §2.1).
  * qwen3.x on Bailian defaults to thinking ON, so an explicit off must send enable_thinking:false
  * or the server silently keeps thinking. Whitelist: model name starts with "qwen" (excluding the
  * non-thinking qwen3-coder line) AND the provider points at a Bailian host.
@@ -216,7 +216,7 @@ export function bindProviderContextPolicy(provider, config) {
 }
 
 /**
- * 丢弃记录一句一条（`docs/core/design/PROVIDER.md` §6.29「丢弃要看得见」）：`providers[18]: null`。
+ * 丢弃记录一句一条（`docs/core/design/PROVIDER.md` §7 模型选择「丢弃要看得见」）：`providers[18]: null`。
  * 只有盘上下标 + 原因闭集四值之一——**绝不带条目内容**：载体是数据层，会进日志 ∥ 报错 ∥ 调试输出，
  * 一条「有 apiKey 却缺 name」的条目若取 JSON，`sk-…` 就原样写进不需要它的地方。原因由
  * `providerDropReason`（`thincoder-core/config-normalize.mjs`）给出——与准入判据同源，同一条目不会
@@ -254,7 +254,7 @@ export function loadConfig(cwd) {
     }
   }
 
-  // 渠道条目准入过滤（`docs/core/design/PROVIDER.md` §6.29）：无名条目不进使用面——`name` 是渠道
+  // 渠道条目准入过滤（`docs/core/design/PROVIDER.md` §7 模型选择）：无名条目不进使用面——`name` 是渠道
   // 唯一句柄（findProvider ∥ parseModelRef ∥ 会话槽 ∥ 选择器全按 name 匹配），无名条目既不可寻址
   // 也不可被发送，留着只会让读它的地方失真：`/model` 的 `${p.name.padEnd(12)}` 直接抛
   // `Cannot read properties of undefined (reading 'padEnd')`，19 个正常渠道被 1 条空条目连累。
@@ -328,7 +328,7 @@ export function loadConfig(cwd) {
   for (const key of ["heapWatch", "heapSnapshot"]) if (typeof _diagRaw[key] === "boolean") merged.diagnostics[key] = _diagRaw[key]
 
   // providers[].model 一律删除（2026-10-09 清除批——渠道单值模型退场：渠道不携模型，不落任何
-  // 回退；模型身份唯二 = 顶层 defaultModel 复合串 ∥ 会话槽选定——PROVIDER.md §6.16 M3）。
+  // 回退；模型身份唯二 = 顶层 defaultModel 复合串 ∥ 会话槽选定——PROVIDER.md §7 模型选择）。
   for (const p of merged.providers) {
     if (p.model !== undefined) delete p.model
   }
@@ -372,7 +372,7 @@ export function loadConfig(cwd) {
   // 团队登录段（B1 批——TEAM.md §2.1）：加载归一（形不符 ⇒ null——软失败不阻启动）；不入 DEFAULTS
   merged.team = normalizeTeamSection(merged.team)
 
-  // Runtime provider = 统一解析（#841——resolveProviderPlan 单源：回退序 + 三态；PROVIDER.md §6.22）。
+  // Runtime provider = 统一解析（#841——resolveProviderPlan 单源：回退序 + 三态；PROVIDER.md §7）。
   // 不可运行（渠表空 ∥ 全表无 key）⇒ {} + providerInvalidReason（D-S1 处置不 throw——make-agent 打
   // _providerInvalid 标记 → TUI 首帧弹选择 / headless 报可读错误；同 2026-09-02 Q1 语义——不复用
   // findProvider throw 契约——findProvider 保留给 advisor/run.mjs 等直接调用方）。
@@ -459,7 +459,7 @@ export function loadConfig(cwd) {
   return merged
 }
 
-// 运行中重读盘上渠道表本体居 `config-reload.mjs`（`docs/core/design/PROVIDER.md` §6.30）——本档已过
+// 运行中重读盘上渠道表本体居 `config-reload.mjs`（`docs/core/design/PROVIDER.md` §7 模型选择）——本档已过
 // 500 行后按设计指的候选线抽出，以下 re-export 保持既有导入面（同 config-io.mjs 拆分形态）。
 export { reloadProviders } from "./config-reload.mjs"
 

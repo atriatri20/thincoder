@@ -1,7 +1,7 @@
 /**
  * wait-status.mjs — `onWait` 相位 → 状态文案（核内单源映射 · 批 1 CORE-DEFECT-FIXES B3）。
  *
- * 背景（`docs/core/design/PROVIDER.md` §6.20）：`onWait` 载荷的相位值域只在**发射侧**
+ * 背景（`docs/core/design/PROVIDER.md` §9 onWait 与凭证）：`onWait` 载荷的相位值域只在**发射侧**
  * 收敛（五相：`gate` / `retry` / `overloaded` 带 `seconds` · `warn` / `quota` 带
  * `message`），三个消费点（CLI TUI 状态行 / headless stderr / ACP 日志）各自枚举相位 ⇒
  * 未列相位落 `else` 兜底，读 `seconds` 渲染出字面 `undefined`
@@ -10,7 +10,7 @@
  * 本档 = 相位值域 + 文案的**单源**：消费面只调 `waitStatusText(ev)`，禁各自相位枚举 /
  * 兜底分支（结构机检 = `thincoder-cli/test/wait-status-callsites.test.mjs`）。
  *
- * 判据（PROVIDER.md §6.20 映射表·逐相）：
+ * 判据（PROVIDER.md §9 onWait 与凭证 映射表·逐相）：
  *   gate       带 seconds → `status.rateWait`    显示
  *   retry      带 seconds → `status.rateLimited` 显示
  *   overloaded 带 seconds → `status.overloaded`  显示（不得落 429 文案）

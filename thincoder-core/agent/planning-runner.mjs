@@ -22,13 +22,14 @@ import {
   graphRawSignature,
   mergedGraphFullRead,
   normalizeRelPath,
+  orderSeedTargets,
+  shouldSuppressSiblings,
 } from "./planning-graph-guardrail.mjs"
 import {
   PLAN_DRIFT_WARN_STRIDE,
   PLAN_DRIFT_WARN_TURN,
   TRIGGER_LABELS,
   buildPlanningPromptMessage,
-  buildToolRouting,
   capPlanTextForInject,
   describeAdvisorScope,
   extractLastRealUserGoal,
@@ -122,10 +123,10 @@ export async function runPlanningStep(agent, {
       if (k) state.guardSuggestedPaths.add(k)
     }
   }
-  const seedTargets = [
-    ...(state?.primaryTargetFiles instanceof Set ? state.primaryTargetFiles : []),
-    ...(state?.touchedCodeFiles instanceof Set ? state.touchedCodeFiles : []),
-  ]
+  // A3 + B1：与被动注入用**同一套**取种规则（点名目标 > 文档档一格 > 最近触碰 LIFO）。
+  // 旧写法只拼 `touchedCodeFiles`，文档档分池之后它们会从这个通道彻底消失 —— 那等于
+  // 「规划步看不到设计档」，比修之前更差。
+  const seedTargets = orderSeedTargets(state)
   const hasGraphSeed = seedTargets.length > 0 || pinnedPack.length > 0
   if (agent?.cwd && trigger !== "compaction") {
     try {
@@ -146,7 +147,8 @@ export async function runPlanningStep(agent, {
       }
       if (rawMissing && turn > 0 && graphRawSignature(rawMissing) === state.graphLastPassiveSignature) rawMissing = null
       graphMissing = filterGraphMissing(agent, state, rawMissing, {
-        suppressSiblings: Boolean(state.mutatedCodeFiles || trigger === "advisor"),
+        // B4：与被动注入同一判据（按改动面），评审轮额外压掉兄弟段。
+        suppressSiblings: shouldSuppressSiblings(state) || trigger === "advisor",
       })
     } catch { /* 图谱护栏尽力而为，不阻断规划步 */ }
   }
@@ -165,7 +167,6 @@ export async function runPlanningStep(agent, {
     mutatedCodeFiles: Boolean(state.mutatedCodeFiles),
     usedSsh: Boolean(state.usedSsh),
     graphMissing, checklist: guide, shortCadence, driftWarnDue,
-    toolRouting: buildToolRouting(toolSchemas),
   })
   const toolsDeclared = Array.isArray(toolSchemas) && toolSchemas.length > 0
   const baseMessages = assembleRequestMessages(agent, { systemPrompt, toolsDeclared })
@@ -271,7 +272,7 @@ export async function runPlanningStep(agent, {
     }
     pushInject(agent, {
       role: "user",
-      content: `[System reminder: Planning next moves (${trigger}) completed — follow the concrete next moves below directly (do not mention any checkpoint/planning step or repeat the preamble to the user):\n${injectText}${graphPassthrough}${taskSyncPassthrough}]`,
+      content: `[System reminder: Planning next moves (${trigger}) completed — carry out the concrete next moves below by firing the first one's tool call in this turn: state your intent in one short line, then act on it in the same turn; do not stop after merely announcing the move, unless you are genuinely waiting on the user's decision. Do not mention any checkpoint/planning step or repeat the preamble to the user:\n${injectText}${graphPassthrough}${taskSyncPassthrough}]`,
     })
   } else if (taskSync.synced) {
     pushInject(agent, {

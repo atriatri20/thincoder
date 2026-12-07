@@ -32,7 +32,7 @@ function snapshotSuffix(accumulated, text) {
   return text
 }
 
-/** Defensive tool-call merge (PROVIDER.md §10): skip null/malformed elements and count them;
+/** Defensive tool-call merge (PROVIDER.md §4 流与适配): skip null/malformed elements and count them;
  *  merge slots by index / id / name / tail, accumulate arguments.
  *  `snapshot: true`（D-PR31——`choice.message` 完整快照帧）：已有 slot（index / id 命中）的
  *  arguments **覆盖**（非 +=）——修快照帧二次拼接；新 slot 照常建、其余路径零变。 */
@@ -56,7 +56,7 @@ function mergeToolCalls(result, delta, { snapshot = false } = {}) {
       existed = !!slot
       if (!slot) { result.droppedToolCalls++; continue }
     }
-    // §6.24 思考签名捕获（Gemini）：白名单构造、在场才建 / 在场覆写（四条槽路径共经）
+    // PROVIDER.md §10 图像与签名：思考签名捕获（Gemini）——白名单构造、在场才建 / 在场覆写（四条槽路径共经）
     const sig = tc.extra_content?.google?.thought_signature
     if (typeof sig === "string" && sig) slot.extra_content = { google: { thought_signature: sig } }
     if (tc.id && !slot.id) slot.id = tc.id
@@ -67,7 +67,7 @@ function mergeToolCalls(result, delta, { snapshot = false } = {}) {
   }
 }
 
-/** Finalize tool calls (PROVIDER.md §10): drop nameless slots, synthesize missing ids,
+/** Finalize tool calls (PROVIDER.md §4 流与适配): drop nameless slots, synthesize missing ids,
  *  count drops, and surface a machine-line warning via the existing `_warnings` channel. */
 function finalizeToolCalls(result) {
   const entries = result.toolCalls.filter((tc) => tc) // drop sparse holes (rule-1 index jumps)

@@ -8,7 +8,7 @@
  *  - `presetToEntry` = 取 VSC 侧独有导出（CLI 侧对应实现在
  *    `cli/setup-wizard.mjs`，同字节语义）。
  *
- * 预先声明（2026-10-09 清除批：渠道单值 `model` 退场——PROVIDER.md §6.16 M3）：预置**不携带**
+ * 预先声明（2026-10-09 清除批：渠道单值 `model` 退场——PROVIDER.md §7 模型选择）：预置**不携带**
  * 默认模型（新装种子 = 零播种）；模型身份唯二 = 顶层 `defaultModel` 复合串 ∥ 会话槽选定；
  * 候选清单字段亦不预置——运行期从 provider 拉取（`GET /models`）。
  *
@@ -44,7 +44,7 @@ export const PROVIDER_PRESETS = {
   claude:   { baseURL: "https://api.anthropic.com/v1", format: "anthropic", desc: "Claude (Anthropic)" },
   gemini:   { baseURL: "https://generativelanguage.googleapis.com/v1beta", format: "google", desc: "Gemini (Google)" },
   // Gemini OpenAI 兼容端点（Google 官方——2026-10-09 server 预设批 · 台账 #1128）：与 `gemini`（原生
-  // `format:"google"`）同 key、两形态并存——本键 = OpenAI `/chat/completions` 侧（PROVIDER.md §6.11）。
+  // `format:"google"`）同 key、两形态并存——本键 = OpenAI `/chat/completions` 侧（PROVIDER.md §2.1 四条 transport 的请求形制）。
   // **待验（无 key——未实拉 `/models`；接入后按实拉复核）**；`thinking` / `reasoningEffort` 不设 = 不发（载荷面未测——D-13）。
   "gemini-openai": { baseURL: "https://generativelanguage.googleapis.com/v1beta/openai", desc: "Gemini (Google) — OpenAI-compatible side (same key as gemini)" },
   grok:     { baseURL: "https://api.x.ai/v1", desc: "Grok (xAI)" },
@@ -55,18 +55,18 @@ export const PROVIDER_PRESETS = {
   // 一律**不设 = 不发**（两新渠道的 thinking 载荷行为未测 —— MODEL-SPECS §9.6 D-13）。
   tokenhub: { baseURL: "https://tokenhub.tencentmaas.com/v1", desc: "Tencent TokenHub (腾讯混元网关)" },
   // Huawei Cloud MaaS（ModelArts Studio）——OpenAI 兼容 `…/openai/v1`（区域端点变体走自定义渠道
-  // 自助路径——PROVIDER.md §6.21）。**待验（无 key——未实拉 /models；接入后按实拉取值复核）**；
+  // 自助路径——PROVIDER.md §5 规格）。**待验（无 key——未实拉 /models；接入后按实拉取值复核）**；
   // `thinking` / `reasoningEffort` 不设 = 不发（载荷面未测——D-13）。
   huawei: { baseURL: "https://api.modelarts-maas.com/openai/v1", desc: "Huawei Cloud ModelArts Studio (华为云 MaaS)" },
   siliconflow: { baseURL: "https://api.siliconflow.cn/v1", desc: "SiliconFlow (硅基流动)" },
   openrouter: { baseURL: "https://openrouter.ai/api/v1", desc: "OpenRouter" },
   groq:     { baseURL: "https://api.groq.com/openai/v1", desc: "Groq" },
   // OpenCode Go 订阅网关（opencode.ai/zen 取 sk- key ∥ 无 OAuth）——官方档（go.mdx）双协议混装 ⇒ 拆双预设
-  // （PROVIDER.md §6.11）：本键 = OpenAI 兼容 `/chat/completions` 侧；`opencode-go-anthropic` = Anthropic
+  // （PROVIDER.md §2.1 四条 transport 的请求形制）：本键 = OpenAI 兼容 `/chat/completions` 侧；`opencode-go-anthropic` = Anthropic
   // `/messages` 侧（同 key——模型按侧选）。字段集 = 最小面：`thinking` / `reasoningEffort` 不设 = 不发
   // （D-13 同口径）。**待验（无 key——未实拉 `/models` ∕ 载荷未实测；接入后按实拉复核）**；
   // `x-opencode-session` 头 = **必需**（不带 ⇒ 上游回 `HTTP 400 {"type":"MissingSessionID"}`——实测见
-  // PROVIDER.md §6.17）；值形 = 模板 `${sessionId}`，每次请求现取本进程会话 id（解析单源 = `withUserAgent`）。
+  // PROVIDER.md §8 请求头）；值形 = 模板 `${sessionId}`，每次请求现取本进程会话 id（解析单源 = `withUserAgent`）。
   // 两条预设都携缺省值：新装即带上，用户无需手改配置；不声明该头的其它渠道出站头零变化。
   "opencode-go": { baseURL: "https://opencode.ai/zen/go/v1", headers: { "x-opencode-session": "thincoder-${sessionId}" }, desc: "OpenCode Go subscription (sk- key from opencode.ai/zen; OpenAI-compatible models — MiniMax/Qwen via opencode-go-anthropic)" },
   "opencode-go-anthropic": { baseURL: "https://opencode.ai/zen/go/v1", format: "anthropic", headers: { "x-opencode-session": "thincoder-${sessionId}" }, desc: "OpenCode Go — Anthropic Messages side (same sk- key as opencode-go; MiniMax/Qwen models)" },

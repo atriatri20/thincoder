@@ -8,6 +8,9 @@ import { resolve } from "node:path"
 import { pushReal, pushInject, pushRecord, flattenHistory, summarizeRunExplorations } from "../context.mjs"
 import { abortError, annotateAbort, interruptLine } from "../abort-provenance.mjs"
 import { specForModel, assistantEchoMessage, assistantTextMessage, isThinkingRequest } from "../config.mjs"
+// 服务端实测窗口的写面（L1b 层）：400 报文里的数字由 `provider/errors.mjs` 解析出来，本档写进核。
+// `model-context.mjs` 只 import 零依赖的 `config-warn.mjs`，本档引它不成环。
+import { recordObservedContext } from "../model-context.mjs"
 import { executeToolCalls } from "./dispatch.mjs"
 import { recordToolResults } from "./record-results.mjs"
 /** 正文收尾入线（#2647）：回声键在写历史那一刻落键——有原文写原文，无原文在思考模式下写空串。 */
@@ -34,6 +37,8 @@ import { clearCompletedTasks } from "./task-lifecycle.mjs"
 import { runCompactionCheck, enforceContextFit, preflightWindowFit, injectTurnReminders, injectResponseReminders } from "./run-stages.mjs"
 import { recordTokenSample, faceEstimate } from "../token-window.mjs"
 import { callModelTurn } from "./chat-call.mjs"
+// GH#35（2026-12-07）：会话级 token 用量聚合（叶档纯函数）——每响应一处累加，随会话保存进清单。
+import { addUsageTotals } from "../usage-totals.mjs"
 import {
   turnFrame, // 第 19 批（TURN-ACROSS-SEGMENTS）：跨段累计编号帧（设计 TURN-CAP-CONTINUE.md §4）
   ContinueError,
@@ -132,6 +137,14 @@ async function runTurnLoopBody(agent, {
       return await callModelTurn(agent, turnCtx)
     } catch (e) {
       if (e?.kind !== "context_overflow") throw e
+      // 服务端在越窗 400 报文里自报的真实窗口（`maximum context length is N`）：`provider/errors.mjs` 的
+      // `observedContextFromText` 解析、`markContextOverflow` 挂在错误上，本行写进 `model-context.mjs` 的 L1b 层。
+      // 为什么必须在这里写：`enforceContextFit` 的预算每次现算（`policyBudget`）——这一层一落地，
+      // 紧跟其后的强压就发生在**真实窗口**上；不写则压缩线按静态表立在服务端不接受的位置，
+      // 压到那条线也仍被拒（2026-12-07 自建 vLLM：表 1,000,000 / 服务端 524288 / 压到 405K 仍 400）。
+      if (e.observedContextTokens) {
+        recordObservedContext(agent.provider?.baseURL, agent.provider?.model, e.observedContextTokens)
+      }
       // 死循环守卫（批档 D6）：额度 = **每回合一次**——环头（CONTEXT-COMPACTION.md §5.2）复位，已用过 ⇒ 原 typed 错误透传
       // （三实数 + `/compact` 提示已在报文体里）；同一回合内第二次独立越窗不再自愈，用户 `/compact` 后可继续。
       if (agent._overflowRetried) throw e
@@ -272,6 +285,9 @@ async function runTurnLoopBody(agent, {
 
     if (response.usage) {
       callbacks.onUsage?.(response.usage)
+      // GH#35（2026-12-07）：会话级用量聚合——单点累加（本处是每响应 usage 的唯一收敛点），
+      // 随 `saveSession` 写进槽、再随槽摘要进 manifest。只累 provider 真给的数（无 usage 的轮不进分母）。
+      agent._usageTotals = addUsageTotals(agent._usageTotals, response.usage, agent.provider?.model)
       // Core-side cumulative cache tally (batch 2026-10-18-context-cache-visibility):
       // every agent (parent or child) keeps its own hit/miss so `context` can report
       // cache efficiency instead of the terminal faces being the only tally holders.

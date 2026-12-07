@@ -84,6 +84,7 @@
 - 会话头不写语法提示（`&&` 能否用、`2>/dev/null` 换成什么之类）——语法差异留在知识主题 `tool-bash.md`，会话头只回答环境是什么。
 - 不改 `thincoder-core/tools/bash.mjs` 的 `posixSyntaxHint` 判断：它读 `resolveShellIdentity` 的 `kind` 与 `name`，本机制不触碰那次调用，也不往 hint 文案里加版本。
 - 不改 `resolveShellIdentity` 的出参形状与 memo 键。
+- 辅助 PowerShell 路径（剪贴板 / 进程枚举 / 浏览器进程）**不在执行器身份链上**：它们问的是「这台机器上有更新的 PowerShell 宿主吗」，由 `thincoder-core/ps-host.mjs` 判定（`pwsh` 优先、`powershell.exe` 回退），与本档的 `resolveShellIdentity(configShell)` 是两件事。混在一起会把「shell 设为 bash」的用户拖去用 pwsh 跑剪贴板。`agent-tools/ssh-vault.mjs` 例外，理由见 `docs/core/design/TOOLS.md` §4。
 - 不探测 VSC 的 `terminal: "visible"` 面：那里跑的是用户自己的终端，执行器由宿主 shell integration 决定，工具侧看不见。
 - 版本不做磁盘缓存：跨进程复用会引入失效判据（升级、shim 换指向），而每进程一次的代价已在预算内。
 - 会话头的 `· Shell:` 行不是语法判据的替代品：模型据它自己判断怎么写命令，写错了照旧读命令的报错。

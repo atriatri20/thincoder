@@ -38,8 +38,10 @@ provider/core.mjs 编排；sse.mjs 读 OpenAI 流；anthropic/google/responses �
 | 消息角色名 | `user` ∥ `assistant` ∥ `tool` | `user` ∥ `assistant` | `user` ∥ **`model`** | input items |
 | 工具结果 | `role:"tool"` 消息 | `tool_result` 块 | `functionResponse` part | `function_call_output` item |
 | 图像 | `image_url` 原样发出 | data URL ⇒ base64 source；**其余 ⇒ url source** | `inlineData`；**非 data URL 静默丢弃** | `input_image` |
-| 思考控制 | `thinking` ∥ `reasoning_effort` ∥ `enable_thinking` 三支 | **一个都不发** | 仅 `thinking.type === "disabled"` 时发 `thinkingConfig` | `reasoning: { effort }` |
+| 思考控制 | `thinking` ∥ `reasoning_effort` ∥ `enable_thinking` 三支 | `thinking:{type:"adaptive"}`（档位开时发，同时删 temperature） | 仅 `thinking.type === "disabled"` 时发 `thinkingConfig` | `reasoning: { effort }` |
 | 续写 | `partialMode` ∥ `prefixMode` | 无 | 无 | 无（另有状态化链，见 §2.2） |
+
+**Anthropic 的两个请求面**（2026-12-07 · GH#36 ∥ GH#37）：思考只认 `{type:"adaptive"}`——上游实测 `between_tools` 与 `enabled+budget_tokens` 都回 200 但不思考（`thinking_tokens = 0`），且 adaptive 与非默认 `temperature` 互斥（同请求 400「does not support non-default temperature」），故发它时删 temperature；判据单源 = `provider/anthropic.mjs` 的 `resolveAnthropicThinking`（显式关 ∥ 无档位 ⇒ 不发，缺省即不思考）。prompt caching 断点最多 4 个，落 tools 末项 ∥ 末两条消息末块（`applyCacheBreakpoints`）——**不动 system 的字符串形态**：断点语义是「到此为止的前缀」，tools 那一个已把 system 与 tools 一并覆盖。不发断点时长会话按全价重发历史——同一 3527 token 前缀连发两次的实测是「不发则两次 `input` 均 3527、`cache_read` 恒 0；发了第 2 次 `input` 16、`cache_read` 3511」。
 
 **只在 OpenAI 形上存在的机制**（其余三条在分派处提前 return，都到不了）：
 
@@ -119,6 +121,8 @@ Google 工具参数声明在 `provider/google.mjs` 的 `normalizeTools` 一处�
 
 normalizeToolPairing 修 owner 顺序与孤儿；escapeMessages 清孤立代理。净化只改线上载荷，不改人读史。
 
+**工具参数有效性护栏**（2026-12-07 · Gitee #IKUP8F ∥ #IKK23Y）：`sanitizeToolArguments` 在四条 transport 共用的净化段里，把历史 assistant 消息上非法的 `function.arguments`（解析失败 ∥ 解析结果不是普通对象）换成 `"{}"`，改写条数经 `llm:tool-args:repaired` 事件留痕。为什么必须有：严格的 OpenAI 兼容网关（DeepSeek 等）对整条请求做 JSON 校验，一段流式累积拼坏的参数会写进持久历史，此后每轮请求都被 400 拒绝、会话只能重开。与 anthropic 的 `toolInputOf` 同判据（那里是转换期、这里是发送期），两处都只改发送副本。
+
 ### 4.1 四条流的帧模型
 
 `readSSE` 只服务 OpenAI 形（全仓只有 `core.mjs` 引用它）；其余三条各有自己的读取器：`parseAnthropicStream` ∥ `parseGeminiStream` ∥ `responses.mjs` 的私有 `readResponseStream`。
@@ -164,7 +168,7 @@ finishReason 同样四处独立：`mapAnthropicStopReason` ∥ `mapGeminiFinishR
 
 **规格来源有两处不对称，以下写的是当前行为**：
 
-- 温度区间只在三面被读：Anthropic 与 Responses 的发送面走静态表 `specForModel(provider.model)`，OpenAI 形走四层链 `providerSpec(provider, settings)`（§6）。**Google 不读 `tempRange`** —— 它取 `providerSpec` 只用在一处（`googleThinkingOff`）。
+- 温度区间只在三面被读：Anthropic 与 Responses 的发送面走静态表 `specForModel(provider.model)`，OpenAI 形走五层链 `providerSpec(provider, settings)`（§6）。**Google 不读 `tempRange`** —— 它取 `providerSpec` 只用在一处（`googleThinkingOff`）。
 - 窗口与输出预算**四面同源**：`requestBudget` 只认 `provider` 与本次调用的覆盖值，传进去的 `spec` 形参不参与任何取值。
 - 温度夹取：OpenAI 形 ∥ Anthropic ∥ Responses 三面按 `spec.tempRange` 夹取并取两位；**Google 面按原值发出，不夹取、不取整**。
 
@@ -176,20 +180,37 @@ MODEL_SPECS 声明 context/maxOutput/thinking/续写/multimodal/reasoningEcho/ef
 
 lookupSpec 取末段、小写并按当前前缀匹配；specMatch 暴露是否命中。未知模型使用 DEFAULT_SPEC 并告警。
 
-## 6. 上下文四层
+## 6. 窗口解析链：五层
 
-providerSpecResolution 依次读取：
+层数是**当前链的事实**，不是契约——加一层不改既有层的先后，也不改任何消费面的形状。
 
-1. modelContext 的模型级 K 值（住**顶层** `config.modelContext`，不在渠道条目上）。
-2. listModels 缓存的 token 值。
-3. 静态表 token 值。
-4. DEFAULT_SPEC。
+providerSpecResolution 依次读取（层号与源码注释一致）：
 
-**旧键 provider.context 已退役**（2026-11-29 用户裁定）：它不是这四层里的任何一层，代码里不留读取面；仍写在配置文件里的该键不参与解析，要声明窗口请用顶层 `config.modelContext`。
+1. **L1** — modelContext 的模型级 K 值（住**顶层** `config.modelContext`，不在渠道条目上）。
+2. **L1b** — **服务端实测**（`observed`）：服务端在越窗 400 报文里自报的窗口（`maximum context length is N`）——`provider/errors.mjs` 的 `observedContextFromText` 解析、`model-context.mjs` 的 `recordObservedContext` 落地。排在人工声明之后、列表自报之前：400 是针对**真实请求**的拒绝，比 `/models` 的宣言更贴近事实；L1 是用户明确声明，仍最高。
+3. **L2** — listModels 缓存的 token 值。
+4. **L3** — 静态表 token 值（`MODEL_SPECS`；模型**官方规格**）。
+5. **L4** — DEFAULT_SPEC。
 
-**档位上限是策略面，不在这四层里**：有效窗口 = min(providerSpec 的上下文, `agent.contextCaps[档位]` × 1024)，缺省 tiny 512 / normal 1024 / engineering 1024（K，2026-11-30 用户裁定翻倍）。四层回答的是「模型窗口」这个事实，档位不改变它；封顶在 `CONTEXT-COMPACTION.md` §2.1 的 `effectiveWindow` ∥ `budgetOf` 上落一次。
+**旧键 provider.context 已退役**（2026-11-29 用户裁定）：它不是这几层里的任何一层，代码里不留读取面；仍写在配置文件里的该键不参与解析，要声明窗口请用顶层 `config.modelContext`。
 
-**规格入口不是唯一的**：温度区间在 Anthropic ∥ Responses 的发送面由静态表 `specForModel(provider.model)` 取，OpenAI 形由本节的 `providerSpec` 取（§4.2）；**Google 不读 `tempRange`**。窗口与输出预算四面仍同源，走本节这四层。
+**档位上限是策略面，不在这五层里**：有效窗口 = min(providerSpec 的上下文, `agent.contextCaps[档位]` × 1024)，缺省 tiny 512 / normal 1024 / engineering 1024（K，2026-11-30 用户裁定翻倍）。这些层回答的是「模型窗口」这个事实，档位不改变它；封顶在 `CONTEXT-COMPACTION.md` §2.1 的 `effectiveWindow` ∥ `budgetOf` 上落一次。
+
+**规格入口不是唯一的**：温度区间在 Anthropic ∥ Responses 的发送面由静态表 `specForModel(provider.model)` 取，OpenAI 形由本节的 `providerSpec` 取（§4.2）；**Google 不读 `tempRange`**。窗口与输出预算四面仍同源，走本节这五层。
+
+**起跑探测（`ensureListedModels`）**：L2（列表自报）的**填充时机**原本只在模型选择器 ∥ 渠道流程 ∥ 配置探针三处，会话不打开选择器时缓存是空的 ⇒ 解析链直接落到 L3——而 L3 是**模型官方规格**，不是这个部署的实际窗口（2026-12-07 事故：表 1,000,000 / 自建 vLLM 524288 ⇒ 压缩线 768,928 立在服务端不接受的位置）。故在端壳装配面（`cli/make-agent.mjs` 的 `assembleAgent`）起跑前探一次，让 L2 在**首次请求之前**到位。语义 = 每端点每进程至多一次、5s 硬超时、失败静默（不阻断装配；失败**不写准入账**，否则一次可重试的辅助失败会在配置面板报成假故障；解析链落下一层，越窗后还有 L1b 实测层兜底）。
+
+**L1b 实测层的职责边界**：它只记「服务端说过的数」，不猜、不外推；报文没给数（不同渠道形态不一）就不写，行为与本层不存在时逐位相同。它是**后悔药**不是**先知**——第一次越窗仍可能发生，但不会死循环。
+
+**两侧更新时机**：L1b 在越窗被写；**L2 成功拉取（且真的给出了窗口）会清掉该端点的 L1b**——新列表是「现在」的自述，比「过去某次 400」新。只在 `collected.windows` 非空时清：`anthropic` ∥ `google` 形不产生窗口自报，那时「现在的自述」不成立，不该把旧实测丢掉。不做「取较大者」：那会把网关写错的大值当真值。
+
+**清除的副作用面**：`clearObservedContext(baseURL)` 按**端点**清——同一端点下其它模型的实测也会一并丢掉。代价可接受：实测层是后悔药，丢掉后各自的下一次越窗会重新写回；而它只在端点真的给出新窗口列表时触发，那是「这个端点的部署变了」的强信号。
+
+**残余（已知、不掩饰）**：越窗守卫是**每回合一次**——若一次压缩后末轮一进一下掉了很大一截（比如一轮 300K 的大工具输出），使末轮再次跨过已下移的 `limit`，这份守卫就见底了：它只给一次强压，再失败就直接把 400 抛给用户。这是**进边跳变**的性质，不是本批引入的；本批做的是让强压本身落在真实窗口上（旧行为下它压到旧线，连一次机会都没有）。
+
+**残余 · 二（非强压守卫面）**：`turn-loop.mjs` 的 `agent._ctxBasis = { threshold, overhead }` 在 **run 起头算一次**，非强压的节拍判断（「这一轮正常该不该早压」）一直用它。L1b 在 run 中途落地后，同一 run 后续回合的早压判断仍按旧线——直到下一个 run 重新算出。与上一条的区别：那条影响「能不能压到底」，这条只影响「什么时候开始压」；强压本身已用现算的 `budget.threshold`。不修的理由：把 `_ctxBasis` 改成每回合重算是行为变更（早压节拍会提前），超出本批「按实际窗口算」的范围，记在这里而不是默默做。
+
+**探测覆盖面**：起跑探测对**装配时的活动渠道**生效。会话恢复 ∥ 运行中切换渠道时，新端点若未被此前进过，解析链落到 L3——直到该端点自己回一次越窗 400（L1b 兜底）。给 `applySession` 加异步探测会改变它的同步签名，影响面超出本批，故如实记下。**桌面上 ∥ VSC 进程不经过 `assembleAgent`**（它们复用 server 侧 agent），它们里的会话连起跑探测也没有，完全依赖 L1b。
 
 listModels 在既有成功拉取后按归一 baseURL 整条替换缓存；失败不清旧缓存。providerSpec 保持同步，未命中落下一层。
 
@@ -197,7 +218,7 @@ listModels 在既有成功拉取后按归一 baseURL 整条替换缓存；失败
 
 formatDeclaredContextK 统一 K/M 展示。异常值用当前阈值告警但照用。
 
-**输出上限分两个面**：静态表的 `maxOutput` 是**能力面**（模型族最多能输出多少），现在同时是输出预留链的第三档（③，`CONTEXT-COMPACTION.md` §2.2.3）；同一份 `/models` 自报里的 `max_output_tokens ∥ max_completion_tokens` 走平行的 `listedOutputTokens` 读面进 reported 档，不改本表的 `maxOutput` 本体。
+**输出上限分两个面**：静态表的 `maxOutput` 是**无条件受理面**（本次请求不会被拒的输出档；族的能力上限若只在思考档可受理，上限记在行注），现在同时是输出预留链的第三档（③，`CONTEXT-COMPACTION.md` §2.2.3）；同一份 `/models` 自报里的 `max_output_tokens ∥ max_completion_tokens` 走平行的 `listedOutputTokens` 读面进 reported 档，不改本表的 `maxOutput` 本体。
 
 自报值超过本表 `maxOutput` 四倍时告警一次，照用不截断。预算面判定（含四个档的优先级表与实调读数）见 `CONTEXT-COMPACTION.md` §2.2.3。
 
@@ -207,7 +228,15 @@ resolveProviderPlan({providers,defaultModel,slot}) 返回 state/source/channel/m
 
 渠道顺序：有 key 的槽渠道 → defaultModel 渠道 → 首个有 key 渠道。模型顺序：槽模型 → 同渠 defaultModel → null。
 
-state=ok/fallback/invalid。fallback 必须明示，invalid 给配置引导。无 name 的条目在装载时过滤并记录 providersDropped，不改写原配置。
+state=ok/fallback/invalid。fallback 必须明示，invalid 给配置引导。**fallback 态下 `model` 可能为 `null`**（模型面第③档）——那时没有任何端能把请求发成功（`assertProviderModel` 拒绝空 model），所以「明示」= **指出该去哪选**，不是打一行日志继续跑（2026-12-07 · 台账 #176）：有界面的端在进界面/提交时引导（TUI 弹 picker ∥ VSC 与桌面在提交面拦并打开模型菜单），无界面的端提前拒（CLI `chat` 可读错误 + 退出码 1 ∥ ACP 的 `session/prompt` 返 `INVALID_PARAMS`）。注意 `fallback` **不等于**无模型：`defaultModel` 是「其他渠道:模型」而本渠从槽取到时，`fallback` 仍带模型，不该拦。无 name 的条目在装载时过滤并记录 providersDropped，不改写原配置。
+
+**`sessionUsable` —— 与 `state` 并列的第二把尺子**（2026-12-07 三端一致批 · 台账 #178）。`state` 答的是「config 里有没有有效 `defaultModel`」（配置健康度，KD-841-3 明文：槽改写「谁在跑」，不改「默认模型是否有效」）；`sessionUsable` 答的是「**本会话此刻能否开工**」——`model !== null`，喂了 `slot` 时含会话槽选定。
+
+两者的差别就是「用户已在界面选定模型」（写会话槽、不写回 `defaultModel`——2026-11-30 裁定）那一刻：`state` 仍是 `fallback`，而 `sessionUsable` 为真。提示面（桌面的 `providerNotice`、VSC 的 `showBanner`）按 `sessionUsable` 判退场——`state === "fallback"` 且 `sessionUsable === true` ⇒ **不出提示行/横幅**。否则用户选完模型还挂着「默认模型未设置」，与事实相悖（issue IL11C3 的下半）。
+
+**`sessionUsable` 不改 `state` 的呈现语义**：`ok`（已配置）与 `invalid`（引导配置）两态的既有横幅一字不动，「早退」只作用于 `fallback` 态。`sessionUsable` 缺省（旧载荷）按 `false` 走——不把缺键读成真。
+
+**出产点单源** = 核 `model-ref.mjs` 的 `sessionProviderState(config, slot)`：返回 `{ state, channel, model, reason, invalidReason, sessionUsable }` 六键，两端（桌面 `providerStateOf(config, slot)` ∥ VSC `providerStatus(session)`）都调它，端侧零判据副本。`state` 五键仍是 config 级 `loadConfig()` 直读。
 
 /model 打开时 reloadProviders 重读盘面，按 name 保留会话态；读失败明确报错，不拿旧表冒充现况。
 
@@ -223,7 +252,7 @@ state=ok/fallback/invalid。fallback 必须明示，invalid 给配置引导。�
 
 provider 条目上不得有任何模型语义的值（用户 2026-12-03 裁定）；`temperature` ∥ `thinking` ∥ `reasoningEffort` 同日搬进设置层顶层 `config.modelParams`（三处关系见 `CONFIG.md` §5.8），窗口声明搬进顶层 `config.modelContext`（上行）。
 
-用户面的渠道级键 `providers[].maxTokens` 同日退役，不再产生这一档。`spec.maxOutput` 不上这一行：它是模型**最多能**输出多少，不是这次请求会输出多少（`CONTEXT-COMPACTION.md` §2.2.1）；写上去就把能力当成了读数。
+用户面的渠道级键 `providers[].maxTokens` 同日退役，不再产生这一档。`spec.maxOutput` 不上这一行：它是本次请求无条件受理的输出档，不是这次请求会输出多少（`CONTEXT-COMPACTION.md` §2.2.1）；写上去就把上限当成了读数。
 
 模型窗口只以「封顶前」那一栅的来源出现在这一行；一切派生读数（`limit` ∥ `threshold` ∥ 百分比分母）仍只从 `policyBudget` 取，端侧不另立算式。
 
@@ -260,7 +289,7 @@ addProviderEntry 在一次 persistRaw 中同时写条目与 key。chatImpl 在 r
 
 ## 10. 图像与签名
 
-stripImagesForTextModel 与 capHistoryImages 只处理请求副本。图像拒绝自愈用 stripRejectedImages、机读注记、llm:image-heal 和一次重发。
+stripImagesForTextModel 与 capHistoryImages 只处理请求副本。**尺寸面另有一道**（2026-12-07 · Gitee #IKKR7R）：`capOversizedImages` 在发送前读 data URL 的位图头（PNG ∥ GIF ∥ JPEG ∥ WebP，读不出就不拦），单边超上限的图原位换占位并点名真实尺寸——上限缺省 8192px（DeepSeek 官方 Limits），`spec.maxImageSide` 可覆盖。先拦再发，是因为超限图会被网关 400 拒整轮、且毒图永久驻留历史。图像拒绝自愈用 stripRejectedImages、机读注记、llm:image-heal 和一次重发。
 
 Google `convertMessages` 在保留文本和图像投影的同时，将 assistant `tool_calls` 转为 `functionCall`，将 tool 消息转为 `functionResponse`。工具结果不再经过普通文本 part；`functionResponse.response` 使用 `{ result: <工具文本> }`。结果名按三面依次取：消息 `name` ∥ 声明面 `tool_calls.id → 工具名` 表（同一份消息序里 assistant 声明过的 id 才是权威——旧会话与异 provider 历史的 id 不是 `<name>_<N>` 形）∥ 从调用 id 移除序号后缀。三面都取不到 ⇒ 该条结果退出本次请求副本并记 `google:unmatched-tool-result`，不整轮报错（`functionResponse.name` 是必填字段，Gemini 无法表达这条结果；丢掉一条结果 ∥ 整轮 400 失败，取前者）。连续同角色内容仍由同一出口合并。
 
@@ -278,4 +307,4 @@ Google `convertMessages` 在保留文本和图像投影的同时，将 assistant
 
 ## 11. 验证
 
-使用本地假端点验证四种 format、流与工具配对、重试负例、窗口四层、配置重读、请求头、缺钥零请求、wait 映射和图像一次自愈。
+使用本地假端点验证四种 format、流与工具配对、重试负例、窗口五层、配置重读、请求头、缺钥零请求、wait 映射和图像一次自愈。

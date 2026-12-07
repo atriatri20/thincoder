@@ -21,6 +21,9 @@ import { stripAtRefs } from "./file-refs.mjs"
 // （`thinkOffShape` / `thinkOffPath`——本档零副本）；spec 查表同单源（`specForModel`）。
 import { specForModel } from "./model-specs.mjs"
 import { thinkOffShape, thinkOffPath, googleThinkingOff } from "./think-off.mjs"
+// `enableThinking` 族的关形是宿主侧 `enable_thinking:false`（单源 = `config.mjs` 的 `resolveEnableThinking`）。
+// 本档不走载荷门，标题请求要自己补这个字段，否则只读 `offShape` 时它恒为 `null`、标题会跑思考。
+import { resolveEnableThinking } from "./config.mjs"
 // 拍平投影（回退支读机读线时用）：机读线按轮嵌套。
 import { flattenHistory } from "./context-push.mjs"
 
@@ -29,7 +32,9 @@ import { flattenHistory } from "./context-push.mjs"
 // import("../proxy.mjs") that silently resolved to the REPO ROOT from src/ —
 // the thrown ERR_MODULE_NOT_FOUND vanished into the catch, and proxy users
 // lost session titles with zero test coverage (2026-08-30 review).
-export const _deps = { proxyFetchImpl: proxyFetch }
+// `fetchImpl` 与 `proxyFetchImpl` 同源可注入：直连支的关闭字段（`enable_thinking:false`）只能靠
+// 抢请求体断言——`fetch` 是真网络，`_deps` 是唯一接缝。
+export const _deps = { proxyFetchImpl: proxyFetch, fetchImpl: fetch }
 
 const MAX_TITLE_TOKENS = 100
 
@@ -47,6 +52,22 @@ export async function generateTitle(userContent, provider) {
   // 约定，本档无门）⇒ 不发禁形（假标记：被服务端拒 / 静默失效）。
   const spec = specForModel(provider.model)
   const offShape = thinkOffPath(spec) ? thinkOffShape(spec) : null
+  // `offShape === null` 有两种含义：无有效 off 路径（`thinkOffPath` 假），或该族的关形就是 `null`。
+  // 后者里 `enableThinking` 族靠宿主侧字段关——标题请求也得分清，否则它会在百炼上跑思考、
+  // 把 `MAX_TITLE_TOKENS` 的预算吃光（标题变空）。
+  // 判据 = 「可宣称关闭」∧「关形就是 `null`」∧「宿主真的发 `enable_thinking`」。
+  // 三个合写缺一不可：
+  // - `thinkOffPath(spec)` 挡掉 `thinkAlwaysOn` 族（否则会往强制思考的族注入关闭字段）；
+  // - `offShape === null` 挡掉 type 族（它们的关形是 `{type:"disabled"}`，已由上一行发出，再发就是多余字段）；
+  // - `resolveEnableThinking(...) === false` 是宿主判据的单源（含 `qwen3-coder` 排除与 `isBailianHost` 两道）。
+  // 覆盖两类 `null` 形族：effort 族（`qwen3.7-flash` / `qwen3.8-flash` / `qwen3.6-*` 等）与
+  // `thinkOffVia: "enableThinking"` 族（`qwen4-35b-a3b`）。前者的标题请求在本批之前也缺这个字段——
+  // 百炼上 qwen3.x 默认思考开，不发就静默继续想，同样吃光 `MAX_TITLE_TOKENS`。
+  // 依赖说明：本档复用 `config.mjs` 的 `resolveEnableThinking` 而不自写宿主判据——它是「百炼 qwen 族关思考」
+  // 的**单源**；在本档另写一份就是副本，副本即漂移源（同 `think-off.mjs` 头注的零副本纪律）。
+  // `isBailianHost` 本身被 110 个档引用，不宜为减轻本档依赖而上提。
+  const enableThinkingOff = thinkOffPath(spec) && offShape === null
+    && resolveEnableThinking(provider, spec, { thinking: null }) === false
   // google 的 wire off 形单源（`googleThinkingOff`——本档零副本）。2026-12-01 实测：`thinkingLevel:"none"`
   // 在上游是枚举外的值（所有受测模型均 400）；强制思考族零发，其余族发 `thinkingBudget:0`。
   const googleOff = provider.format === "google" ? googleThinkingOff(spec) : null
@@ -95,6 +116,7 @@ export async function generateTitle(userContent, provider) {
         // #363③：形自核单源（`thinkOffShape`——type 族 = `{type:"disabled"}`；无有效 off 路径
         // 族不发——见上方 offShape 取形）。
         ...(offShape !== null ? { thinking: offShape } : {}),
+        ...(enableThinkingOff ? { enable_thinking: false } : {}),
         max_tokens: MAX_TITLE_TOKENS,
         stream: false,
       }
@@ -103,7 +125,7 @@ export async function generateTitle(userContent, provider) {
       body = JSON.stringify(bodyObj)
       extract = (data) => data.choices?.[0]?.message?.content
     }
-    // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §6.17）——定制头在前、内置头在后：内置头胜出；三格式各自内置头。
+    // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §8 请求头）——定制头在前、内置头在后：内置头胜出；三格式各自内置头。
     const headers = { ...withUserAgent(provider.headers), "Content-Type": "application/json" }
     if (provider.format === "anthropic") {
       headers["x-api-key"] = provider.apiKey
@@ -119,7 +141,7 @@ export async function generateTitle(userContent, provider) {
     }
     const res = provider.proxyUri
       ? await _deps.proxyFetchImpl(url, opts, provider.proxyUri)
-      : await fetch(url, opts)
+      : await _deps.fetchImpl(url, opts)
     if (!res.ok) return null
     const data = await res.json()
     const title = extract(data)?.trim().slice(0, 40)

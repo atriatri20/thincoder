@@ -31,6 +31,10 @@ import { typeGateCriterion, buildTypeGateRefusal, identityLine, scopeSummary, wi
 // 账链门判据（设计单源 = `docs/core/design/ADVISOR-GUARDS.md` §2 第 7 条）：批档之外还须有未决台账行指着它。
 // 判据档零静态仓内依赖（台账链在档内动态 import——W8 契约②），故本档可静态引用。
 import { resolveBatchLedgerLink } from "./batch-ledger-link.mjs"
+// Gitee #IKVWMV（2026-12-07）：批档 `## §3` 节头的前置判据——结算把轮次块写进 §3，缺节头时那一笔 throw，
+// 而它住在异步结算回调里 ⇒ unhandledRejection ⇒ 进程退出。判据源 = 骨架档的同一个节头正则（不另造一份）。
+import { readFileSync } from "node:fs"
+import { sectionHeaderRe } from "./batch-skeleton.mjs"
 // #15 描述外置：描述文本单点 = tool-docs/advisor.md（DESC 单解析面，缺档抛错语义不变）
 import { DESC } from "../tools/shared.mjs"
 
@@ -92,6 +96,39 @@ function buildBatchNoLedgerRefusal({ batchDocAbs, chain, scope }) {
     "Fix 3 (this record is finished): close it, and launch the review under the record that owns the work.",
     "Nothing was sent: no review instance, no round consumed, no design token minted, no LLM call.",
   ].join("\n")
+}
+
+/**
+ * Gitee #IKVWMV 拒文（**逐字**）：设计评审结算把本轮块写进批档 `## §3`；档上没有那行节头时
+ * `appendLineToSection` 会 throw，而该调用住在异步结算回调里 ⇒ unhandledRejection ⇒ 整个 CLI 进程退出
+ * （在跑的评审与子代理一起丢）。判据前移到发起时：缺节头 ⇒ 拒发，零实例 / 零 token / 零 LLM。
+ * 为什么不在结算面兜住：`design-token.mjs` 把这一支定性为「接线故障该炸得响」——保留那个定性，
+ * 只是把它**炸在前面且可读**，而不是炸穿进程。
+ */
+function buildBatchSectionRefusal({ batchDocAbs, scope }) {
+  return [
+    `Advisor: launch refused — the batch record carries no "## §3" section header. ${identityLine({
+      type: "design",
+      scope,
+      round: "—",
+      criterion: "batchdoc-no-section",
+    })}`,
+    `Why: a design review's round block is appended to §3 of that record. With no §3 heading the settlement throws after the review has already run — and that throw lands in a background callback, which takes the whole process down.`,
+    `Record: ${batchDocAbs}`,
+    'Fix: add the "## §3 …" heading to that record (the six-section skeleton is written by batch({action:"create"}); a hand-written record must carry all six headings).',
+    "Nothing was sent: no review instance, no round consumed, no design token minted, no LLM call.",
+  ].join("\n")
+}
+
+/** 批档是否缺 `## §3` 节头。读不到 ⇒ `false`（可读性由 `resolveBatchDocPath` 先判，这里不重复报同一件事）。 */
+export function batchMissingSection(batchDocAbs, seg = 3) {
+  let src
+  try {
+    src = readFileSync(batchDocAbs, "utf8")
+  } catch {
+    return false
+  }
+  return !sectionHeaderRe(seg).test(src)
 }
 
 /**
@@ -213,6 +250,15 @@ export const advisorTool = {
         return buildBatchNoLedgerRefusal({
           batchDocAbs: designBatchDocAbs,
           chain,
+          scope: scopeSummary(args.documents?.length ? args.documents : args.paths),
+        })
+      }
+      // Gitee #IKVWMV：`## §3` 节头缺失 ⇒ 拒发（判据由 `batchMissingSection` 单点读档，正则与骨架档同源）。
+      // 位置 = 账链门之后：账不对先报账，账对了再报档形——两道都是「发起前能查出来的事」。
+      if (batchMissingSection(designBatchDocAbs)) {
+        if (ctx._toolCallId !== undefined) (agent._advisorRefusals ??= new Set()).add(ctx._toolCallId)
+        return buildBatchSectionRefusal({
+          batchDocAbs: designBatchDocAbs,
           scope: scopeSummary(args.documents?.length ? args.documents : args.paths),
         })
       }

@@ -17,6 +17,7 @@
 import { basename } from "node:path"
 
 import { isTestFilePath } from "./code-parsers.mjs"
+import { docTypeRank } from "./doc-types.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
 export const normKey = (p) => slash(p).replace(/^\.\//, "").toLowerCase()
@@ -27,28 +28,25 @@ function stripNodePrefix(raw) {
   return (m ? m[1] : s).split("#")[0].trim()
 }
 
-export function docPriorityRank(relPath) {
-  const low = relPath.toLowerCase()
-  if (/\/design\//.test(low)) return 0
-  if (/\/requirements\//.test(low)) return 1
-  if (/\/standards\//.test(low)) return 2
-  if (/(?:^|\/)(?:agents|claude|readme)\.md$/.test(low)) return 3
-  return 4
+/** 层级优先级：有 `layerTable`（`docRoot` 声明投影）时按声明层判，缺省回落目录名启发式。
+ *  实现单源 = `doc-types.mjs` 的 `docTypeRank`（两路口径同源，不在此另写一份正则）。 */
+export function docPriorityRank(relPath, layerTable = null) {
+  return docTypeRank(relPath, layerTable)
 }
 
 /** 多候选确定性排序：源码 > 设计档 > 需求档 > 标准/其他文档 > 测试 > 过程档；同级取更短路径。 */
-function candidateRank(f, isProc) {
+function candidateRank(f, isProc, layerTable = null) {
   if (!f) return 99
   if (isProc(f.path)) return 20
   if (f.kind === "code") return 0
-  if (f.kind === "doc") return 1 + docPriorityRank(f.path)
+  if (f.kind === "doc") return 1 + docPriorityRank(f.path, layerTable)
   if (f.kind === "test") return 8
   return 10
 }
 
-function sortCandidates(list, isProc) {
+function sortCandidates(list, isProc, layerTable = null) {
   return [...list].sort((a, b) => {
-    const r = candidateRank(a, isProc) - candidateRank(b, isProc)
+    const r = candidateRank(a, isProc, layerTable) - candidateRank(b, isProc, layerTable)
     if (r !== 0) return r
     const segA = a.path.split("/").length
     const segB = b.path.split("/").length
@@ -62,7 +60,8 @@ export function isNonAuthDocPath(p, isProc) {
   return isProc(p) || isTestFilePath(p)
 }
 
-export function resolveTargetInDb(db, rawQuery, isProc) {
+export function resolveTargetInDb(db, rawQuery, isProc, opts = {}) {
+  const layerTable = opts?.layerTable ?? null
   const q = stripNodePrefix(rawQuery)
   if (!q) return { kind: "empty", candidates: [] }
   const qNorm = normKey(q)
@@ -81,7 +80,7 @@ export function resolveTargetInDb(db, rawQuery, isProc) {
   })
   if (suffixHits.length > 0) {
     const nonProc = suffixHits.filter((f) => !isProc(f.path))
-    const ranked = sortCandidates(nonProc.length > 0 ? nonProc : suffixHits, isProc)
+    const ranked = sortCandidates(nonProc.length > 0 ? nonProc : suffixHits, isProc, layerTable)
     if (ranked.length > 1) {
       return { kind: "ambiguous", matchTier: "suffix", query: q, candidates: ranked.map((f) => ({ path: f.path, lines: f.lines, kind: f.kind })) }
     }
@@ -100,7 +99,7 @@ export function resolveTargetInDb(db, rawQuery, isProc) {
   if (exactSyms.length > 0) {
     const codeDefs = exactSyms.map((r) => byPath.get(r.file)).filter((f) => f && f.kind === "code")
     const picked = codeDefs.length > 0 ? codeDefs : exactSyms.map((r) => byPath.get(r.file)).filter(Boolean)
-    const uniq = sortCandidates([...new Map(picked.map((f) => [f.path, f])).values()], isProc)
+    const uniq = sortCandidates([...new Map(picked.map((f) => [f.path, f])).values()], isProc, layerTable)
     if (uniq.length > 1) {
       return { kind: "ambiguous", matchTier: "symbol", query: q, candidates: uniq.map((f) => ({ path: f.path, lines: f.lines, kind: f.kind })) }
     }
@@ -119,7 +118,7 @@ export function resolveTargetInDb(db, rawQuery, isProc) {
 
   // 4. 路径或符号子串匹配（改进点 1：多候选拒绝自动展开 —— 子串命中天然多候选，是
   // 「看似命中、实际查错对象」的高发区，如 `existence.mjs` 同时命中 doc-check 与 chat-compact）
-  const subFiles = sortCandidates(files.filter((f) => !isProc(f.path) && normKey(f.path).includes(qNorm)), isProc)
+  const subFiles = sortCandidates(files.filter((f) => !isProc(f.path) && normKey(f.path).includes(qNorm)), isProc, layerTable)
   if (subFiles.length > 0) {
     if (subFiles.length > 1) {
       return { kind: "ambiguous", matchTier: "substring", query: q, candidates: subFiles.map((f) => ({ path: f.path, lines: f.lines, kind: f.kind })) }
@@ -136,7 +135,7 @@ export function resolveTargetInDb(db, rawQuery, isProc) {
   const subSyms = db.prepare("SELECT DISTINCT file, symbol FROM exports WHERE LOWER(symbol) LIKE ? LIMIT 12").all(`%${q.toLowerCase()}%`)
   const validSubSyms = subSyms.filter((r) => byPath.has(r.file))
   if (validSubSyms.length > 0) {
-    const rankedFiles = sortCandidates([...new Map(validSubSyms.map((r) => [r.file, { ...byPath.get(r.file), _sym: r.symbol }])).values()], isProc)
+    const rankedFiles = sortCandidates([...new Map(validSubSyms.map((r) => [r.file, { ...byPath.get(r.file), _sym: r.symbol }])).values()], isProc, layerTable)
     // 评审修正（2026-11-30）：与 3 级对齐 —— 同一符号的多个定义档同样是多候选，
     // 只要 rankedFiles 多于一个就拒绝展开，不再额外要求符号名也多于一个。
     if (rankedFiles.length > 1) {
@@ -156,11 +155,49 @@ export function resolveTargetInDb(db, rawQuery, isProc) {
   // 5. 文档候选面命中（`raw_refs.kind = 'doc-sym'`）：反引号里的标识符与点分属性路径
   // （`planningNextMoves` / `agent.planningNextMoves.enabled` …）。配置键、字段路径、常量名
   // 既不是导出符号也不是章节标题，前四级一律落空 —— 这条是它们唯一的检索面（设计 §4）。
-  const docTokenHit = resolveByDocTokens(db, q, byPath, isProc)
-  if (docTokenHit) return docTokenHit
+  // 多词查询逐 token 各查一次：本支按整串匹配，而 `raw_refs.raw` 存单个 token，整串
+  // 「词A 词B」永不命中 —— 不切词会让分别能命中的两个词拼起来全丢。单 token（或切词后
+  // 不足 2 个）仍传原始 `q`：`splitQueryTokens` 丢弃长度 < 2 的 token，一律走切词产物
+  // 会丢掉单字符 query 的既有命中行为。
+  const docTokens = splitQueryTokens(q)
+  const docTokenQueries = docTokens.length >= 2 ? docTokens : [q]
+  const docTokenHits = []
+  for (const t of docTokenQueries) {
+    const hit = resolveByDocTokens(db, t, byPath, isProc, layerTable)
+    if (hit) docTokenHits.push(hit)
+  }
+  if (docTokenHits.length > 0) {
+    // 主命中 = 排序最优先的一条（复用既有单源 `sortCandidates`，不另写比较式）；
+    // 其余 token 的命中并入 otherCandidates（按 path 去重、沿用既有 ≤6 条上限）。
+    const best = sortCandidates(docTokenHits.map((h) => h.file), isProc, layerTable)[0]
+    const merged = []
+    const seenPaths = new Set([best.path])
+    for (const h of docTokenHits) {
+      const hPath = h.file.path
+      if (!seenPaths.has(hPath)) {
+        seenPaths.add(hPath)
+        merged.push({ path: hPath, lines: h.file.lines, symbol: h.matchedDocToken?.token })
+      }
+      for (const c of h.otherCandidates ?? []) {
+        if (seenPaths.has(c.path)) continue
+        seenPaths.add(c.path)
+        merged.push(c)
+      }
+    }
+    const bestHit = docTokenHits.find((h) => h.file.path === best.path)
+    return {
+      kind: "file",
+      file: best,
+      matchTier: "doctoken",
+      matchedDocToken: bestHit?.matchedDocToken,
+      otherCandidates: merged.slice(0, 6),
+      byPath,
+      files: [...byPath.values()],
+    }
+  }
 
   // 6. 文档章节标题（headings）与多词 token 综合检索（支持中文功能概念与空格分隔多关键词）
-  const headingHit = resolveByHeadingsAndTokens(db, q, files, byPath, isProc)
+  const headingHit = resolveByHeadingsAndTokens(db, q, files, byPath, isProc, layerTable)
   if (headingHit) return headingHit
 
   return { kind: "missing", query: q, candidates: [] }
@@ -182,7 +219,7 @@ const CJK_4PLUS_RE = /^[\u4e00-\u9fff]{4,}$/
  * 命中多个文档时沿用全局 `sortCandidates`（设计档 > 需求档 > 标准 > 其他，同级取更短路径），
  * 不另行发明一套排序。
  */
-function resolveByDocTokens(db, q, byPath, isProc) {
+function resolveByDocTokens(db, q, byPath, isProc, layerTable = null) {
   const qLow = q.toLowerCase()
   let rows = []
   try {
@@ -203,7 +240,7 @@ function resolveByDocTokens(db, q, byPath, isProc) {
     const cur = byFile.get(f.path)
     if (!cur || r.line < cur.line) byFile.set(f.path, { file: f, line: r.line, raw: r.raw })
   }
-  const ranked = sortCandidates([...byFile.values()].map((x) => x.file), isProc)
+  const ranked = sortCandidates([...byFile.values()].map((x) => x.file), isProc, layerTable)
   if (ranked.length === 0) return null
 
   const top = ranked[0]
@@ -235,7 +272,7 @@ function splitQueryTokens(raw) {
   return out
 }
 
-function resolveByHeadingsAndTokens(db, q, files, byPath, isProc) {
+function resolveByHeadingsAndTokens(db, q, files, byPath, isProc, layerTable = null) {
   const qLow = q.toLowerCase()
   const tokens = splitQueryTokens(q)
   if (tokens.length === 0) return null
@@ -328,7 +365,7 @@ function resolveByHeadingsAndTokens(db, q, files, byPath, isProc) {
     .sort((a, b) => {
       if (b.matchedTokens.size !== a.matchedTokens.size) return b.matchedTokens.size - a.matchedTokens.size
       if (b.score !== a.score) return b.score - a.score
-      const cr = candidateRank(a.file, isProc) - candidateRank(b.file, isProc)
+      const cr = candidateRank(a.file, isProc, layerTable) - candidateRank(b.file, isProc, layerTable)
       if (cr !== 0) return cr
       return a.file.path.length - b.file.path.length || a.file.path.localeCompare(b.file.path)
     })

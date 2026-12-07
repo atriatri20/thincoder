@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { IMAGE_MAX_BYTES, savePastedImages } from "@thincoder/core/attachments.mjs"
 import { cleanupOldToolResults } from "@thincoder/core/agent/helpers.mjs"
 import { C } from "./ansi.mjs"
+import { resolvePowerShellHost, POWERSHELL_FALLBACK } from "@thincoder/core/ps-host.mjs"
 
 /** Windows clipboard-read command: force UTF-8 console output so Get-Clipboard's bytes
  *  are decoded by Node's default UTF-8 (not the OEM codepage / GBK) — IK9UWM. Exported
@@ -12,6 +13,10 @@ import { C } from "./ansi.mjs"
 export function buildWindowsClipboardCommand() {
   return ["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard"]
 }
+
+/** Windows 上的 PowerShell 宿主命令：PS 7（`pwsh`）优先、回退 5.1——单源见 `ps-host.mjs`
+ *  （Gitee #IKX4TX：原先三处硬编码 `powershell`，装了 pwsh 的用户仍在跑 5.1，版本对不上）。 */
+const psHost = () => resolvePowerShellHost() ?? POWERSHELL_FALLBACK
 
 /** Read text from system clipboard. Returns empty string on failure. */
 export async function readClipboardText() {
@@ -22,7 +27,7 @@ export async function readClipboardText() {
     if (isWin) {
       // Strip a leading \uFEFF — PowerShell may prepend a UTF-8 BOM once OutputEncoding
       // flips to UTF-8 (TUI-INPUT-BOX.md §2 键面 BOM defense).
-      return await new Promise((resolve) => execFile("powershell", buildWindowsClipboardCommand(), { timeout: 5000 }, (err, stdout) => resolve(err ? "" : String(stdout).replace(/^\uFEFF/, ""))))
+      return await new Promise((resolve) => execFile(psHost(), buildWindowsClipboardCommand(), { timeout: 5000 }, (err, stdout) => resolve(err ? "" : String(stdout).replace(/^\uFEFF/, ""))))
     } else if (isMac) {
       return await new Promise((resolve) => execFile("pbpaste", [], { timeout: 5000 }, (err, stdout) => resolve(err ? "" : stdout)))
     } else {
@@ -47,7 +52,7 @@ export async function writeClipboardText(text) {
       // non-ASCII characters — the same class of bug as the read path (IK9UWM).
       const psCmd = `Set-Clipboard -Value '${text.replace(/'/g, "''")}'`
       const encoded = Buffer.from(psCmd, "utf16le").toString("base64")
-      await spawnWait(spawn, "powershell", ["-NoProfile", "-EncodedCommand", encoded], null)
+      await spawnWait(spawn, psHost(), ["-NoProfile", "-EncodedCommand", encoded], null)
       return true
     }
     if (isMac) {
@@ -133,7 +138,7 @@ async function captureClipboardImage(dest) {
   const isMac = process.platform === "darwin"
   if (isWin) {
     const psScript = `Add-Type -AssemblyName System.Windows.Forms; if ([System.Windows.Forms.Clipboard]::ContainsImage()) { [System.Windows.Forms.Clipboard]::GetImage().Save('${dest.replace(/\\/g, "\\\\")}', [System.Drawing.Imaging.ImageFormat]::Png); exit 0 } else { exit 1 }`
-    await run("powershell", ["-NoProfile", "-Command", psScript])
+    await run(psHost(), ["-NoProfile", "-Command", psScript])
   } else if (isMac) {
     const script = `try; set f to (POSIX file "${dest}"); set img to the clipboard as «class PNGf»; set fd to open for access f with write permission; write img to fd; close access fd; end try`
     await run("osascript", ["-e", script])

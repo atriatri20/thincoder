@@ -1,6 +1,6 @@
 /**
  * opencode-session-header.test.mjs — 集成用例档：RTM 故事 23「配了 OpenCode Go 的会话能发出话」
- * （`test/RTM.md:273` 行 23-1；机制权威 = `docs/core/design/PROVIDER.md` §6.17「会话标识头」）。
+ * （`test/RTM.md:273` 行 23-1；机制权威 = `docs/core/design/PROVIDER.md` §8 请求头）。
  *
  * 业务可观察结果：配好 `opencode-go` 之后发一句话，用户拿到助手回复；修前配置形状（渠道不带该头）
  * 同一句话当场失败，并把上游的 `MissingSessionID` 错误面带到用户面前（不静默、不返回空回复）。
@@ -39,7 +39,7 @@ after(() => {
 /** 上游被问到时助手回的那段话（业务判据的取值来源）。 */
 const REPLY = "opencode-go: 收到，这是助手回复。"
 
-/** 上游 400 载荷——逐字复刻实测（`docs/core/design/PROVIDER.md` §6.17「实测依据」行）。 */
+/** 上游 400 载荷——逐字复刻实测（`docs/core/design/PROVIDER.md` §8 请求头「实测依据」行）。 */
 const MISSING_SESSION_PAYLOAD = JSON.stringify({
   type: "error",
   error: { type: "MissingSessionID", message: "Request is missing x-opencode-session and cannot be routed efficiently." },

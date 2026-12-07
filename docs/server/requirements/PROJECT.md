@@ -40,6 +40,8 @@ server 单进程单 SQLite 库，runner 为远程 Docker API 节点。server 自
 
 管理 agent 提供成员/provider/model/usage/audit/runner/docker/SSH exec/MCP 与环境工具，走本 server 网关计量，timer 与异步任务可交付，工具调用可审计。
 
+管理 agent 的回合执行复用核回合环（与成员面、三端同环），管理面自持会话落库、帧协议、模型出口与管理工具；核环机制的演进须自动惠及管理面，不要求管理面自持副本。设计 = `../design/agent/ADMIN-AGENT-CORE-LOOP.md`。
+
 成员 web 开发经浏览器→server→盒内 agent，盒只出向；复用 @thincoder/core 与 render-core，不另造会话实现。盒壳自更新须校验和回退，不要求重建镜像。
 
 ## 6. 非目标与验收

@@ -32,7 +32,7 @@ import { appendBlock, isSessionHeadAnchor } from "./context-push.mjs"
 
 /**
  * 构造压缩 / 蒸馏续写请求消息序：
- * `system → C(_retained) → previousSummary(compaction-summary) → middle(首条真实 user 副本贴 sessionHead、若完整历史末条 user 落于中段则贴 turnBlock) → instruction`。
+ * `system → C(_retained) → previousSummary(compaction-summary) → middle(首条真实 user 副本贴 sessionHead) → turnBlock(独立 user 消息) → instruction`。
  * 可选第 10 参 `prefixExtras = { sessionHead?, retained?, turnBlock? }` 与 `assembleRequestMessages` 逐字节对齐前缀，
  * 避免二次压缩或收尾蒸馏在首条/末条用户消息（或已装技能段）处击穿 KV Prefix Cache。
  */
@@ -66,19 +66,15 @@ export function buildCompressMessages(history, tailStart, systemPrompt, instruct
   const sessionHead = typeof prefixExtras?.sessionHead === "string" && prefixExtras.sessionHead ? prefixExtras.sessionHead : ""
   const turnBlock = typeof prefixExtras?.turnBlock === "string" && prefixExtras.turnBlock ? prefixExtras.turnBlock : ""
   const headAt = sessionHead ? middle.findIndex(isSessionHeadAnchor) : -1
-  // 仅当完整 `history` 的最后一条 `user` 消息本身落入被摘要中段 `0..tailStart-1` 时才贴 `turnBlock`
-  // （如收尾蒸馏或单轮超长压缩）；常规多轮压缩里末条 `user` 在 `tail` 中，不得误贴到中段旧 `user` 上。
-  const fullTurnIdx = turnBlock ? history.findLastIndex((m) => m?.role === "user") : -1
-  const fullTurnMsg = fullTurnIdx >= 0 && fullTurnIdx < tailStart ? history[fullTurnIdx] : null
-  const turnAt = fullTurnMsg ? middle.lastIndexOf(fullTurnMsg) : -1
   for (let i = 0; i < middle.length; i++) {
     const m = middle[i]
-    if (i !== headAt && i !== turnAt) { messages.push(m); continue }
-    messages.push({
-      ...m,
-      content: appendBlock(appendBlock(m.content, i === headAt ? sessionHead : ""), i === turnAt ? turnBlock : ""),
-    })
+    if (i !== headAt) { messages.push(m); continue }
+    messages.push({ ...m, content: appendBlock(m.content, sessionHead) })
   }
+  // turnBlock 与回合装配同为**末尾独立消息**（同一条判据 = `context-push.mjs#assembleRequestMessages`，
+  // Gitee #IKY0NZ 2026-12-07）：贴到中段旧 `user` 上会改写一条已经发出过的消息，
+  // 压缩请求与回合请求因此在那一处不再同形，前缀复用的前提也就没了。
+  if (turnBlock) messages.push({ role: "user", content: turnBlock })
   messages.push({ role: "user", content: instruction })
   logOriginQuarantine({ site: "compress-form", providerName, reading })
   return messages

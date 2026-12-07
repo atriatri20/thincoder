@@ -19,7 +19,7 @@ import { resolveProviders } from "@thincoder/core/config-io.mjs"
 import { ensureMemoryHandle } from "../embed-config.mjs"
 
 /** 落盘管线（核件 + 端 fs 探针 + 写时扫除）：dataURL 串列 ⇒ `{ paths, dropped }`（调用点消费 `.paths`）。
- *  写时扫除（#735 · 2026-09-30 批 · 机制单源 `PROVIDER.md` §6.18）：落盘前对 `<cwd>/.thincoder/tmp` 发核
+ *  写时扫除（#735 · 2026-09-30 批 · 机制单源 `PROVIDER.md` §10 图像与签名）：落盘前对 `<cwd>/.thincoder/tmp` 发核
  *  `cleanupOldToolResults`（3 天窗单源；fire-and-forget 免 await 窗，失败静默）——闸 = 非空表 ∧ 有效 cwd（同形对位 = 核 `savePastedImages`，改动须同拍）。 */
 export function savePastedImages(dataUrls, cwd) {
   if (Array.isArray(dataUrls) && dataUrls.length > 0 && typeof cwd === "string" && cwd !== "") {

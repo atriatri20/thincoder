@@ -184,8 +184,13 @@ export async function enforceContextFit(agent, ctx, {
   // 强压一次：失败走与阈值面同一条记账链（不把摘要错误当回合错误直抛——
   // 记账后仍按「压后仍超」判：⑥ 的丢弃可能已把上下文压到线下）。
   try {
+    // 强压的目标线：`forceCompact`（服务端已判越窗）时取 **本函数刚现算的** `budget.threshold`，
+    // 不取 run 级常量 `threshold`——后者是 run 起头按当时的窗口算的，若本轮刚写入了服务端实测窗口
+    // （L1b 层，`turn-loop.mjs` 的 catch 写面），旧线可能立在服务端不接受的位置，照它压到那条线
+    // 仍然越窗（2026-12-07 自建 vLLM：旧线 768,928 / 服务端上限 393,216 / 压到 405K 仍 400）。
+    // 守卫面（非强压）仍用 run 级线：它对应的是「本轮正常节拍该不该压」，不是「服务端刚拒了多少」。
     const compacted = await compressIfNeeded(
-      agent, threshold, callbacks, { ...compactionOverhead, force: true }, signal,
+      agent, forceCompact ? budget.threshold : threshold, callbacks, { ...compactionOverhead, force: true }, signal,
     )
     if (compacted) bookkeepCompaction(agent, ctx)
   } catch (compressError) {

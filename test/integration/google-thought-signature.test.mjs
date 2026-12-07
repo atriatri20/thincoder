@@ -1,5 +1,5 @@
 /**
- * Google 通道的两条历史回放兜底（`PROVIDER.md` §6.24）：
+ * Google 通道的两条历史回放兜底（`PROVIDER.md` §10 图像与签名）：
  *  ① 缺思考签名的 functionCall 用官方哨兵补位——换 provider 续跑、会话截断压缩后的历史里没有真签名，
  *     不补就是 400 `Function call … is missing a thought_signature`（现场读数 2026-12-01 gemini-4-neon）。
  *  ② 工具结果名按声明面 id 表恢复——旧会话/异 provider 历史的 `name` 常缺、id 也不是 `<name>_<N>`。

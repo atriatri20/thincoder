@@ -142,7 +142,7 @@ async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutline
     const baseNote = action === "outline"
       ? "`paths`/`glob`/`query` 按各子仓根解析；从会话锚写的 `<子仓名>/...` 会落到它点名的那个子仓。"
       : "`query` 按各子仓根解析。"
-    return `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查，或用 target 指名子仓配合 overview 定位。`
+    return `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查；不确定答案在哪个子仓时继续不传 \`target\`，只有确知在某子仓才用 \`target\` 指过去。回执只有子仓个数、没有每仓命中数，无法据它区分「该子仓没有」与「关键词没命中」。`
   }
   return sections.join("\n\n")
 }
@@ -175,7 +175,7 @@ function makeRepoGraphTool(docName) {
         },
         target: {
           type: "string",
-          description: "High-leverage — one call replaces many rounds of grep/read. Optional project root directory (defaults to the current session cwd). Works at any level — a multi-project workspace needs no special handling.",
+          description: "High-leverage — one call replaces many rounds of grep/read. Optional project root directory (defaults to the current session cwd). **On a first look, omit it**: no `target` means the whole workspace in one call, while a guess at one sub-project silently drops everything outside it — omit first, narrow only when the answer is known to live there. Works at any level — a multi-project workspace needs no special handling.",
         },
         depth: {
           type: "number",

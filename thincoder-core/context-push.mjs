@@ -15,7 +15,8 @@
  *   C 累积内容 → `agent._retained`（按名字追加、同名替换）
  *
  * 会话头块另存 `agent._sessionHead` 一个字符串（不落三段、不落机读线），装配期贴到第一条真实用户消息的
- * 副本末尾；A 段其余 9 格并成一块贴到最后一条用户消息的副本末尾。两份文本都只贴副本，线上消息逐字不动
+ * 副本末尾；A 段其余 9 格并成一块，作为**末尾独立 user 消息**追加（不贴任何已发出的消息——Gitee #IKY0NZ）。
+ * 头块贴副本、每轮块独立追加，两者都不改写历史里已有的字节
  * （机制 = 设计档「会话头块」∥「注入贴在哪一条消息上」）。
  *
  * 人读线 `agent._fullHistory` 与记录存储仍由真实消息双写（`appendHumanLine` 是它们的单点）；`pushRecord`
@@ -278,8 +279,10 @@ export function turnBlockOf(agent) {
  * `compaction-summary` 是这条前缀规则的唯一例外：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，
  * 排在对话之后就成了一条「比全部真实对话都新」的消息。例外只此一格，因此按格名摘这一个格，
  * 不另立「哪几格该提前」的名单——闭集次序表仍是唯一顺序源。
- * **注入不单独成消息**：A 段其余 9 格并成一块、会话头块自成一串，两份都贴到线里某条用户消息的**副本**上
- * （线上那条逐字不动），因此一次请求里没有一条独立的注入消息（机制 = 设计档「注入贴在哪一条消息上」）。
+ * **前缀稳定性优先于「注入不另占消息位」**（2026-12-07 改，Gitee #IKY0NZ）：A 段其余 9 格并成一块、
+ * 作为末尾独立 user 消息追加；会话头块仍贴第一条真实用户消息的副本。旧写法把两者都贴到最后一条用户消息
+ * 的副本上，工具往返后那条消息的 `time` 变了 ⇒ 已发出的内容被改写、其后整段工具历史作废。
+ * 代价 = 末位多一条消息；收益 = 历史里旧字节一条都不动（机制 = 设计档「注入贴在哪一条消息上」）。
  * 角色不补：A 与 C 的条目已经是 `role: "user"` 的消息；不换角色，也不新造第二条 `system`。
  * `stripLocalMessageFields`（`thincoder-core/escape.mjs`）在压平之后、格式分发之前剥本地字段——
  * 这与「载体项不新造身份字段」是同一条：剥离表本批只增了 `originProvider` 一项（消息产出来源，判据面），
@@ -313,18 +316,22 @@ export function assembleRequestMessages(agent, { systemPrompt, toolsDeclared } =
   logOriginQuarantine({ site: "turn-request", providerName: agent.provider?.name, reading })
   // A 其余 9 格并成一块（格序即 `INJECT_SLOTS` 的次序）。
   const turnBlock = turnBlockOf(agent)
-  // 两个锚点：头块贴第一条真实用户消息（判据见 `isSessionHeadAnchor`），每轮块贴最后一条用户消息。
+  // 头块贴第一条真实用户消息（判据见 `isSessionHeadAnchor`）：那条消息恒定——`_sessionHead` 一个 run 内不变，
+  // 且它永远是线里第一条合格用户消息 ⇒ 改它的副本不击穿前缀。
   const headAt = line.findIndex(isSessionHeadAnchor)
-  const turnAt = line.findLastIndex((m) => m?.role === "user")
   for (let i = 0; i < line.length; i += 1) {
     const m = line[i]
-    if (i !== headAt && i !== turnAt) { out.push(m); continue }
-    // 两个锚点落在同一条上（线里只有一条合格用户消息）时：副本先接头块、再接每轮块。
-    out.push({
-      ...m,
-      content: appendBlock(appendBlock(m.content, i === headAt ? agent?._sessionHead : ""), i === turnAt ? turnBlock : ""),
-    })
+    if (i !== headAt) { out.push(m); continue }
+    out.push({ ...m, content: appendBlock(m.content, agent?._sessionHead) })
   }
+  // A 段块**作为末尾独立消息追加**（Gitee #IKY0NZ，2026-12-07）。
+  // 为什么不再贴「最后一条用户消息」的副本：贴副本会改写一条**已经发出过**的消息——工具往返之后该条的
+  // `time` 变了，同一会话两次请求的第一处差异就落在历史靠前的用户消息里，其后整段工具历史都要重算
+  // （用户实测输入缓存命中率 94.7% → 77.16%，回退版本即回升）。独立追加把变化点钉在线尾：
+  // 共同前缀 = system … 第一条用户消息（含头块），之后再没有旧字节被改写。
+  // 代价（如实记）：末位多一条 `user` 消息。Anthropic 的 R10 合并与 Google 的同角色合并会把它并进前一条
+  // （`tool_result` 仍在前，§2.1 的约束不破），OpenAI 形直接接受相邻 user。
+  if (turnBlock) out.push({ role: "user", content: turnBlock })
   for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)
   return out
 }

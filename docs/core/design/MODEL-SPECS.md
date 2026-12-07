@@ -12,11 +12,17 @@ thincoder-core/model-specs.mjs 的 MODEL_SPECS 是当前逐模型取值权威。
 
 **写原生基础规格，不写在线服务的扩展口径**（用户 2026-12-03 裁定）：「模型规格要按基础规格！」·「不能按扩展后的！」·「应该是32K输出，256K上下文」·「你按在线服务的写，用在其他场景比如私有部署时就会错」。开源权重与在线托管服务常给两个不同的窗口：原生 `max_position_embeddings` 是一档，服务商用 YaRN 一类外推后写进「上下文长度」的又是一档。本表收**前者**——按服务口径写，换到私有部署 ∥ 自托管 ∥ 本地量化那条路上就发不出去。行注要分清「原生」与「服务口径」两级，并在采用非一手值时如实标级。
 
+这条裁定的常用方向是「服务口径偏大」：按服务页写会让自托管发不出去。**反方向同样要处置**——原生窗口大于服务窗口时（例：模型的原生窗口大于服务页宣称的上下文长度），在线面按原生值算出的 `limit`（原生窗口 − 输出预留）会超过服务端的输入上限，中间那段带落在「守卫放行、服务端拒绝」区。这类行仍按原生值入表，但在行注标出残余风险；在线面靠端点 `/models` 自报或 `modelContext` 收窄，不因服务页的值改写本表。
+
 ## 2. 字段
 
-当前字段包括 context、maxOutput、thinking、partialMode、prefixMode、multimodal、thinkApi、thinkEnabledValue、reasoningEcho、thinkAlwaysOn、reasoningEffortEnum、tempRange、noUsageStream 等。
+当前字段包括 context、maxOutput、thinking、partialMode、prefixMode、multimodal、thinkApi、thinkEnabledValue、thinkOffVia、reasoningEcho、thinkAlwaysOn、reasoningEffortEnum、tempRange、noUsageStream 等。
 
-`maxOutput` 是模型族的**能力上限**（最多能输出多少），现在是输出预留链的第三档（③——四档序见 `CONTEXT-COMPACTION.md` §2.2.3）：端未自报输出上限时取它；静态表没有这一行时，改取「模型窗口 ÷ 4」（`CONTEXT-COMPACTION.md` §2.2.1）。
+`maxOutput` 是**本次请求无条件受理**的输出档。`window-policy.mjs` 的 `budgetOf` 把它作为本次请求的 `max_tokens` 交出去（`const maxTokens = reserve`；`Math.min(requested.value, reserveCeiling)` 在极窄窗口下会缩，静默按缩后值发）。
+
+取到后还要过两道上限：`scaledOutputReserve` 按 `窗口 ÷ 模型窗口` 的比例缩，`budgetOf` 再封在半窗（`max(1, floor(window / 2))`）。所以本字段**不是末端实发值**，窄窗口下实发更小。窗口极窄时 `floor = Math.min(32_768, base)` 会把缩得过小的值抬回（`value = max(scaled, floor)`）——那是下限保护，不会把 `maxOutput` 放大。
+
+族的能力上限若只在思考档可受理（例：思考 256K、非思考 128K），本字段取两模式共同受理的值，能力上限记在行注。它同时是输出预留链的第三档（③——四档序见 `CONTEXT-COMPACTION.md` §2.2.3）：端未自报输出上限时取它；静态表没有这一行时，改取「模型窗口 ÷ 4」（`CONTEXT-COMPACTION.md` §2.2.1）。
 
 multimodal 当前表示图像输入能力，不据此声明音频/视频。新模态只有在真实消费路径存在时才增加结构化字段。
 
@@ -38,6 +44,10 @@ reasoningEffortEnum 保留服务端合法顺序。界面默认选择使用当前
 thinkOffPath/thinkOffShape 是关闭能力的单源。thinkAlwaysOn 表示不可宣称关闭的服务端族。
 
 无 off 路径时 UI 不提供假 off；off 记号与枚举值按 PROVIDER 的请求规则装配。
+
+**例外（`thinkOffVia: "enableThinking"` 族）**：`thinkOffPath` 只判「该族有没有 off 形」，**不判宿主**——该族在非百炼宿主上仍宣称可关，而载荷层（`resolveEnableThinking`）不发 `enable_thinking`，形成「宣称了但宿主不生效」。这是已知边界，不是上句被吞：上句管的是「没有 off 路径的族不给假 off」，本族**有** off 路径（百炼上真生效），只是宿主面窄。要彻底修得给 `thinkOffPath` 加宿主参数——它今天只收 `spec`（`export function thinkOffPath(spec)` 可核），而宿主在 `provider.baseURL`；`config.mjs` 的 `resolveEnableThinking` 才是今天唯一能同时拿到两者的地方。
+
+`thinkOffVia: "enableThinking"` 是第三支 off 族：off 形 = `null`，由宿主侧 `enable_thinking:false` 送达（百炼 qwen），不靠 `reasoningEffortEnum` 含 `"none"`。它与 `thinkApi: "effort"` 的区别是关闭通道不同——后者补发 `reasoning_effort:"none"`，前者发 `enable_thinking:false`。只有百炼宿主上成立；别的宿主上该标记不产生 off 字段，UI 的关无效，行注须如实标。
 
 ## 5. 预设
 

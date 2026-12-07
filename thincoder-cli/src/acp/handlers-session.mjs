@@ -267,6 +267,21 @@ export function createSessionHandlers(ctx) {
       if (gate.error) return gate
       const found = findSession(params)
       if (found.error) return found
+      // 2026-12-07（台账 #176）：**发送面**的模型门，与 §11.5 的凭据门分工不同——凭据门管「整条通道
+      // 能不能用」（`session/load` ∥ `list` ∥ `new` 也要过），本门只管「这条消息能不能发」。
+      // 判据在会话实例上（`agent.provider.model`），不是配置快照：客户端可能已用
+      // `set_config_option(model)` 给本会话选过模型，那时配置仍无 `defaultModel`，但这条消息是能发的。
+      // `fallback` 态下该值为 `null`（`resolveProviderPlan` 模型面第③档），载荷会带 `model: null`
+      // 被宿主侧 `assertProviderModel` 拒——在这里先拦，让客户端知道该去选模型而不是重试。
+      if (!found.session.agent?.provider?.model) {
+        return {
+          error: {
+            ...ACP_ERRORS.INVALID_PARAMS,
+            message:
+              'no model selected for this session — send session/set_config_option with configId "model" (value "<provider>:<model>" or a bare model name), or set the default model (/config → 默认模型) so new sessions start with one',
+          },
+        }
+      }
       // §11.3 G2-6：PromptRequest.required = ["sessionId","prompt"]（`prompt` = ContentBlock[]）
       // ——读取位置由 `params.content` 收正为 `params.prompt`；§2.5：首个**合法** text 块 +
       // resource_link 内联（基线 MUST——逐块失败降级不中断，标记内联）。

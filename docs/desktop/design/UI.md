@@ -10,6 +10,8 @@
 
 状态行由当前段集构成，数据来自 flags、tasks、usage、turns、timers、ledger、queue、team 和位标。状态词使用当前闭集；无有效读数不渲染。
 
+输入区上方提示带的行序为待发送块、降级、失败、provider 态。provider 态为 `fallback`（有渠道、有 key、无 `defaultModel`）且非 invalid 类时出提示行；该行**附动作钮「选择默认模型」**，与 VSC `provider-banner` 的 `banner.chooseDefaultModel` 同钮同语义——点击只开**会话级模型菜单**（与 `/model` 斜径同一个 `openModelMenu` 出口），选定写会话槽，不写回 `defaultModel`（2026-11-30 裁定）。`ok` 与 invalid 类零行。
+
 ## 2. 对话与卡片
 
 flow 使用 data-state/data-blocks/data-hidden/data-following 描述状态。块包括 user/assistant/reasoning/tool/error/subagent，正文由 render-core Markdown/构件呈现。

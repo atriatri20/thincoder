@@ -32,7 +32,7 @@
 1. 批档可读——读不到 ⇒ `batch-unreadable`，零字节写。
 2. 本轮块写进 §3 且回读见到它；pass 路径的段级状态行回读为「评审通过」，否则 ⇒ `status-not-passed`。
 
-`§3` 段头缺失属结构故障，写面 throw，不是给用户看的拒因。状态行写者单源 = `BATCH-RECORD.md` §4.21「状态行与 attach」。
+`§3` 段头缺失仍是结构故障（写面 throw，不配结算拒因）——但它**改在发起时就判**（§2.3 第 5 项），所以正常路径下结算面遇不到它。判据前移的理由：那一笔 throw 住在异步结算回调里，抛出去会变成未处理的 promise rejection，进而带走整个进程（Gitee #IKVWMV）。状态行写者单源 = `BATCH-RECORD.md` §4.21「状态行与 attach」。
 
 设计实例没有 batchDoc 属于程序不变量违反；不得把它当作正常业务拒因后继续签发。
 
@@ -62,8 +62,9 @@
 | 2 | design 的 batchDoc 非空 |
 | 3 | batchDoc 可解析且可读 |
 | 4 | design 有未决台账行指向该批 |
-| 5 | documents 范围合法 |
-| 6 | 实例绑定、凭证准备与模型调用 |
+| 5 | design 的批档带 `## §3` 节头（缺 ⇒ 拒发 `batchdoc-no-section`；结算要把轮次块写进那一节） |
+| 6 | documents 范围合法 |
+| 7 | 实例绑定、凭证准备与模型调用 |
 
 前提失败先报前提。拒绝启动不创建有效实例、不签发凭证、不消耗评审覆盖；回执字段见 §2.6。
 
@@ -117,8 +118,8 @@
 | 族 | 判据名 | 判定点 |
 |---|---|---|
 | 误配拒绝 | `type-missing` ∥ `type-invalid` ∥ `type-object-conflict` | §2.2 类型门 |
-| 误配拒绝 | `batchdoc-missing`（缺参）∥ `batchdoc-no-ledger`（账链） | §2.3 点火顺序第 2–4 项、§2.4 |
-| 范围拒绝 | `documents-missing`（设计轨 documents 缺 / 空 / 全空白）∥ `scope-not-doc`（受理）∥ `scope-missing`（代码轨无范围）∥ `scope-in-flight`（同 type+scope 在跑） | §2.3 第 5 项、§10 |
+| 误配拒绝 | `batchdoc-missing`（缺参）∥ `batchdoc-no-ledger`（账链）∥ `batchdoc-no-section`（批档缺 `## §3` 节头，结算无处落块） | §2.3 点火顺序第 2–5 项、§2.4 |
+| 范围拒绝 | `documents-missing`（设计轨 documents 缺 / 空 / 全空白）∥ `scope-not-doc`（受理）∥ `scope-missing`（代码轨无范围）∥ `scope-in-flight`（同 type+scope 在跑，发生在实例解析之后） | §2.3 第 6–7 项、§10 |
 | 失败 | §7.1 分类结果里的那一个：`stale` ∥ `no_report` ∥ 宿主不完整族 kind ∥ `no_credential` | §7.1 第 2–6 项 |
 
 `round` 为什么可以是 `—`：这一件在点火期没有值可写——轮次由实例解析产出，判定在它之前。写 `—` 说的是「本次发起没有轮次」，随手补一个数就是替调用方编。`scope-in-flight` 与失败结论发生在实例解析之后，故记将使用的轮次号。

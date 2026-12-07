@@ -154,6 +154,8 @@ Usage:
   thincoder graph rebuild [--root <dir>]
                             Recompute the edge table from files/exports/raw_refs already in the graph DB
                             (does not re-read sources; --root defaults to the project root found from cwd)
+  thincoder stats [--json]  Local token usage across saved sessions: per-model prompt / completion / cache
+                            hit-miss / calls (aggregated into each session's manifest as usage is saved)
   thincoder upgrade         Update to the latest version from npm
   thincoder completion <sh>  Generate shell completion script (bash / zsh / fish)
   thincoder team login [--server <url>] [--user <name>]  Log in to a team server (password prompt — hidden echo)

@@ -40,7 +40,7 @@ import { resolveReasoningMode } from "./reasoning-mode.mjs"
  *  契约 A-1：三处早退（无 provider / buildProvider 抛错 / `!p`）回传 `{ done: true }`——
  *  调用侧翻译位必须留在 impl 的 try 内（否则收尾 finally 不执行）。
  *  #841（无效渠道态逻辑归一 · VSC 面）：渠道选择改**核统一解析**（回退序 + 三态——单源 =
- *  `docs/core/design/PROVIDER.md` §6.22）；接入面自建链退场——显式 `providerName` 并入候选，
+ *  `docs/core/design/PROVIDER.md` §7）；接入面自建链退场——显式 `providerName` 并入候选，
  *  key 门在核内（KD-841-5）；模型/stamp 决策（MODEL-MERGE-SESSION）零改。 */
 export async function resolveTurnStage({ panel, turnSlot, providerName, modelOverride, reasoning }) {
   // ── MODEL-MERGE-SESSION：会话槽复合恒读（F-4 恢复读槽——非仅 providerName 缺席路径）。
@@ -59,7 +59,7 @@ export async function resolveTurnStage({ panel, turnSlot, providerName, modelOve
       }
     }
   } catch {}
-  // ── #841：渠道选择 = 核统一解析（回退序 + 三态——单源 = `docs/core/design/PROVIDER.md` §6.22；
+  // ── #841：渠道选择 = 核统一解析（回退序 + 三态——单源 = `docs/core/design/PROVIDER.md` §7；
   // 接入面自建链退场）。`slot` = 显式 providerName（dropdown echo——并入候选——KD-841-5）∥ 槽复合；
   // 「持 key」门在核内：槽无 key / 不在册 ⇒ 核内跳过落下一档（不把不可运行渠道钉进运行态）。
   let resolvedName = null

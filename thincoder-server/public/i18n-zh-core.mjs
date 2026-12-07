@@ -18,6 +18,7 @@ export const ZH_CORE = Object.freeze({
   "msg.user": "你",
   "msg.assistant": "ThinCoder",
   "input.placeholder": "向 ThinCoder 提问...（Shift+Enter 换行）",
+  "input.pickModel": "请先选一个模型——当前还没设置默认模型。",
   "input.busyPlaceholder": "主会话处理中——Enter 提交受限——可继续输入",
   "input.interruptPlaceholder": "中断 — 注入消息…（Enter 发送，Esc 取消）",
   "input.slotFull": "主会话处理中——排队已满 8 条消息，请等其处理完成后再发送",

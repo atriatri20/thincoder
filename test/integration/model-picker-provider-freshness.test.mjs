@@ -4,7 +4,7 @@
  *
  * 用户痛点（本批服务的正是它）：`/model` 报 `Cannot read properties of undefined (reading 'padEnd')`
  * ——盘上一条无 `name` 的渠道条目被原样传进列表构建，19 个正常渠道被 1 条空条目连累；以及「盘上改完
- * 必须重启才生效」。机制条文 = `docs/core/design/PROVIDER.md` §6.29 ∥ §6.30。
+ * 必须重启才生效」。机制条文 = `docs/core/design/PROVIDER.md` §7 模型选择 ∥ `CONFIG.md` §2.1。
  *
  * 被评的交互 = `createModelPicker(ctx).openModelPicker()`（L1 入口）⟷ 盘上 config.json。
  * 进入口 = 用户打开 `/model`；注入面 = 既有 ctx 的 `showPicker` ∥ `pushLine`（不新增缝）。

@@ -1,5 +1,5 @@
 ﻿/**
- * anthropic-tool-roundtrip.test.mjs — 集成场景 G1–G3（设计：`docs/core/design/PROVIDER.md` §6.28）：
+ * anthropic-tool-roundtrip.test.mjs — 集成场景 G1–G3（设计：`docs/core/design/PROVIDER.md` §2.1）：
  * 配了 Anthropic 原生通道的会话，用过工具之后还能继续对话。
  * 生产现象（GitHub #20 ∥ Gitee IKKJEE）：带工具的多轮对话，第二轮必被上游
  * `400 Unexpected role "tool"`（网关包装为 502）——毒在历史里，重开会话也不解决。

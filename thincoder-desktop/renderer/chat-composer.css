@@ -33,6 +33,26 @@
   flex: 1 1 100%;
 }
 
+/* fallback 行 = 文字 + 动作钮并排（issue IL11C3）：**只给带钮的这一行** flex 上下文
+   （父 `#toolbar` 非 flex 行；另两行 —— 发送失败 ∥ 附件降级 —— 保持 block 单文字，零影响）。
+   对齐全 = VSC `base.css` 的 `.provider-banner`（`display:flex; align-items:center`）—— 消端差。 */
+.composer-notice[data-notice="provider-fallback"] {
+  display: flex;
+  align-items: center;
+}
+
+/* fallback 行动作钮（issue IL11C3 · 2026-12-07）：下划线动作钮 —— 零新调色板槽。 */
+.composer-notice-btn {
+  margin-inline-start: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ── 扁平化覆盖（2026-09-30 用户裁决 v3）：容器 ∥ 输入盒 ∥ 面板 = 直角；**按钮族恢复圆角**
    （用户原话：「按钮什么的的圆角没了，我觉按钮的圆角还是要的，主输入框倒是方的好」）。
    核件 `composer/composer.css` 带 VSC 逐字锁 ⇒ 零触——桌面侧覆盖层、`.composer` 前缀取特征度。 ── */

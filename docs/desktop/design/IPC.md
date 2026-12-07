@@ -54,7 +54,7 @@ preload 的 `EVENT_CHANNELS` 是实际可订阅闭集。除 `ev:config` 与 `ev:
 | `session:rename` | `{slot,title}` | 同信封；reason 闭集为 `no-project/invalid-slot/file-missing/parse-failure/mtime-conflict`。 |
 | `session:delete` | `{slot}` | 同信封；末项拒 `last-session`，其他失败 `slot-missing`。 |
 | `session:resume` | 无 | 同信封；失败 reason 仅 `no-project`，核兜底总会选择一个槽。 |
-| `history:page` | `{key,before}`；before=null 为尾页 | 成功 `{ok:true,messages,hasOlder,next,meta,flags,queue,providerState,seed?}`；失败 `{ok:false,reason:"bad-key"|"slot-missing"}`。next 为下一游标或 null，queue 恒为 string[]，seed 仅尾页可携。 |
+| `history:page` | `{key,before}`；before=null 为尾页 | 成功 `{ok:true,messages,hasOlder,next,meta,flags,queue,providerState,seed?}`；失败 `{ok:false,reason:"bad-key"|"slot-missing"}`。next 为下一游标或 null，queue 恒为 string[]，seed 仅尾页可携。`providerState` 形 = 核 `sessionProviderState(config, slot)`（`{state,channel,model,reason,invalidReason,sessionUsable}`——尾键为会话级可用性，2026-12-07 · 台账 #178）。 |
 | `session:prefs` | `{key,patch}`；patch 仅 `provider/model/effort` | 统一信封加成功时的 `meta`；reason 为 `invalid-patch/model-required/bad-key/slot-missing`。provider 变更必须同送 model；仅 effort 可为 null。换模型只写会话槽，不写回 defaultModel；成功可另携 `providerState`。 |
 | `session:flags` | `{key,patch}`；patch 仅 `planMode/autoApprove/advisorGuard` 的布尔项或 `mode` 三档枚举 | `{ok,flags?}`；成功时 flags 为活值，agent 不在场可缺席。失败 reason 闭集为 `bad-key/invalid-patch/slot-missing/apply-failed`。 |
 | `msg:send` | `{key,text,images?}`；images 为 dataURL string[] | 立即成功 `{ok:true,providerState}`，可叠加 `queued:true` 或 `degraded:"non-vision"|"partial"`；失败 `{ok:false,reason,started:false}`。reason 为 `bad-key/provider-invalid/queue-full/busy/aborted`；provider-invalid 另携 `providerKind:"defaultModel"|"provider"`。 |

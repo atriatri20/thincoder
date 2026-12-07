@@ -25,6 +25,7 @@
 | F13 | 互斥工作模式 | agent.mode 只接受 tiny / normal / engineering，缺省 normal；不存在独立的极简开关或第二枚可写 engineering 布尔状态 |
 | **F14** | 档位上下文上限 | `agent.contextCaps.{tiny,normal,engineering}` 收正整数 K（缺省 512 / 1024 / 1024）；CLI `/config` 菜单、VSC 设置面板、桌面设置页三面同键同值域；有效窗口 = min(模型窗口, 该档上限）|
 | **F15** | goal mode 两键 | `agent.goalTurns`（正整数，缺省 200）与 `agent.goalJudgeModel`（非空字符串，缺省 null = 回落 `subagentModel`）都有消费点与设置 UI；CLI `/config` 主菜单两项同键同值域 |
+| **F16** | 规划步模型与思考强度 | `agent.planningNextMoves.model`（非空字符串，缺省 null = 继承会话模型；接受 `provider:model` 复合串或裸模型名）与 `.reasoningEffort`（非空字符串，缺省 null = 继承会话）都有消费点与设置 UI；CLI `/config` 主菜单、VSC 设置面板 agent 卡、桌面设置页 agent 段三面同键同值域，且三面都可回「继承」（清空 = 删键）|
 
 ## 3. 非功能要求
 

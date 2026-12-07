@@ -53,8 +53,9 @@ export function updateWelcomeStatus(ctx) {
   p.textContent = t(p.dataset.i18n)
 }
 
-/** provider 态横幅（#841 三态——单源 = `docs/vsc/design/WEBVIEW.md` §4.8）：`ps` = providerState 载荷
- *  `{ state, channel, model, reason, invalidReason }`（null = 载荷缺/配置不可读）；三态 = state 单判据
+/** provider 态横幅（#841 三态——单源 = `docs/vsc/design/WEBVIEW-PROTOCOL.md` §1.1）：`ps` = providerState 载荷
+ *  `{ state, channel, model, reason, invalidReason, sessionUsable }`（null = 载荷缺/配置不可读；
+ *  `sessionUsable` 缺省 = false——不把缺键读成真）；三态 = state 单判据
  *  直映射（首支 = invalid 类合成式——fallback 不被它吃掉）：invalid 类 ⇒ 现键 `banner.notConfigured`；
  *  `fallback` ⇒ **两字面按载荷 `model` 在场分**（在场 ⇒ 现字面 `banner.defaultModelFallback` ∥ 缺 ⇒
  *  未定变体 `banner.defaultModelFallbackNoModel`——2026-10-09 清除批：渠道单值模型退场，「模型未定」
@@ -63,6 +64,16 @@ export function updateWelcomeStatus(ctx) {
  *  开**会话级模型菜单**（= 模型钮同径；钮重指决策单源 = `docs/desktop/design/SETTINGS.md` §1 KD-80 ⑤）。 */
 export function showBanner(ctx, ps, onChoose) {
   let banner = document.getElementById("provider-banner")
+  // 2026-12-07 三端一致批：**config 级 `fallback` 且会话已可用 ⇒ 零横幅** —— 用户已在本会话选定
+  // 模型、能干活，再挂一条「默认模型未设置」的警示与事实相悖。**只针对 fallback 态**：`ok`（已配置
+  // 横幅）与 invalid 类（引导配置）的既有呈现一字不动。
+  // 不能只把 `fallback` 置假 —— 那会落到 `else` 支显示「已配置」（config 里其实没配，是说谎）。
+  const usableSuppressesFallback = ps && ps.sessionUsable === true
+    && ps.state === "fallback" && ps.invalidReason == null
+  if (usableSuppressesFallback) {
+    if (banner) banner.remove()
+    return
+  }
   if (!banner) {
     banner = document.createElement("div")
     banner.id = "provider-banner"
@@ -70,10 +81,10 @@ export function showBanner(ctx, ps, onChoose) {
     ctx.messagesEl.insertBefore(banner, ctx.messagesEl.firstChild)
   }
   banner.innerHTML = ""
-  // invalid 类合成式（= `state === "invalid"` ∨ `invalidReason` 非空——单源 = `PROVIDER.md` §6.22）
+  // invalid 类合成式（= `state === "invalid"` ∨ `invalidReason` 非空——单源 = `PROVIDER.md` §7）
   const invalidClass = !ps || ps.state === "invalid" || !!ps.invalidReason
   const fallback = !invalidClass && ps.state === "fallback"
-  // 2026-10-09 清除批（两字面单源 = `docs/vsc/design/WEBVIEW.md` §4.8 :202-203）：fallback 按载荷
+  // 2026-10-09 清除批（两字面单源 = `docs/vsc/design/WEBVIEW-PROTOCOL.md` §1.1）：fallback 按载荷
   // `model` 在场分——非空串 ⇒ 现字面；null ∥ 空串（模型未定）⇒ 未定变体。data-banner-key 同键随分。
   const key = invalidClass ? "banner.notConfigured"
     : fallback ? (ps.model ? "banner.defaultModelFallback" : "banner.defaultModelFallbackNoModel")

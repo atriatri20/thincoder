@@ -9,7 +9,7 @@
  * 消费档 import 路径与名面不动）。本档保留 = 存储原语（cwd 哈希 / 路径 / 原子写）· 端记录
  * （end marker）· 列表面（listSlots——条目集 = 盘面实读；扫描面住 `session-slot-scan.mjs`）·
  * 删槽 · 恢复决策面（usableSlot / loadLegacyFile / resumeSlot）。进程 sessionId 的本体已迁
- * 零 import 叶 `session-identity.mjs`（PROVIDER.md §6.17），本档 re-export 保名面。
+ * 零 import 叶 `session-identity.mjs`（PROVIDER.md §8 请求头），本档 re-export 保名面。
  *
  * 端名缝（SESSION.md §6.20 D-SE50 · 2026-09-25 SLOT-END-PARAM 批）：端名 = **进程内的单值
  * 声明**（`setSessionEnd` / `sessionEnd`；`END` 仅模块级初值——CLI 零声明即得「cli」）。
@@ -53,7 +53,7 @@ import {
 import { scanSlotMetas } from "./session-slot-scan.mjs"
 // 读面懒核实面（§6.25 判据句 3 落点 B——不可信清单调度：纯内存登记 + 启动窗外延迟拍）；静态环同形。
 import { scheduleVerify } from "./session-slot-verify.mjs"
-// 进程会话 id（PROVIDER.md §6.17 会话标识头）：本体住零 import 叶 `session-identity.mjs`——本档的
+// 进程会话 id（PROVIDER.md §8 请求头）：本体住零 import 叶 `session-identity.mjs`——本档的
 // 依赖链会经请求装配面被拉进每个 transport 的 import 图，故迁出。本档 import 取用（usableSlot ∥
 // resumeSlot 的属主判据）+ 下行 re-export 保既有 import 面零改（消费档路径与名面不动）。
 import { getSessionId } from "./session-identity.mjs"
@@ -82,6 +82,10 @@ let sessionsDirOverride = null
 export function _setSessionsDirForTest(dir) { sessionsDirOverride = dir }
 export function _resetSessionsDirForTest() { sessionsDirOverride = null }
 function sessionsBase() { return sessionsDirOverride ?? join(configDir, "sessions") }
+
+/** sessions 根目录（只读导出——消费面 = `stats-command.mjs` 的跨会话聚合；写面仍只走
+ *  `sessionPath` 一族，不新增第二条落盘路径）。测试缝 `_setSessionsDirForTest` 对它同样生效。 */
+export function sessionsRoot() { return sessionsBase() }
 
 /** Derive base session path from cwd hash. Migrates legacy short-hash files on first access. */
 export function sessionPath(cwd) {
@@ -158,7 +162,13 @@ export function writeSessionFile(p, data, { tmpUnique = false } = {}) {
       renameSync(tmp, p)
       try { unlinkSync(tmp) } catch {}
     } catch {
+      // 顺序有意：先读 tmp 再写目标——读失败则目标零变更；写失败则 tmp 留在盘上，
+      // 它是当时唯一的正文副本，删了就是真丢数据。只在写成功之后才清 tmp。
       writeFileSync(p, readFileSync(tmp, "utf8"), "utf8")
+      // 回落路径必须清掉临时名：正文已直接写进目标，tmp 不再有用；留着它就是
+      // `<p>.tmp` 永久残留（Gitee 集成用例 CLI 46-1 的确定性红——取件面只认 `*.json`、
+      // 清扫面只扫 `.json` / `.taken`，两者都扫不到它）。
+      try { unlinkSync(tmp) } catch {}
     }
   }
   return tmp

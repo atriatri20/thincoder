@@ -6,8 +6,13 @@
  *   · 单会话（`path=<文件>` ∈ sessions 根 ∧ 库内有行）——`keyword` = 子串（`LIKE`，既有契约不变）
  *   · 跨会话（`path:"all"`）——`keyword` = FTS 词 / 短语（`buildFtsQuery` 单源）；无词元 ⇒ 退化 `LIKE`
  * 两者过滤面同义对齐 JSON 回落路径（role / tool / since-until / limit / direction）；输出恒时间序。
+ * **`seg_ready` 谓词（2026-12-05 卡顿批 #161）**：两张查询面都只认 `sessions.seg_ready = 1` 的会话
+ *  —— sidecar 逐段提交期间 `seg_ready` 保持 0，读侧据此不把「构建中 / 半成品」当命中发出
+ *  （`path=<file>` 会因无行回落槽 JSON）；`src=json` 行只在 `--rebuild` 的完整事务里置 1 ⇒
+ *  过期 `src=json` 行在 `all` 面也不会被发出（需求档 §5「其过期行不得被当作命中发出」）。
  * 本档不持 `node:sqlite`（句柄由调用侧传入）——消费侧仍一律动态 import（装配面纪律同族）。
  */
+import { statSync } from "node:fs"
 import { buildFtsQuery } from "./fts-text.mjs"
 import { DEFAULT_QUERY_LIMIT, MAX_QUERY_LIMIT, capArguments, findSessionByFile } from "./session-index.mjs"
 
@@ -64,11 +69,11 @@ function attachCalls(db, rows) {
   return rows
 }
 
-/** 单会话索引检索（keyword = 子串 `LIKE`——既有契约不变）。返回行数组；**`null` = 库内无此会话**
- *  （调用侧据此回落主存 JSON 路径 + 既有护栏——逐字保留）。 */
+/** 单会话索引检索（keyword = 子串 `LIKE`——既有契约不变）。返回行数组；**`null` = 库内无此会话
+ *  （或行未就绪 `seg_ready = 0`）**——调用侧据此回落主存 JSON 路径 + 既有护栏（逐字保留）。 */
 export function querySessionRows(db, file, { role, keyword, tool, since, until, limit, direction = "newest" } = {}) {
   const session = findSessionByFile(db, file)
-  if (!session) return null
+  if (!session || !session.seg_ready) return null
   const { where, args } = filterClause({ role, like: keyword ? likePattern(keyword) : null, tool, since, until })
   return windowed(
     db,
@@ -79,11 +84,22 @@ export function querySessionRows(db, file, { role, keyword, tool, since, until, 
 }
 
 /** 跨会话检索（`path:"all"`）：`keyword` = FTS 词 / 短语（`buildFtsQuery` 单源）；无 FTS 词元
- *  （纯标点 / 空白）⇒ 退化 `LIKE`（同字面转义）。行携 `file` 回查锚（D-SE47）。 */
+ *  （纯标点 / 空白）⇒ 退化 `LIKE`（同字面转义）。行携 `file` 回查锚（D-SE47）。
+ * **只认已完整覆盖的会话**（`s.seg_ready = 1`）：构建中的半成品会话与未就绪行不出现在结果里。
+ * **过期 `src=json` 行同样排除**（`staleJsonFiles`——源档 size / mtime 与建行时不符）：`seg_ready`
+ * 只表「重建时已覆盖」，不表「源仍新鲜」；需求档 §5「其过期行不得被当作命中发出」。 */
 export function queryAllRows(db, { keyword, role, tool, since, until, limit, direction = "newest" } = {}) {
   const { where, args } = filterClause({ role, like: null, tool, since, until })
   const fts = keyword && FTS_USABLE.test(keyword) ? buildFtsQuery(keyword) : ""
   let select = "SELECT m.rowid AS rowid, m.sid, m.idx, m.ts, m.role, m.name, m.tool_call_id, m.content, s.slot, s.cwd, s.title, s.file FROM messages m JOIN sessions s ON s.id = m.sid"
+  where.unshift("s.seg_ready = 1")
+  // 过期 `src=json` 行不得被当作命中发出（需求档 §5）：seg_ready 只表「重建时已覆盖」，
+  // 不表「源仍新鲜」—— 源档变过的 json 行读作未覆盖（由调用侧 stat 比对）。
+  const stale = staleJsonFiles(db)
+  if (stale.length > 0) {
+    where.unshift(`s.file NOT IN (${stale.map(() => "?").join(",")})`)
+    args.unshift(...stale)
+  }
   if (fts) {
     select += " JOIN messages_fts f ON f.rowid = m.rowid"
     where.unshift("messages_fts MATCH ?")
@@ -93,6 +109,21 @@ export function queryAllRows(db, { keyword, role, tool, since, until, limit, dir
     args.push(likePattern(keyword))
   }
   return windowed(db, select, { where, args }, { direction, limit, order: ALL_CHRONO })
+}
+
+/** 现盘已变（size / mtime 与建行时不符）的 `src=json` 行 file 列表（`all` 面据以排除）。
+ *  只 stat 库内 `src=json` 行（本机 50 条量级）；stat 失败（源消失）也算不新鲜。 */
+function staleJsonFiles(db) {
+  let rows = []
+  try { rows = db.prepare("SELECT file, seg_bytes, seg_mtime FROM sessions WHERE src = 'json'").all() } catch { return [] }
+  const stale = []
+  for (const r of rows) {
+    try {
+      const st = statSync(r.file)
+      if (st.size !== r.seg_bytes || st.mtimeMs !== r.seg_mtime) stale.push(r.file)
+    } catch { stale.push(r.file) } // 源消失 ⇒ 不算新鲜
+  }
+  return stale
 }
 
 /** 声明行读面（`[{name, arguments}]`——`arguments` 上限 300 字符，与存储面同值）。 */

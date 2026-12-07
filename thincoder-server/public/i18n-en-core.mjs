@@ -15,6 +15,7 @@ export const EN_CORE = Object.freeze({
   "msg.user": "You",
   "msg.assistant": "ThinCoder",
   "input.placeholder": "Ask ThinCoder... (Shift+Enter for new line)",
+  "input.pickModel": "Pick a model first — no default model is set yet.",
   "input.busyPlaceholder": "Main session busy — Enter submit is restricted — you can keep typing",
   "input.interruptPlaceholder": "Interrupt — inject a message… (Enter to send, Esc to cancel)",
   "input.slotFull": "Task running — the queue is full (8 messages); wait for them to be processed before submitting again.",

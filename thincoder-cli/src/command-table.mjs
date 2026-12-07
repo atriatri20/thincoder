@@ -16,7 +16,7 @@ import { distillCommand } from "./cli/distill-command.mjs"
 import { chatCommand, tuiCommand, acpCommand } from "./command-interactive.mjs"
 import { teamCommand } from "./cli/team-command.mjs"
 
-// 客户端标识声明（PROVIDER.md §6.17）：本端进程启动期一次——落点 = 每个命令都过的分发点（headless ∥ ACP ∥ distill ∥ embedding 四条模型路径都不经 `tui/startup.mjs`）。
+// 客户端标识声明（PROVIDER.md §8 请求头）：本端进程启动期一次——落点 = 每个命令都过的分发点（headless ∥ ACP ∥ distill ∥ embedding 四条模型路径都不经 `tui/startup.mjs`）。
 const CLI_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
 setClientIdentity({ surface: "cli", version: CLI_VERSION })
 
@@ -154,6 +154,15 @@ export async function runCommandTable(command, args, ctx) {
       }
       const { runSessionGc } = await import("@thincoder/core/session-gc.mjs")
       process.exitCode = await runSessionGc(args)
+      break
+    }
+
+    case "stats": {
+      // GH#35（2026-12-07）：本地 token 用量汇总——数据面 = 各会话清单的 `slots[*].tokens`。
+      // 壳只分发（先例 = `session` ∥ `graph` 双档：判据与读盘全在核里，`stats-command.mjs`）。
+      const { runUsageStats } = await import("@thincoder/core/stats-command.mjs")
+      const code = runUsageStats(args)
+      if (code) exitSoon(code)
       break
     }
 

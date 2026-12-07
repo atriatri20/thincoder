@@ -117,7 +117,7 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
   // 浏览器域名收束（BROWSER-TOOL.md §3.2）：核读点 = `browser/session.mjs` 的 `ctx?.agent?.config?.browser?.allowDomains`
   // ——本端原本不传该段 ⇒ 用户在 config.json 里配的 allowDomains 在 VSC 端恒空（白名单完全失效）。
   let cfgBrowser = { ...DEFAULTS.browser }
-  // 顶层 defaultModel（PROVIDER.md §6.16 M3）：核读点 = `session-lifecycle.mjs` 的 `agent.config?.defaultModel`
+  // 顶层 defaultModel（PROVIDER.md §7 模型选择）：核读点 = `session-lifecycle.mjs` 的 `agent.config?.defaultModel`
   // （会话恢复的模型面）——本端原本不传 ⇒ 该段在 VSC 端恒 undefined。归一规则同核 `loadConfig`。
   let cfgDefaultModel = null
   let rawAgent = null // 盘上 agent 段原文——`loadConfig()` 抛时的回落基底

@@ -15,6 +15,7 @@ import { basename, dirname } from "node:path"
 
 import { fmtItem, truncNote } from "./format.mjs"
 import { docLocation, sameDocDomain } from "./output-annotations.mjs"
+import { isPairedLayerDoc, layerOfRelPath, pairedDocPath } from "./doc-types.mjs"
 import { docPriorityRank, isNonAuthDocPath } from "./target-resolve.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
@@ -52,7 +53,14 @@ function callerPriorityRank(relPath) {
 }
 
 /** 根据已命中的设计/需求档，顺手拉出同主题配对的需求档或设计档（如 design/X.md ↔ requirements/X.md）；1 跳 doc-cites 仅作信息参考，不进入强制 readingPack 也不反超直接归属档。 */
-function expandPairedAuthoritativeDocs(db, seedDocs, byPath, isProc) {
+function expandPairedAuthoritativeDocs(db, seedDocs, byPath, isProc, layerContext = null) {
+  const { layerTable = null, layers = null } = layerContext ?? {}
+  // 源档是需求层 ⇒ 配对出的是设计档（理由文案）；其余（含回落路的 /design/）⇒ 需求档。
+  // 层判定复用 `doc-types.mjs` 的 `layerOfRelPath`（两侧折小写），不在调用侧另写一份不折大小写的比较。
+  const pairReason = (docPath, table) => {
+    if (table && table.length > 0) return layerOfRelPath(docPath, table) === "requirements" ? "同主题设计档" : "同主题需求档"
+    return /\/requirements\//i.test(docPath) ? "同主题设计档" : "同主题需求档"
+  }
   const scored = new Map() // docPath -> { score, reasons: Set, direct: boolean, weak: boolean }
   for (const [p, meta] of seedDocs.entries()) {
     if (isNonAuthDocPath(p, isProc) || !byPath.has(p)) continue
@@ -84,18 +92,13 @@ function expandPairedAuthoritativeDocs(db, seedDocs, byPath, isProc) {
 
   for (const [docPath, meta] of [...scored.entries()]) {
     if (!meta.direct || meta.weak) continue
-    // 1. 同名需求/设计配对（docs/.../design/FOO.md ↔ docs/.../requirements/FOO.md）
-    if (/\/design\//i.test(docPath)) {
-      const reqPeer = docPath.replace(/\/design\//i, "/requirements/")
-      if (byPath.has(reqPeer)) addDirect(reqPeer, scored.has(reqPeer) ? 1.5 : 2.5, "同主题需求档")
-    } else if (/\/requirements\//i.test(docPath)) {
-      const desPeer = docPath.replace(/\/requirements\//i, "/design/")
-      if (byPath.has(desPeer)) addDirect(desPeer, scored.has(desPeer) ? 1.5 : 2.5, "同主题设计档")
-    }
+    // 1. 同名需求/设计配对（有声明层表时按声明根配对；无则逐字回落 `/design/` ↔ `/requirements/` 字面替换）
+    const peer = pairedDocPath(docPath, { layerTable, layers, has: (p) => byPath.has(p) })
+    if (peer) addDirect(peer, scored.has(peer) ? 1.5 : 2.5, pairReason(docPath, layerTable))
     // 2. 1 跳 doc-cites 指向的需求/设计档（仅参考引用，不进强制 readingPack）
     const cited = db.prepare("SELECT dst FROM edges WHERE src = ? AND kind = 'doc-cites' AND state = 'ok'").all(docPath)
     for (const { dst } of cited) {
-      if (/\/(?:requirements|design)\//i.test(dst) && byPath.has(dst)) {
+      if (isPairedLayerDoc(dst, layerTable) && byPath.has(dst)) {
         addCitedOnly(dst, `被 ${basename(docPath)} 引用（参考）`)
       }
     }
@@ -108,7 +111,7 @@ function expandPairedAuthoritativeDocs(db, seedDocs, byPath, isProc) {
       score: meta.score,
       direct: meta.direct,
       weak: meta.weak,
-      rank: docPriorityRank(path),
+      rank: docPriorityRank(path, layerTable),
       reason: [...meta.reasons].slice(0, 2).join("；"),
     }))
     .sort((a, b) => {
@@ -139,7 +142,7 @@ export function standardsDocsOf(byPath, standardsRoots = []) {
   return out
 }
 
-export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, standardsDocs = []) {
+export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, standardsDocs = [], layerContext = null) {
   // 1. 所属需求与设计档（排除批档/过程档与 test/**/*.md 测试追踪矩阵）
   const docSeed = new Map()
   const addDocSeed = (p, score, reason, { isDirectCover = false } = {}) => {
@@ -154,11 +157,17 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, 
     }
   }
   const docEdges = db.prepare(
-    "SELECT src, kind, detail FROM edges WHERE dst = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
+    "SELECT src, kind, detail, line FROM edges WHERE dst = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
   ).all(target.path)
   for (const e of docEdges) {
-    if (e.kind === "doc-covers") addDocSeed(e.src, 4, "直接提及本文件", { isDirectCover: true })
-    else addDocSeed(e.src, 1.5, `引用符号 ${e.detail}`)
+    if (e.kind === "doc-covers") {
+      // 带提及位置：`line` 是文档里点名本档的那一行（`edges.mjs` 建边时写入）。
+      // 回执里其余引用面（被谁引用 / 对应源码与测试）都给位置，这一处不给就等于
+      // 「知道哪份档提到了它、不知道在哪一句」—— 补读者跳不过去。
+      addDocSeed(e.src, 4, e.line ? `直接提及本文件（L${e.line}）` : "直接提及本文件", { isDirectCover: true })
+    } else {
+      addDocSeed(e.src, 1.5, `引用符号 ${e.detail}`)
+    }
   }
 
   // 2. 直接上游调用方（code）与关联测试（test）
@@ -212,7 +221,7 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, 
       meta.weak = true
     }
   }
-  const allDocs = expandPairedAuthoritativeDocs(db, docSeed, byPath, isProc)
+  const allDocs = expandPairedAuthoritativeDocs(db, docSeed, byPath, isProc, layerContext)
   const directDocs = allDocs.filter((d) => d.direct)
   const directDocsAll = directDocs.length
   const citedDocs = allDocs.filter((d) => !d.direct).slice(0, Math.max(0, Math.min(2, 6 - directDocs.length)))
@@ -349,8 +358,8 @@ export function buildCodeContextPack(db, target, byPath, matchedSymbol, isProc, 
   }
 }
 
-export function buildDocContextPack(db, target, byPath, isProc) {
-  const pairedAll = expandPairedAuthoritativeDocs(db, new Map([[target.path, { score: 10, reasons: new Set(["本档"]) }]]), byPath, isProc)
+export function buildDocContextPack(db, target, byPath, isProc, layerContext = null) {
+  const pairedAll = expandPairedAuthoritativeDocs(db, new Map([[target.path, { score: 10, reasons: new Set(["本档"]) }]]), byPath, isProc, layerContext)
     .filter((d) => d.path !== target.path)
   const paired = pairedAll.slice(0, 6)
   const citedByAll = db.prepare("SELECT src, line FROM edges WHERE dst = ? AND kind = 'doc-cites' AND state = 'ok'").all(target.path)
@@ -374,10 +383,10 @@ export function buildDocContextPack(db, target, byPath, isProc) {
   for (const d of paired.filter((x) => x.direct).slice(0, 2)) readingPack.push({ path: d.path, lines: d.lines, role: "doc" })
   for (const c of coveredCode.filter((x) => x.kind === "code").slice(0, 4)) readingPack.push({ path: c.path, lines: c.lines, role: "target" })
 
-  const targetLocation = docLocation(target.path)
-  const hasCrossDomain = pairedAll.some((d) => !sameDocDomain(target.path, d.path))
-  const sameDomain = paired.filter((d) => sameDocDomain(target.path, d.path))
-  const crossDomain = paired.filter((d) => !sameDocDomain(target.path, d.path))
+  const targetLocation = docLocation(target.path, layerContext?.layerTable ?? null)
+  const hasCrossDomain = pairedAll.some((d) => !sameDocDomain(target.path, d.path, layerContext?.layerTable ?? null))
+  const sameDomain = paired.filter((d) => sameDocDomain(target.path, d.path, layerContext?.layerTable ?? null))
+  const crossDomain = paired.filter((d) => !sameDocDomain(target.path, d.path, layerContext?.layerTable ?? null))
   const pairedLines = !hasCrossDomain
     ? paired.map((d) => fmtItem(d, d.reason))
     : [

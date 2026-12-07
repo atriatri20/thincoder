@@ -62,6 +62,14 @@
 
 层的判定跟着**属辖声明**走：一份档先取它的属辖声明（沿祖先链最近的项目 manifest），再按该声明的 `docRoot` 折层。会话项目之外、落在某个声明公共源里的档，用那个仓自己的声明判层，不借会话项目的根。
 
+层信息的消费分两面，两面都跟声明走（2026-12-04 收正）：
+
+- **标识面**：输出行里的 `[<层键>]` 标签、`authority` 标志下的检索保底名额——只读，不改选档。
+- **选档面**：文档根/域（`docLocation`）、分域汇总（`buildDocDistribution`，其排版 `formatDocDistribution` 随前者入参）、同域判断（`sameDocDomain`）、唯一迁移候选（`uniqueMigrationCandidate`）、层级优先级（`docTypeRank`）、需求↔设计配对（`pairedDocPath` / `isPairedLayerDoc`）。这六处原先靠硬编码目录名（`/\/design\//`、`DOC_LAYER_DIRS`），与声明脱钩——改 `docRoot` 的根目录，标签跟着变而选档逻辑不变。现统一按 `docRoot` 声明根判：实现单源 = `doc-graph/doc-types.mjs`，层表由已持有声明的调用方解析后**注入**（纯函数不 import `declaration.mjs`，同 `context-pack.mjs` 的 `standardsDocsOf` 一条闭包纪律）。
+  - **层级优先级的 `modules` 秩**：`docTypeRank` 给 `modules` 与 `design` 同秩（0）。模块档住在 `design` 声明的根之内，是设计面的模块细分，动笔前与所属设计档同列必读首位；且这样两路对齐——回落路的 `/\/design\//` 命中 `docs/core/design/modules/x.md` 时秩也是 0。这条不违反「权威层 = `standards` ∪ `requirements` ∪ `design`，其余层不享受检索注入的保底名额」：那条管的是**标识面**的保底名额（`authority` 标志下的注入名额），`modules` 仍是非权威层、不进保底名额；本处给的是**排序名次**，两者不同面。
+
+两面的退路相同：声明缺席（无 manifest / `docRoot` 全 `null`）时逐字回落原有目录名启发式，零行为变化——“不依赖 `PROJECT-MANIFEST.json` 也能开箱即用”这条契约不变。
+
 层投影与两个导出的接口契约住 `docs/core/design/MANIFEST.md` §2.13，本节不复述签名。
 
 层标识出现在每一处把文档正文交给调用方的地方：

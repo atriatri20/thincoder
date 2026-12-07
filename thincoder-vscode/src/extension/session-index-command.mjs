@@ -23,7 +23,7 @@ export async function runSessionIndexCommand({ dir = sessionsDir(), dbPath = nul
   }
   try {
     clearIndex(db)
-    const r = rebuildAllSessions(db, { dir, now })
+    const r = await rebuildAllSessions(db, { dir, now })
     const s = indexSummary(db, dbPath ? { path: dbPath } : {})
     await api?.window?.showInformationMessage?.(`ThinCoder: session index rebuilt — ${r.sessions} session(s), ${s.messages} messages, ${s.toolCalls} tool calls.`)
     return { ok: true, sessions: r.sessions, messages: s.messages, toolCalls: s.toolCalls, bytes: s.bytes }

@@ -167,7 +167,7 @@ export function normalizeTools(tools) {
  * Gemini: [{ role: "user"|"model", parts: [{ text } | { functionCall } | { functionResponse }] }]
  * system → systemInstruction (top-level in request body)
  *
- * 思考签名（`PROVIDER.md` §6.24）：Gemini 3 起**当前回合内每一步的首个 `functionCall`**必须带
+ * 思考签名（`PROVIDER.md` §10 图像与签名）：Gemini 3 起**当前回合内每一步的首个 `functionCall`**必须带
  * `thoughtSignature`，缺则 400 `Function call … is missing a thought_signature`。签名只存在于
  * Gemini 产出的轮里：换 provider 续跑、会话被截断压缩、或历史由别的模型写成时，手里没有真签名。
  * 这种缺口用官方哨兵 `skip_thought_signature_validator` 补上（文档原文：there is no other way to
@@ -344,7 +344,7 @@ export async function chat(provider, { messages, tools, onToken, onReasoning, on
   const response = await requestWithRetry(
     () => proxyFetch(url, {
       method: "POST",
-      headers: { ...withUserAgent(provider.headers), "Content-Type": "application/json" }, // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §6.17）；内置头在后故同名胜出
+       headers: { ...withUserAgent(provider.headers), "Content-Type": "application/json" }, // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §8 请求头）；内置头在后故同名胜出
       body: JSON.stringify(body),
       // 2026-09-01：同 core.mjs——绝对墙钟废除；响应头阶段 fetchTimeoutMs（600s 默认），body 阶段读侧 idle 管
       signal,

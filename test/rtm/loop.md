@@ -228,3 +228,13 @@ escalate 面合入点无角色门，但同样要真子代理回合，本例未�
 | 73-2 | 真 `applySession` 装回一段旧存档（正文轮与工具轮都不带键），再 `runAgent` 发下一句 | 这一轮跑完、用户读到答复；端点拒绝记录为空；请求体里每条 assistant 都带键 | 红侧：请求副本不补键时，恢复出的缺键轮会让端点回 400 | `test/integration/deepseek-echo-full-history.test.mjs` |
 | 73-3 | 被摘要中段含一条缺键正文轮时，走真实 `buildCompressMessages` 构造压缩请求并真实 `chat` 发出 | 端点拒绝记录为空；压缩请求体里每条 assistant 都带键 | 红侧：缺键时端点回 400 | `test/integration/deepseek-echo-full-history.test.mjs` |
 | 73-4 | 用蒸馏调用点的实参形状（`{ ...provider, thinking: null }` 算模式、`extras.tools` 定声明面）构造并发出同形请求 | 端点拒绝记录为空；同形请求体里每条 assistant 都带键 | 本用例只覆盖蒸馏的实参形状与请求面，不驱动 `summarizeRunExplorations` 的整条替换流程；后者属集成外的调用点接线，由代码阅读与真机 trace 复核覆盖 | `test/integration/deepseek-echo-full-history.test.mjs` |
+
+## CLI 75. 工程模式主代理派子代理恒异步：装配面固定 `async:true`，撞帽走父侧检查点
+
+> 目的：工程模式 depth-0 主代理派 `eng-designer` / `eng-coder` 时，`subagent.async` 由装配面固定为 `true`——工程子代理恒异步，撞帽走父侧检查点（父收到上行 `ask` 才能裁决续轮）；同步族撞帽按用户卡，父收不到上行。旧行为：`async` 必填后不给缺省（`ad5b1d93`），中文 persona 从未记载该契约，模型可能补 `false` 走同步。
+> 节注：需求回指 = `docs/core/requirements/AGENT-LOOP.md` §2.2（depth-0 spawn 必须显式异步）∥ `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-DELEGATION.md` ②⑦；设计回指 = `docs/core/design/AGENT-LOOP-SUBAGENT.md` §2.1（工程模式 depth-0 例外）与 `TURN-CAP-CONTINUE.md` §2；机制单源 = `thincoder-core/agent/family-tools.mjs` 的 `filteredSubagent`；进入口 = 装配 depth-0 工具面后直接调该工具 `execute`。
+
+| 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
+|---|---|---|---|---|
+| 75-1 | 装配 `assembleFamilyTools({ depth: 0, engineering: true })`，取其中 `subagent` 工具，替换底层 `subagentTool.execute` 捕获实参，分别以「不传 async」与「async:false」调该工具 `execute` | 底层两次都收到 `async:true`（固定值覆盖调用方传值） | 只覆盖装配面固定行为，不驱动真子代理飞行；真飞行由 49-1/49-3 覆盖 | `test/integration/eng-dispatch-async.test.mjs` |
+| 75-2 | 装配 `assembleFamilyTools({ depth: 0, engineering: false })`，同法以 `async:false` 与「不传」调该工具 `execute` | 底层依次收到 `false` 与 `undefined`（普通模式不代填，原样透传） | 同上 | `test/integration/eng-dispatch-async.test.mjs` |

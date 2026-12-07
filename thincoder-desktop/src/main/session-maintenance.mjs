@@ -82,7 +82,7 @@ export async function runSessionIndexMaintenance({ dir = sessionsDir(), dbPath =
     db = index.openSessionIndex(dbPath ? { path: dbPath } : {})
     if (!db) return indexFailure("index unavailable — the derived index could not be opened (disk / permissions)")
     index.clearIndex(db)
-    const rebuilt = pass.rebuildAllSessions(db, { dir, now })
+    const rebuilt = await pass.rebuildAllSessions(db, { dir, now })
     const summary = index.indexSummary(db, dbPath ? { path: dbPath } : {})
     return { ok: true, sessions: rebuilt.sessions, changed: rebuilt.changed, messages: summary.messages, toolCalls: summary.toolCalls, bytes: summary.bytes }
   } catch (error) {

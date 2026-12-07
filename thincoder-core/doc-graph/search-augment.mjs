@@ -18,7 +18,8 @@ import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep, win32 } from "node:path"
 
 import { buildCodeContextPack, buildDocContextPack, standardsDocsOf } from "./context-pack.mjs"
-import { loadProjectDeclaration } from "../declaration.mjs"
+import { loadProjectDeclaration, docLayers } from "../declaration.mjs"
+import { layerTableOf, pairedDocPath } from "./doc-types.mjs"
 import { fileInboundWithRefs } from "./dir-signals.mjs"
 import { processDocPredicate } from "./process-docs.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./roots.mjs"
@@ -36,17 +37,19 @@ const REFS_SHOW = 3
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
 const absPath = (p, base) => resolve(isAbsolute(String(p)) ? String(p) : resolve(base, String(p)))
 
-/** `root` 项目的标准层档（`docRoot.standards` 声明根之下、已入图者），供 `context-pack` 纳入必读。
+/** `root` 项目的声明投影：标准层档（供 `context-pack` 纳入必读）+ 层上下文（选档面按声明判）。
  *  `declaration.mjs` 静态引本档已在 `node:sqlite` 闭包内（本档静态引 `store.mjs`），故可静态引；
- *  取不到声明 / 未声明 standards / 读失败 ⇒ `[]`（很多仓没有这一层，静默即可）。 */
-function standardsDocsForRoot(root, byPath) {
+ *  取不到声明 / 未声明 / 读失败 ⇒ `{ standardsDocs: [], layerContext: null }`（下游回落）。 */
+function declarationProbe(root, byPath) {
   try {
     const decl = loadProjectDeclaration(root)
     const roots = decl?.docRoot?.standards
-    if (!Array.isArray(roots) || roots.length === 0) return []
-    return standardsDocsOf(byPath, roots)
+    const standardsDocs = Array.isArray(roots) && roots.length > 0 ? standardsDocsOf(byPath, roots) : []
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return { standardsDocs, layerContext: layerTable ? { layerTable, layers } : null }
   } catch {
-    return []
+    return { standardsDocs: [], layerContext: null }
   }
 }
 /** 文件身份不等于大小写不敏感的查询词：仅 Windows 默认折叠大小写。 */
@@ -198,7 +201,7 @@ function addPackCandidates(pack, add, anchor) {
   }
 }
 
-function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null, standardsDocs = []) {
+function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null, standardsDocs = [], layerContext = null) {
   // 与 repo_graph(context) 同一边界：多候选需要调用方精化，不能把排序前几名冒充相关知识。
   if (resolved.kind === "ambiguous") return
   if (resolved.kind !== "file" || !resolved.file) return
@@ -208,8 +211,8 @@ function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null
   if (expanded.has(file.path)) return
   expanded.add(file.path)
   const pack = file.kind === "doc"
-    ? buildDocContextPack(db, file, resolved.byPath, isProc)
-    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc, standardsDocs)
+    ? buildDocContextPack(db, file, resolved.byPath, isProc, layerContext)
+    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc, standardsDocs, layerContext)
   addPackCandidates(pack, add, anchor)
 }
 
@@ -243,7 +246,7 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
       rootHits.push(abs)
     }
     const byPath = new Map(db.prepare("SELECT path, kind, lines FROM files").all().map((f) => [f.path, f]))
-    const standardsDocs = standardsDocsForRoot(root, byPath)
+    const { standardsDocs, layerContext } = declarationProbe(root, byPath)
     const directRecs = new Map()
     // 完整展开仍只走前三个命中档；直接权威文档、配对档与直接测试则覆盖全部命中档，且不按文档跨档去重。
     for (const abs of rootHits) {
@@ -263,9 +266,9 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
       ).all(rel)
       for (const { src } of docEdges) {
         addDirect(src, 0, "需求/设计", "直接归属")
-        const peer = /\/design\//i.test(src)
-          ? src.replace(/\/design\//i, "/requirements/")
-          : /\/requirements\//i.test(src) ? src.replace(/\/requirements\//i, "/design/") : null
+        // 与 context-pack 的 `pairedDocPath` 同路：有层表按声明根配对，无层表（未声明 / 读失败）逐字回落
+        // `/design/` ↔ `/requirements/` 字面替换——两处语义一致，都是「声明优先、缺席回落」，不是两条判据。
+        const peer = pairedDocPath(src, { layerTable: layerContext?.layerTable ?? null, layers: layerContext?.layers ?? null, has: (p) => byPath.has(p) })
         if (peer) addDirect(peer, 0, "需求/设计", "同主题配对")
       }
       const testEdges = db.prepare(
@@ -279,12 +282,12 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
     }
     for (const abs of rootHits.slice(0, MAX_ANCHORS_PER_ROOT)) {
       const rel = slash(relative(root, abs))
-      const resolved = resolveTargetInDb(db, rel, isProc)
-      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs), standardsDocs)
+      const resolved = resolveTargetInDb(db, rel, isProc, { layerTable: layerContext?.layerTable ?? null })
+      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs), standardsDocs, layerContext)
     }
     for (const term of terms) {
-      const resolved = resolveTargetInDb(db, term, isProc)
-      expandResolved(db, resolved, term, add, expanded, isProc, null, standardsDocs)
+      const resolved = resolveTargetInDb(db, term, isProc, { layerTable: layerContext?.layerTable ?? null })
+      expandResolved(db, resolved, term, add, expanded, isProc, null, standardsDocs, layerContext)
     }
     const rowNotes = new Map()
     const docAnchors = []

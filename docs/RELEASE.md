@@ -59,7 +59,7 @@
 2. **待发号 = 当月已发最高号 + 1**；发布前查当月双源最高 + 当前月（期望号 = `0.<当月>.<月内序号>`；各端包清单的版本号 ≠ 期望号 → 先纠正）。
 3. **月切换硬规则**：新月份第一次发布 = `0.<当月>.1`（月内计数每月重置，CalVer 语义）。
 4. **缺口 / 越月号不补**：已发缺口不补发；越月预占号作废，其内容归入实际发布月；后续发布不得制造新缺口。
-5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）· **渲染核（`@thincoder/render-core`）**各自独立计数，互不挤占。渲染核同制同规则、**随发布轮抬版，不固定 `0.1.0`**：它不入 npm 发布序列（§5.5），号源 = 源树 `thincoder-render-core/package.json`。
+5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）· **渲染核（`@thincoder/render-core`）**各自独立计数，互不挤占。渲染核同制同规则、**随发布轮抬版，不固定 `0.1.0`**：它不入 npm 发布序列（§5.5），号源 = 源树 `thincoder-render-core/package.json`。**生效边界**：本规则自下一发布轮起执行——本轮已发产物内嵌的仍是抬版前的号，不追溯。
 6. **号是否被占用，查发版目的地，不查 git**：判据 = npm registry 的版本表（`npm view <包名> versions --json`）与插件市场的版本表（`npx @vscode/vsce show <扩展> --json`）——版本表里没有该号 ⇒ 可发。**git tag 不作判据**：tag 是发版点标记，与「这个号能不能发」无关；仓里某个历史 `v0.11.1` 存在，不表示 11 月不能发 `0.11.1`。
 
 > **tag 重名 ≠ 号被占用**：git ref 必须唯一，同号只由首发单元使用裸 tag，其他单元不另打同号 tag；规则见 §5.5，版本号本身不受影响。
@@ -194,7 +194,7 @@ npm publish --access public    # scoped 包默认 private——首发必须显�
 - `npm stage list` 可能为空（无可操作的 stage-id）；
 - 重发回 `E409 Cannot publish over previously staged version`。
 
-**上线复核**：按间隔重探 `npm view <包> version` 直到 = 本次号（§5.0 P4 ④ 的下游发布前置守卫即此判据）；随后 `node scripts/check-pack.mjs <包> --registry <本次号>` 复验 registry 面与源树的内容面相等。
+**上线复核**：按间隔重探 `npm view <包> version` 直到 = 本次号（§5.0 P4 ④ 的下游发布前置守卫即此判据）；随后 `node scripts/check-pack.mjs <包> --registry <本次号>` 复验 registry 面与源树的内容面相等。**远超上一轮实测时长仍未上线 ⇒ 停下上报**（不重发 ∥ 不抬号 ∥ 不自改发布物）。
 
 **发布窗两条纪律**：
 
@@ -214,7 +214,7 @@ node test/run.mjs                      # 在 thincoder 仓根跑；摘要行 fai
 **第 2 步 · 发布**：
 
 ```bash
-npm publish                    # prepublishOnly 自动跑 release:check（lint → 测试 → 集成测试集）
+npm publish                    # prepublishOnly 自动跑 release:check（⓪ 核版本预检 → lint → 集成测试集）
 ```
 
 **门禁链细节**（`scripts/release-check.mjs`）：两步 = lint（`thincoder-cli/scripts/check-syntax.mjs`）→ 集成测试（仓根 `test/run.mjs`——仓内一处收集；单元测试档不进任何门）；输出只打摘要行，失败时自动提取失败详情（每块 ≤24 行、最多 12 块；无汇总段回退输出尾 40 行）。

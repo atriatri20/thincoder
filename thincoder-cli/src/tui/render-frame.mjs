@@ -43,7 +43,7 @@ export function renderHeader(agent, cols) {
   // 2026-09-02 Q1（SESSION.md §2 槽 JSON 与恢复）：provider 可为 null（无效 provider 被清空后用户 Esc 取消重选）
   // —— 可选链守卫，头部显示 "no provider" 占位
   const model = agent.provider?.model ?? "no provider"
-  // providerSpec（PROVIDER.md §15）：模型信息显示跟随 provider 级 context 覆盖（D-C5）；
+  // providerSpec（PROVIDER.md §6 窗口解析链：五层）：模型信息显示跟随 provider 级 context 覆盖（D-C5）；
   // provider 为 null 时返回默认 spec 且不产生 "no provider" 查表警告（specForModel("") 空串不告警）
   const spec = providerSpec(agent.provider, agent.config)
   const thinkOnValue = spec.thinkEnabledValue ?? "enabled"
@@ -55,7 +55,11 @@ export function renderHeader(agent, cols) {
   // （`thinkOffShape`）——thinkAlwaysOn 族 / effort 族携残留标记不再误报 `think: off`
   // （旧形裸判 `type === "disabled"`，与「有效 off 路径」无判据关系——MODEL-SPECS.md §16.4）。
   const offShape = thinkOffPath(spec) ? thinkOffShape(spec) : null
-  const thinkBadge = offShape !== null && t?.type === offShape.type ? "│ think: off"
+  // off 徽标 = 「可宣称关闭」∧「现形 = 该族 off 取形」。`null` 形族（effort 族与
+  // `thinkOffVia: "enableThinking"` 族）的取形就是 `null`，判据不能写成 `offShape !== null` ——
+  // 那样两类 `null` 形族永远显示不出 `think: off`，`/think off` 后徽标会变成空白。
+  const isThinkOff = thinkOffPath(spec) && (offShape === null ? t === null : t?.type === offShape.type)
+  const thinkBadge = isThinkOff ? "│ think: off"
     : effort ? `│ think: ${effort}`
     : t?.type === thinkOnValue ? "│ think: on" : ""
   return `${ansi.bold}${C.tool} ThinCoder ${ansi.reset}${ansi.dim}${THINCODER_VERSION} │ ${sliceByWidth(model, 30)}${thinkBadge ? " " + thinkBadge : ""} │ ${sliceByWidth(basename(agent.cwd), Math.max(10, cols - 60))}${ansi.reset}`

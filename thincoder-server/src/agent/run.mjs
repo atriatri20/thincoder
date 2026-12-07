@@ -20,7 +20,7 @@ export const TRIMMED_FACES = Object.freeze(["tty", "memory", "ledger", "subagent
 /** 核装载（KD-SV-78）：动载 `@thincoder/core` provider 客户端（`chat(provider, { messages, tools })`）。
  *  部署前提 = `@thincoder/core` 依赖声明（`package.json`——钉版本）；本仓开发面经注入口替身零依赖。
  *
- *  客户端标识声明（PROVIDER.md §6.17）：声明跟核装载点走——核装载成功后才可声明（无核 ⇒ 无 chat ⇒
+ *  客户端标识声明（PROVIDER.md §8 请求头）：声明跟核装载点走——核装载成功后才可声明（无核 ⇒ 无 chat ⇒
  *  无出站请求）；本档顶层零 `@thincoder/core` 静态 import（静态式会让无核的检出树启动即崩，
  *  破坏「缺核各面退中性」）。`importCore` = 测试注入缝（同「注入口替身」口径）。 */
 export async function loadCoreChat({ importCore = (specifier) => import(specifier) } = {}) {

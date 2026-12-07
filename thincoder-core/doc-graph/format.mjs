@@ -63,6 +63,11 @@ export function graphMissingRows(graphMissing) {
   const fmt = (arr) => arr.map((item) => `${item.path}${item.lines ? ` (${item.lines}行)` : ""}`).join("、")
   const rows = []
   if (graphMissing.missingDocs?.length) rows.push(`  - 所属需求/设计：${fmt(graphMissing.missingDocs)}`)
+  // P1-5 输出诚实性：配额截掉的已登记必读档必须报数。这一行**不能**躲在 `missingDocs?.length`
+  // 分支里 —— `filterGraphMissing` 也许把文档全滤光（都已提醒过两次），那时截断份数仍应说得出来。
+  if (graphMissing.pinnedTruncated > 0) {
+    rows.push(`  - （另有 ${graphMissing.pinnedTruncated} 份 \`repo_graph(context)\` 登记的必读档因配额未列出；先读上面的，再按需重查）`)
+  }
   if (graphMissing.missingTargets?.length) rows.push(`  - 目标源码：${fmt(graphMissing.missingTargets)}`)
   if (graphMissing.missingCallers?.length) rows.push(`  - 上游调用方：${fmt(graphMissing.missingCallers)}`)
   if (graphMissing.missingSiblings?.length) rows.push(`  - 同级编排模块：${fmt(graphMissing.missingSiblings)}`)

@@ -16,6 +16,7 @@ import { execFileSync, spawn } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { configDir } from "../config-io.mjs"
+import { resolvePowerShellHost, POWERSHELL_FALLBACK } from "../ps-host.mjs"
 
 /** 平台候选表（edge 先于 chrome——walkthrough 实证表）。 */
 export const CANDIDATES = {
@@ -93,7 +94,7 @@ function defaultPidAlive(pid) {
 export function listProfileProcs(platform = process.platform) {
   try {
     if (platform === "win32") {
-      const out = execFileSync("powershell.exe",
+      const out = execFileSync(resolvePowerShellHost({ platform }) ?? POWERSHELL_FALLBACK,
         ["-NoProfile", "-NonInteractive", "-Command",
           "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
         { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"] })

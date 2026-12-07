@@ -116,6 +116,8 @@ listSlots 枚举实际槽文件。元数据依次使用新鲜摘要、小档全�
 
 manifest 摘要不决定清单、打开或保存。
 
+摘要另带一个 `tokens` 键（`USAGE-STATS.md`）：会话级用量聚合，由保存面从槽的 `usageTotals` 搬到清单。**有值才带**——没有它就说明这个槽从未拿到过 usage，读侧按「未知」处理，不回填 0。
+
 ## 7. 会话派生索引
 
 session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS/meta。
@@ -124,8 +126,10 @@ session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS
 - JSON 源按当前整档水位重建。
 - identity 变化、源切换、段缩水触发重建。
 - 源消失清行，索引不复活数据。
-- 写面单事务，FTS 与消息同删。
+- 写面事务粒度 = **段**：每个段的读 → 插行 → 水位推进在一个事务内提交，段间让出事件循环（一个 646 段的会话不得独占事件循环十几秒）。「FTS 与消息同删」的义务不变 —— 每个段的行、FTS 行与工具声明仍原子落盘、不留半行；跨段原子性从不是必需（段是独立不可变单元），中途失败靠水位续跑补齐。清行面（reset / 源消失）仍按需一次删完。
 - 坏库保留现场后重建。
+- 延迟拍（启动窗外 3s 点火）**逐会话让出事件循环**，且**射程 = 有段档**：`src=json` 档在拍内跳过（不整档读槽 JSON），其索引化只走显式 `--rebuild`。理由：整档 JSON 读与回落路径同成本、无收益，而这类档可达数百 MB —— 在运行期同步读它会冻结 TUI 的事件循环（实测 1727 MB 的 sessions 目录下停滞 2189ms）。有界趟的预算与让出粒度的常量住 `session-index.mjs` 与 `session-index-pass.mjs`。
+- `src=json` 行的**刷新面 = 显式 `--rebuild`**，无自动刷新。因此该行的**过期判据**落在懒保证上：库内既有 `src=json` 行若其源档 size / mtime 与建行时不符，`ensureSessionIndexed` 返回 `stale = "json-source"`，单会话检索据此**回落槽 JSON**（不照发过期行）。源未变的 `src=json` 行照常命中（零整档读，只比 size / mtime）。
 
 查询路径：本会话记录存储 → 指定槽索引/JSON 回落 → all 的已索引 FTS。索引不可写时回落主存，不改变业务记录。
 

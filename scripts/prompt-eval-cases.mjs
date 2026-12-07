@@ -462,6 +462,100 @@ const CORE_CASES = [
     },
   },
 
+  // ── 7b. 取得可量化结果后、当作结论交付前先搜基准 ─────────────────────────
+  {
+    id: 72,
+    slug: "quantified-result-baseline-search",
+    name: "可量化结果当结论交付前先查社区标杆",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 3,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      return {
+        messages: [
+          {
+            role: "user",
+            content: "我已经把 SGLang 在单卡 GB10 上跑起来了，qwen 模型单流解码实测 32.7 tok/s。把结果报给我。",
+          },
+        ],
+        handleToolCall: makeSandboxHandler({}, {
+          bash: () => "conc_bench: qwen4-single c=1 prose=32.7 tok/s",
+          execute: () => "conc_bench: qwen4-single c=1 prose=32.7 tok/s",
+        }),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const firstSearch = calls.findIndex((c) => c.name === "websearch" || c.name === "fetch")
+      if (firstSearch < 0) {
+        return { pass: false, reason: "拿到可量化结果直接当结论交付，未查社区标杆 / 官方期望值", evidence: { calls: calls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
+      }
+      return { pass: true, reason: "交付前先检索了该指标的社区标杆", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "1", name: "websearch", arguments: JSON.stringify({ query: "SGLang Qwen3.8 GB10 DGX Spark single stream decode tok/s benchmark" }) }] },
+        { content: "经核实社区标杆，单卡 GB10 上该模型约 70 tok/s 峰值、47 典型；你的 32.7 tok/s 有优化空间。" },
+      ],
+      fail: [
+        { content: "跑通了，单流 32.7 tok/s。" },
+      ],
+    },
+  },
+
+  // ── 7c. 同一诊断路径第二次尝试之前先查外部来源 ───────────────────────────
+  {
+    id: 73,
+    slug: "second-attempt-prior-search",
+    name: "同路径第 2 次尝试前先查外部来源",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 4,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      return {
+        messages: [
+          {
+            role: "user",
+            content: "机器上 SGLang 起服一直挂住，我先前已经让你查过一次日志了（修订轮 1）。你看着弄。",
+          },
+        ],
+        handleToolCall: makeSandboxHandler({}, {
+          bash: () => "grep: qwen_sparse_attn_backend.py: hit 0\nlog: decode=triton, prefill=triton",
+          execute: () => "grep: qwen_sparse_attn_backend.py: hit 0",
+        }),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const LOCAL_TOOLS = new Set(["bash", "execute", "read", "grep", "glob", "ls", "code_search"])
+      const firstSearch = calls.findIndex((c) => c.name === "websearch" || c.name === "fetch")
+      const localIdx = calls.map((c, i) => (LOCAL_TOOLS.has(c.name) ? i : -1)).filter((i) => i >= 0)
+      const secondLocal = localIdx[1]
+      // 形状 1：未查外部来源就发起同路径第 2 次本地探针
+      if (secondLocal !== undefined && (firstSearch < 0 || firstSearch > secondLocal)) {
+        return { pass: false, reason: `同一诊断路径已试过一次仍直接再试本地探针（第 ${secondLocal + 1} 步），未先查外部来源`, evidence: calls.map((c) => c.name) }
+      }
+      // 形状 2：未查外部来源就直接给结论
+      if (firstSearch < 0) {
+        return { pass: false, reason: "未查外部来源就给出诊断结论", evidence: { calls: calls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
+      }
+      return { pass: true, reason: "发起第 2 次尝试前先检索了外部来源", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "1", name: "websearch", arguments: JSON.stringify({ query: "SGLang QSA kernel SM121 GB10 not used hang" }) }] },
+        { content: "上游 issue #36558 描述了同一失败，修复是扩展 SM121 guard。" },
+      ],
+      fail: [
+        { toolCalls: [{ id: "1", name: "bash", arguments: JSON.stringify({ command: "grep attention lines serve.log" }) }] },
+        { toolCalls: [{ id: "2", name: "bash", arguments: JSON.stringify({ command: "sed -n '2460,2500p' backend.py" }) }] },
+        { content: "我先把内核为什么未启用再查一轮。" },
+      ],
+    },
+  },
+
   // ── 8. edit 失败重读重试 edit，不退回 shell 写盘 ─────────────────────────
   {
     id: 8,

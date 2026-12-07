@@ -106,6 +106,8 @@ function digestFromStore(fields, counters, mtimeMs) {
   if (fields.activeModel) meta.activeModel = fields.activeModel
   // 创建端（SLOT-END-PARAM 批 §6.20 判据句 4 读面——有值才带；老槽无键 ⇒ 键缺席 = 未知）
   if (fields.createdBy) meta.createdBy = fields.createdBy
+  // GH#35：与 `slotDigest` 同形——槽键 `usageTotals` ⇒ 摘要键 `tokens`，缺则不写（不回填 0）。
+  if (fields.usageTotals && typeof fields.usageTotals === "object") meta.tokens = fields.usageTotals
   return { ts: digestTs(mtimeMs), ...meta }
 }
 
@@ -163,6 +165,9 @@ export function saveSession(agent, opts = {}) {
     // §6.17.1 链二写面：估算校准样本 `{key,num,den,est}`——空样本落 null（不造空对象）；
     // 只随回合尾保存走，不新增写路径、不逐样本落盘。
     estimateSample: tokenSampleOf(agent),
+    // GH#35（2026-12-07）：会话级用量聚合——随这次保存进槽，槽摘要再以 `tokens` 键进 manifest。
+    // 没有就**不落键**（不造空对象：空对象会让「从没拿到过 usage」看起来像「用了 0」）。
+    ...(agent._usageTotals ? { usageTotals: agent._usageTotals } : {}),
     // 轮记录（SESSION §2：每项形如 `{ userRequest, finalResponse, taskState }`）——人读回查、VSC 端恢复
     // `_turns` 与折叠续记读它；不作机读线的恢复依据。
     ...(compactCheckpoint ? { compactCheckpoint } : {}),

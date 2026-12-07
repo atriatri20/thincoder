@@ -19,7 +19,8 @@ import { _cwd } from "./panel-messages.mjs"
 import { loadRaw } from "@thincoder/core/config-io.mjs"
 
 export function providerStatus(panel) {
-  return settingsProviderStatus()
+  // 2026-12-07 三端一致批：喂**会话槽**（`agentSettingsSession(panel)` —— 本档持有该访问器）
+  return settingsProviderStatus(agentSettingsSession(panel))
 }
 
 export async function saveProviderKey(panel, name, key) {
@@ -76,7 +77,9 @@ export function engineeringOn(panel) {
 }
 
 export function pushStatus(panel) {
-  settingsPushStatus(panel._panel)
+  // 2026-12-07 三端一致批：喂**会话槽**（`agentSettingsSession(panel)` —— 本档持有该访问器）
+  // ⇒ 载荷 `providerState.sessionUsable` 含本会话选定（用户选定模型后横幅退场）。
+  settingsPushStatus(panel._panel, agentSettingsSession(panel))
 }
 
 /** Settings snapshot push WITHOUT the provider-model network probe (fullStatus).
@@ -91,7 +94,7 @@ export async function pushSettingsLight(panel) {
   // (the webview nulls the shell value when current is missing).
   // F-W18（`SETTINGS.md` §2.11）：shell 候选面探测 = 异步（`await`，不阻塞宿主事件循环）——
   // **相对序零改**：agentSettings 仍居末位（打开等待器唯一触发拍——W8-1 序契约）。
-  settingsPushStatus(panel._panel)
+  settingsPushStatus(panel._panel, agentSettingsSession(panel)) // 2026-12-07 三端一致批：喂会话槽
   panel._panel?.webview.postMessage({ type: "proxySettings", settings: proxySettings() })
   panel._panel?.webview.postMessage({ type: "websearchSettings", settings: websearchSettings() })
   panel._panel?.webview.postMessage({ type: "shellCandidates", candidates: await shellCandidates(), current: loadRaw().shell ?? null })
@@ -101,7 +104,7 @@ export async function pushSettingsLight(panel) {
 }
 
 export async function pushSettings(panel) {
-  fullStatus(panel._panel)
+  fullStatus(panel._panel, undefined, undefined, null, agentSettingsSession(panel)) // 2026-12-07 三端一致批：喂会话槽
   // F-W18（§2.11）：候选面就绪后再发快照族（异步探测——不阻塞事件循环；相对序零改）。
   const candidates = await shellCandidates()
   panel._panel?.webview.postMessage({ type: "agentSettings", settings: agentSettings(panel._agentSettingsSession()) })

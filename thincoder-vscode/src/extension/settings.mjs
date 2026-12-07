@@ -12,6 +12,9 @@ import {
 import { loadRaw, resolveProviders, addProviderEntry, removeProviderEntry, conflictError, CONFIG_CONFLICT_HINT } from "@thincoder/core/config-io.mjs"
 import { probeTargetOf } from "@thincoder/core/provider-flows.mjs"
 import { DEFAULTS, loadConfig, normalizeProxy } from "@thincoder/core/config.mjs"
+// 会话级 provider 态投影（2026-12-07 三端一致批）：判据单源 = 核 `model-ref.mjs` 的 `sessionProviderState`
+// ——本端出产点（`providerStatus`）喂会话槽，与桌面 `providerStateOf(config, slot)` 同源同形。
+import { sessionProviderState } from "@thincoder/core/model-ref.mjs"
 // 档位上下文上限的逐键归一（CONTEXT-COMPACTION.md §2.1）：手写部分表（只落 tiny 一档）时，读面必须交回三键齐全的整表——
 // 不归一的话，快照里 `normal` / `engineering` 是 undefined，面板只能靠视图层的 `?? 512` 掩过去。
 import { resolveContextCaps } from "@thincoder/core/window-policy.mjs"
@@ -87,14 +90,14 @@ export { shellCandidates, _setShellDetectForTest } from "@thincoder/core/shell-c
  * 渠道/首渠道回退。`available:false` = M9 配置阶段探针判定该渠道不可用（unavailableReason
  * = 失败消息本体逐字长句；UI 行内标 `不可用`）。
  * `providerState`（#841——无效渠道态逻辑归一）：核统一解析三态（`ok` ∥ `fallback` ∥ `invalid`
- * + invalid 类合成式——单源 = `docs/core/design/PROVIDER.md` §6.22）——`loadConfig()` 三键直读
- * 成载荷 `{ state, channel, model, reason, invalidReason }`（形 = `docs/vsc/design/WEBVIEW.md`
- * §4.8）；配置不可读 ⇒ null（消费面按 invalid 类兜底）。
+ * + invalid 类合成式——单源 = `docs/core/design/PROVIDER.md` §7）——`loadConfig()` 三键直读
+ * 成载荷 `{ state, channel, model, reason, invalidReason }`（形 = `docs/vsc/design/WEBVIEW-PROTOCOL.md`
+ * §1.1）；配置不可读 ⇒ null（消费面按 invalid 类兜底）。
  * Providers are dynamic (config.json providers[]), so labels travel with the payload.
  * **2026-12-03**：`modelContext` ∥ `modelContextText` ∥ `context` 三键随 `modelContext` 撤出 provider 条目退场
  * （用户裁定——模型窗口声明住设置层顶层 `config.modelContext`；旧键 `providers[].modelContext` 只停读）。
  */
-export function providerStatus() {
+export function providerStatus(session = null) {
   const providers = readProviders()
   let activeProvider = ""
   try { ({ activeProvider } = resolveProviders()) } catch { /* config unreadable */ }
@@ -103,7 +106,7 @@ export function providerStatus() {
   for (const name of providerNames()) {
     const configured = isProviderConfigured(name)
     const entry = providers[name] || {}
-    // B1（隐藏判据单源 = `docs/core/design/TEAM.md` §2.4 ∥ `PROVIDER.md` §6.25）：派生条目
+    // B1（隐藏判据单源 = `docs/core/design/TEAM.md` §2.4 ∥ `PROVIDER.md` §7 模型选择）：派生条目
     // 无 key ⇒ 从 provider 列表/模型候选面隐藏（四消费面各一处——本端 = 本处）；登录态
     // （有 key）照常在场（key 掩码显示）；手工条目（非 derived）零涉。
     if (entry.derived === true && !configured) continue
@@ -118,7 +121,7 @@ export function providerStatus() {
       grounding: entry.grounding === true,
       format: typeof entry.format === "string" ? entry.format : null,
       ...(admission ? { available: admission.ok === true } : {}),
-      // F-W19（`SETTINGS.md` §2.12 / `PROVIDER.md` §6.16 M8/M9 补）：失败分类随行下发——
+      // F-W19（`SETTINGS.md` §2.12 / `PROVIDER.md` §5 规格 补）：失败分类随行下发——
       // `hostBusy` = 宿主忙证据（非渠道故障——展示面分档 `宿主繁忙`，不渲渠道故障 hint）；
       // `timeout` / `malformed` = 渠道故障（展示面 `不可用` + hint 逐字长句）。
       ...(admission && admission.ok === false ? { unavailableReason: admission.reason, failure: admission.failure } : {}),
@@ -134,19 +137,23 @@ export function providerStatus() {
   const custom = providers.custom && typeof providers.custom === "object" && !Array.isArray(providers.custom)
     ? { baseURL: providers.custom.baseURL || "", hasKey: isProviderConfigured("custom") }
     : null
-  // #841：provider 态载荷（三态 + invalid 类合成式——单源 = `docs/core/design/PROVIDER.md` §6.22）：
+  // #841：provider 态载荷（三态 + invalid 类合成式——单源 = `docs/core/design/PROVIDER.md` §7）：
   // 核 `loadConfig()` 三键直读（providerState ∥ providerStateReason ∥ providerInvalidReason）
   // + 入选渠道面（name/model）；配置不可读 ⇒ null。
+  // 2026-12-07 三端一致批：改调核 `sessionProviderState`（判据单源）并喂**会话槽**（`session` 入参 =
+  // `{ cwd, slot }`，同 `agentSettingsSession`）⇒ 载荷多一 `sessionUsable` 键——用户选定模型即真，
+  // 横幅据此判退场（config 级 `state` 仍 `fallback`）。槽缺 ∥ 读失败 ⇒ 纯 config 级（负向降级）。
   let providerState = null
   try {
     const cfg = loadConfig()
-    providerState = {
-      state: cfg.providerState,
-      channel: cfg.provider?.name ?? null,
-      model: cfg.provider?.model ?? null,
-      reason: cfg.providerStateReason ?? null,
-      invalidReason: cfg.providerInvalidReason ?? null,
+    let slot = null
+    if (session?.slot != null) {
+      try {
+        const data = loadSlot(session.cwd, session.slot)
+        if (data) slot = { provider: data.activeProvider ?? null, model: data.activeModel ?? null }
+      } catch { /* slot unreadable — 纯 config 级投影 */ }
     }
+    providerState = sessionProviderState(cfg, slot)
   } catch { /* config unreadable —— providerState null（消费面按 invalid 类兜底） */ }
   return { providers: status, custom, labels, presets, activeProvider, providerState }
 }
@@ -187,6 +194,14 @@ export function handleSetProviderGrounding(name, on) {
   }))
 }
 
+/** 规划步模型段（CONFIG.md §5.7）：复合串 `provider:model` ⇒ `model`；裸名 ⇒ 原样；空 / 非串 ⇒ `null`。
+ *  供 `effortEnums` 离线枚举面与强度档归属模型在首帧使用。 */
+function planningModelSegmentOf(raw) {
+  if (typeof raw !== "string" || raw === "") return null
+  const at = raw.indexOf(":")
+  return at > 0 ? raw.slice(at + 1) : raw
+}
+
 /** Agent/Advisor settings snapshot for the panel (from shared config.json).
  *  `session` ({ cwd, slot }, optional): mode + advisor.guard are session-level.
  *  `mode` reflects the slot; `defaultMode` is the config default for new sessions.
@@ -222,11 +237,15 @@ export function agentSettings(session) {
     contextCaps: s.contextCaps ?? { ...DEFAULTS.agent.contextCaps }, // 缺省表只有一处（核 DEFAULTS）——本端不另抄数字
     // 规划步（CONFIG.md §5.7）：开关 + 节拍随快照下发（面板首帧不靠 `?? 4` 掩默认值）。
     planningNextMoves: s.planningNextMoves ?? { enabled: true, intervalTurns: 4 },
+    // 规划步强度档归属模型的会话回落面（CONFIG.md §5.7）：核 `resolvePlanningModelParams` 未配规划模型时
+    // 把 effort 叠加到会话 `agent.modelParams` ⇒ 生效模型 = **会话激活模型单档**（槽档 `activeModel`）。
+    activeModel: slotData?.activeModel ?? null,
     // Spec-derived effort enums — offline, always available; the webview's model list
     // (network probe) may not have arrived when the panel opens, and the effort dropdown
-    // must not depend on that timing.
+    // must not depend on that timing. 规划步模型亦列入（CONFIG.md §5.7：强度档候选 = 该规划模型 ——
+    // 首帧无探针时 else 面取不到枚举，强度档行会整行缺席）。
     effortEnums: Object.fromEntries(
-      [...(s.consultModels ?? []).map((m) => m.model), s.advisor?.model]
+      [...(s.consultModels ?? []).map((m) => m.model), s.advisor?.model, planningModelSegmentOf(s.planningNextMoves?.model)]
         .filter(Boolean)
         .map((id) => [id, effortEnumForModel(id)]) // I7（#677）：未在册名回退全档（对齐 CLI 托底）
         .filter(([, v]) => v)
@@ -393,10 +412,13 @@ export function postProviderError(panel, scope, err) {
   panel?._panel?.webview.postMessage({ type: "providerError", scope, reason })
 }
 
-export function pushStatus(panel) {
-  const s = providerStatus()
+export function pushStatus(panel, session = null) {
+  // 2026-12-07 三端一致批：出产点喂**会话槽**（`session` = `{ cwd, slot }` ∥ null —— 由调用面
+  // `panel-settings-push.mjs` 的 `agentSettingsSession(panel)` 供给，本档不反向 import 它以免成环）
+  // ⇒ 载荷 `providerState.sessionUsable` 含本会话选定。
+  const s = providerStatus(session)
   // #841：keyOk := 非 invalid 类（= `state !== "invalid"` ∧ `invalidReason` 空——核态派生单判据，
-  // 去「有 configured 渠道」第二判据；单源 = `docs/vsc/design/WEBVIEW.md` §4.8）。
+  // 去「有 configured 渠道」第二判据；单源 = `docs/vsc/design/WEBVIEW-PROTOCOL.md` §1.1）。
   const ps = s.providerState
   const keyOk = !!ps && ps.state !== "invalid" && !ps.invalidReason
   panel?.webview.postMessage({ type: "providerStatus", keyOk, status: s })
@@ -428,9 +450,9 @@ export { endProbeWindow, _resetProbeWindowsForTest, _setProbeRetryDelayForTest }
  * F-W19（§2.12）：失败子集在**同窗口**内有界重探（≤ 2 拍 + 宿主忙让位——`_retryFailed`），
  * 成功拍走同一 `flush` ⇒ 准入翻转随载荷生效（② / ③）。
  */
-export async function fullStatus(panel, workspaceState, pushSessionsFn, prefsOverride = null) {
-  pushStatus(panel)
-  const s = providerStatus()
+export async function fullStatus(panel, workspaceState, pushSessionsFn, prefsOverride = null, session = null) {
+  pushStatus(panel, session)
+  const s = providerStatus(session)
   // #841：无可运行渠道（核态 invalid）⇒ 零探针（去「有 configured 渠道」第二判据——核态派生单判据）。
   // 空表照发 = 已到且空（不推则界面挂着上一份过期候选表，用户点了才失败）；prefs 与候选表同拍同源
   // （`prefsOverride ?? workspaceState`——与下方 `flush` 同式）。
@@ -452,7 +474,7 @@ export async function fullStatus(panel, workspaceState, pushSessionsFn, prefsOve
     // prefsOverride 传入——打开/切换后下拉跟随本会话）；无槽复合（新会话）→ 文件夹级
     // workspaceState prefs 兜底（最近使用——/new 沿用当前语义）
     const prefs = prefsOverride ?? loadModelPrefs(workspaceState)
-    pushStatus(panel) // 准入展示态已更新（M9）——状态行重推（webview 按变更重渲染）
+    pushStatus(panel, session) // 准入展示态已更新（M9）——状态行重推（webview 按变更重渲染）
     // `unavailable` = 拉取失败渠道的诊断载荷（{ provider, reason }[]）——UI 面失败原因经
     // providerStatus 行（`不可用` / `宿主繁忙` + .prov-hint 渲染失败消息本体）；本字段供测试与排障
     // （provider-admission.test.mjs T24 断言原因随载荷下发）。

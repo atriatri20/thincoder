@@ -1,5 +1,5 @@
 /**
- * client-identity.mjs — 客户端标识单源（产品名 ∥ 端类型 ∥ 版本）——PROVIDER.md §6.17
+ * client-identity.mjs — 客户端标识单源（产品名 ∥ 端类型 ∥ 版本）——PROVIDER.md §8 请求头
  *   「客户端标识头（`User-Agent`）」。
  *
  * 核件**不猜自己在哪个端**：不读 `process.argv` ∥ 环境变量 ∥ 任何 `package.json`。四端（cli ∥ vscode ∥
@@ -10,7 +10,7 @@
  * 渠道配置 `providers[].headers` 因此盖不掉它（`fetch` 的 `Headers` 对大小写变体同名键是合并语义，
  * 只靠「后写覆盖」会得 `evil, ThinCoder/…` 双值）。
  *
- * 同一入口也是定制头值位模板 `${sessionId}` 的解析单源（PROVIDER.md §6.17「会话标识头」）：
+ * 同一入口也是定制头值位模板 `${sessionId}` 的解析单源（PROVIDER.md §8 请求头）：
  * **每次请求现取** `getSessionId()`，值不冻结进 provider 对象；只有声明该模板的渠道才发对应的头。
  */
 
@@ -23,7 +23,7 @@ const SURFACES = Object.freeze(["cli", "vscode", "desktop", "server"])
 /** 进程级单值（初值 = 哨兵；见档头注）。 */
 let identity = { surface: "core", version: "0.0.0" }
 
-/** 会话标识头的值位变量（PROVIDER.md §6.17）：定制头值里的 `${sessionId}` 于每次请求装配时替换为
+/** 会话标识头的值位变量（PROVIDER.md §8 请求头）：定制头值里的 `${sessionId}` 于每次请求装配时替换为
  *  本进程会话 id。只认这一个固定串——别的 `${…}` 不是变量，不加变量词表。 */
 const SESSION_REF = "${sessionId}"
 

@@ -14,14 +14,14 @@
  *   `{ asar, entry, note }` —— asar 应用包内条目存在（核包随产物 R1 落；预载 ∥ 渲染面本批落）；
  *   更新面块（+4 · 2026-10-03 桌面发布·阶段二批——`docs/desktop/design/PACKAGING.md` §2.8.2）——latest.yml 两读 ∥ sha512 对盘 ∥ app-update.yml；基 64 填充不敏感（形 = 实施窗钉定）。
  * 版本面（P1 · 对位 check-vsix 断言 B ∕ F——父侧 2026-09-29）：两包内嵌版本逐字 = 源 `thincoder-core` ∕`thincoder-render-core` package.json；
- * D 族（提示词面完备性——#616 批 · 2026-10-15；对位 `check-vsix` 断言 D）：asar 内 `node_modules/@thincoder/core/` 下 `prompts` ∕ `tool-docs` 两目录——
- *   ① 档数硬等口径（**只有 `prompts` 有 literal**——`RESOURCE_EXPECT`；其余目录按实读递归全集，不为知识资源写易漂的固定总数）；② 档名集合逐字 = 源树同名目录；③ 逐档 sha256 = 源档字节；win ∥ linux 两分支**同 helper 同判**（`docs/desktop/design/PACKAGING.md` §2.5 ∥ §2.11.3）。
+ * D 族（提示词面完备性——#616 批 · 2026-10-15；对位 `check-vsix` 断言 D）：asar 内 `node_modules/@thincoder/core/` 下 `RESOURCE_DIRS` 列出的三目录（`prompts` ∕ `tool-docs` ∕ `knowledge`）——
+ *   ① 档名集合逐字 = 源树同名目录；② 逐档 sha256 = 源档字节；**档数取实读、不作字面**（RELEASE.md N5）；win ∥ linux 两分支**同 helper 同判**（`docs/desktop/design/PACKAGING.md` §2.5 ∥ §2.11.3）。
  */
 import { createHash } from "node:crypto"
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { RESOURCE_DIRS, RESOURCE_EXPECT, repoMarkdownFace, resourceCount } from "./dist-resource-face.mjs"
+import { RESOURCE_DIRS, repoMarkdownFace } from "./dist-resource-face.mjs"
 
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "..")
 
@@ -170,15 +170,11 @@ function checkPromptFaces(record, fd, asarLabel, failures) {
         differs.push(`${name}（不可读：${error.message}）`)
       }
     }
-    const expected = RESOURCE_EXPECT[dir] ?? null
-    const count = resourceCount(dir, repo)
-    const countOff = expected !== null && count !== expected
-    const label = `D 族/${dir}（${asarLabel} · 仓内递归 ${repo.size} 档 · ${expected === null ? "递归全集" : `口径 ${expected}`}）`
-    if (!countOff && !missing.length && !extra.length && !differs.length && !unpacked.length) {
-      lines.push(`${label}：${expected === null ? "" : "档数达标 + "}名集逐字 + sha256 逐档相同`)
+    const label = `D 族/${dir}（${asarLabel} · 仓内递归 ${repo.size} 档 · 递归全集）`
+    if (!missing.length && !extra.length && !differs.length && !unpacked.length) {
+      lines.push(`${label}：名集逐字 + sha256 逐档相同`)
     } else {
       const why = []
-      if (countOff) why.push(`仓内侧档数不符 [${count}]（口径 ${expected}）`)
       if (missing.length) why.push(`缺 [${missing.join(",")}]`)
       if (extra.length) why.push(`多 [${extra.join(",")}]`)
       if (differs.length) why.push(`内容异 [${differs.join(",")}]`)
@@ -318,7 +314,7 @@ if (existsSync(join(distDir, INSTALLER_NAME))) {
 for (const failure of failures) console.error(`✖ ${failure}`)
 if (failures.length > 0) process.exit(1)
 
-console.log(`✔ dist check passed: ${distDir}（断言 ${CHECKS.length} 条 + 版本逐字 B ∕ F + 更新面 4 条 + D 族 2 条）`)
+console.log(`✔ dist check passed: ${distDir}（断言 ${CHECKS.length} 条 + 版本逐字 B ∕ F + 更新面 4 条 + D 族 ${RESOURCE_DIRS.length} 条）`)
 
 /**
  * Linux 分支断言（+9——`docs/desktop/design/PACKAGING.md` §2.11.3；闸 · fail-closed）：
@@ -414,6 +410,6 @@ function runLinuxChecks() {
 
   for (const failure of failures) console.error(`✖ ${failure}`)
   if (failures.length > 0) return false
-  console.log(`✔ dist check passed: ${distDir}（Linux 臂断言 9 条 + D 族 2 条）`)
+  console.log(`✔ dist check passed: ${distDir}（Linux 臂断言 9 条 + D 族 ${RESOURCE_DIRS.length} 条）`)
   return true
 }

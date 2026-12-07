@@ -1,13 +1,7 @@
 aliases: 命令行, 终端, 执行命令, shell
 用来跑命令、构建、测试。
 
-**改用专用工具，而不是 bash：**
-- `cat` / `head` / `tail` / `sed -n` / `Get-Content` / `node -e "fs.readFileSync(...)"` / `python -c "open(...).read()"` 读文件或切片抓源码碎片 → 一律改用 `read` 一次读入完整代码文件（读碎片会漏掉上下游调用链与状态约束）
-- `ls` / `dir` → `ls`
-- `find` / glob 搜索 → `glob`
-- `grep` / `rg` → `grep`
-- 改文件内容 → `write` / `edit` / `hashline_edit` / `apply_patch`（改一处也一样；命令工具写盘几乎必因字符集写坏）
-- `git diff` / `git status` / `git log` → `git` 工具
+**绝不用 bash 代替文件扫描 / 搜索 / 读取 / 浏览 / git 专用工具**：不得借 `bash` 跑 `grep`/`ls`/`tree`/`glob`/`read`/`git` 类命令（如 `findstr`/`rg`/`Select-String`、`dir`/`find`、`cat`/`Get-Content`/`sed -n`、`git diff`/`git log`）—— 这些操作归各自工具，不归 bash。
 
 参数：
 - command（必填）：要执行的 shell 命令

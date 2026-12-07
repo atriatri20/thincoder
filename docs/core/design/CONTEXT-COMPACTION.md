@@ -33,7 +33,7 @@
 
 一轮的消息全部离开机读线（被摘要覆盖、被清理干净）时，它的轮元素整条移出外层，外层因此只装还在线上的轮；它的轮记录留在槽的 `turns` 键里（`SESSION.md` §2），人读回查与端侧 `_turns` 恢复读那里，两处不互读位置。
 
-**注入一条都不落 `agent.history`。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。两份文本都只在装配期贴到消息的副本上再进请求，线上那条消息逐字不动——线上因此没有「不属于任何一轮」的消息，跨轮清理、保留窗与覆盖条数都不必判这一类。
+**注入一条都不落 `agent.history`。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。会话头块只在装配期贴到消息的副本上再进请求（线上那条消息逐字不动）；A 其余 9 格并成一块，作为末尾独立消息追加，也不进线上。线上因此没有「不属于任何一轮」的消息，跨轮清理、保留窗与覆盖条数都不必判这一类。
 
 ### 注入的三段：按存活期分
 
@@ -41,7 +41,7 @@
 
 | 段 | 判据 | 载体 | 装配位置 | 离开 |
 |---|---|---|---|---|
-| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 9 格并成一块，贴在本轮用户消息末尾（下「装配线」） | 写那一格即覆盖；没写过的格为 `null` |
+| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 9 格并成一块，作为末尾独立一条消息追加（下「装配线」） | 写那一格即覆盖；没写过的格为 `null` |
 | **B 一次性事件** | 模型下一轮看到就够，之后是垃圾 | `agent._pendingInject`：消息数组 | 接在 A 之后，全请求末尾 | 回合结束时清空（整回合内每次请求都带它） |
 | **C 累积内容** | 任务期间一直要 | `agent._retained`：按名字的条目 | 拼在 system 之后、对话之前 | 只追加、同名替换；离开只有一处——换会话 ∥ 复位时整段清空 |
 
@@ -272,24 +272,25 @@ for (const entry of Array.isArray(agent?._retained) ? agent._retained : []) {
 if (slots[summaryAt]) out.push(slots[summaryAt])               // 压缩摘要：会话历史流的头部
 const line = flattenHistory(agent?.history)                    // 拍平一次：下面三处都读这一份
 const turnBlock = slots.filter((m, i) => i !== summaryAt && m).map((m) => m.content).join("\n")  // A 其余 9 格并成一块
-// 两个锚点：头块贴第一条真实用户消息（判据见「会话头块」），每轮块贴最后一条用户消息
+// 锚点只有一个：头块贴第一条真实用户消息（判据见「会话头块」）。它恒定——`_sessionHead` 一个 run 内不变、
+// 又是线里第一条合格用户消息 ⇒ 改它的副本不击穿前缀。
 const headAt = line.findIndex(isSessionHeadAnchor)
-const turnAt = line.findLastIndex((m) => m?.role === "user")
 for (let i = 0; i < line.length; i += 1) {                      // 对话流：每条都是真的用户输入 ∥ 回复 ∥ 工具结果
   const m = line[i]
-  if (i !== headAt && i !== turnAt) { out.push(m); continue }   // 不贴的那条原样进请求
-  out.push({ ...m, content: appendBlock(appendBlock(m.content, i === headAt ? agent?._sessionHead : ""), i === turnAt ? turnBlock : "") })
+  if (i !== headAt) { out.push(m); continue }                   // 不贴的那条原样进请求
+  out.push({ ...m, content: appendBlock(m.content, agent?._sessionHead) })
 }
+if (turnBlock) out.push({ role: "user", content: turnBlock })   // A 其余 9 格：末尾独立一条，不贴任何已有消息
 for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)  // B：一次性事件，发完即弃
 return out
 ```
 
-- **对话流展平一次，每条消息只进一次**：`line` 是这一趟唯一的拍平结果，非锚点消息走 `out.push(m)`，锚点消息走它的副本，两条路由 `continue` 隔开——一次请求里任何一条消息因此恰出现一次。
+- **对话流展平一次，每条消息只进一次**：`line` 是这一趟唯一的拍平结果，非锚点消息走 `out.push(m)`，头块锚点那条走它的副本——两条路由 `continue` 隔开，一次请求里任何一条消息因此恰出现一次；A 块与 B 段不进这个循环，只追加在末尾。
 - **`isSessionHeadAnchor` ∥ `appendBlock` 是装配线档内私有的两个小函数**（都不导出，不是新的公开名）：前者就是「会话头块」那节的锚点判据（不另立第二份），后者按内容两形接一段文本，`text` 为空时原样返回。
   - `isSessionHeadAnchor` = `existing but unusable:` 查过 `thincoder-core/history-window.mjs` 的 `isRealUserMsg`——它只认字符串内容，分片数组形整条落空（下「会话头块」）。
   - `appendBlock` = `none found:` 查过同档的导出（`INJECT_SLOTS` ∥ `beginTurn` ∥ `pushReal` ∥ `pushInject` ∥ `setInject` ∥ `retain` ∥ `pushRecord` ∥ `flattenHistory` ∥ `flatIndexOf` ∥ `positionOf` ∥ `assembleRequestMessages` ∥ `normalizeMachineLine`）——没有一条「在一段既有 `content` 末尾接一段文本、字符串与分片两形各一贴法」的现成面。
 - **三个载体各自判「在不在」**：`_retained` ∥ `_inject` ∥ `_pendingInject` 三处都先 `Array.isArray` 判这个数组在不在，再逐条 `if (m)` 判这一格空不空——两个守卫管两件事，缺任一个都与 §1「已知边界」的「A 段每请求重拼」条对不上。缺 `Array.isArray`，`_inject` 为 `null` 时取下标与遍历当场抛，而那一条写着「为空时一条都不拼」；缺 `if (m)`，没写过的格是 `null`，会照样进请求。
-- **次序为什么是 system → C → 压缩摘要 → 对话（头块贴在首条用户消息上）→ B**：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 对话首条以前的一切——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；A 的其余 9 格里 `time` 每回合都变、`peer` ∥ `mode` 随时变，B 每回合进出。它们落在本轮用户消息上，因此变化的块只落在当前这一轮里，旧轮次的字节不被改动。
+- **次序为什么是 system → C → 压缩摘要 → 对话（头块贴在首条用户消息上）→ A 其余 9 格 → B**：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 整段对话（含贴过头块的那首条）——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；A 的其余 9 格里 `time` 每回合都变、`peer` ∥ `mode` 随时变，B 每回合进出。它们追加在末尾，因此变化的块只占末尾一处，历史里的旧字节一条都不被改写——这正是前缀缓存能复用的前提。
 - **压缩摘要为什么破一次前缀规则**：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，排在对话之后就成了「比全部真实对话都新」的一条。压缩是低频动作，一次压缩只让前缀失效当次一次；把 9 个高频格留在尾部这条理由对它不成立。例外只此一格，因此装配按格名摘它，不按「哪几格该提前」另立名单。
 - **角色**：A 与 C 一律 `role: "user"`，沿用这些注入原本的角色（`agent/setup.mjs` 与 `setup-reminders.mjs` 的写入点都是 `role: "user"`）；装配不补 `role`、不换角色，也不新造第二条 `system` 消息。
 - **B 的清空时机 = 回合结束**，不是 `chat` 返回处：一个回合内模型会发多次请求（每次工具调用一轮），在返回处清等于这条提醒只看得见一次，模型做到一半就丢掉「还要做什么」。整回合内每次请求照常带上它，回合收尾时清空；不在入队处清，两次发送之间到达的提醒因此不会被顺手丢掉。
@@ -302,20 +303,28 @@ return out
 
 ### 注入贴在哪一条消息上
 
-A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格的次序照旧；并成一块发生在上节装配线的那一次循环里。
+A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格的次序照旧；并成一块发生在上节装配线的循环之后（独立追加，不进循环）。
 
 十个名字的去向：`compaction-summary` 仍单独排在对话之前；其余九格——`tasks` ∥ `plan` ∥ `work-state` ∥ `peer` ∥ `time` ∥ `mode` ∥ `turn-domain` ∥ `run-overlay` ∥ `editor`——按格序并进同一块。`agent-tools/context.mjs` 读 `_inject` 逐格取内容的那个面因此零改。
 
 **贴给哪一条**：判据只在拍平线（`flattenHistory` 的结果）上取位置，不缓存下标、不留活体引用。
 
-- **每轮 A 块**：线里**最后一条** `role: "user"` 的消息，块接在它的 `content` 末尾（写的是副本）。
-- **会话头块**：线里**第一条**满足「会话头块」那节判据的消息，同样贴副本。
+- **每轮 A 块**：**末尾独立一条 `user` 消息**，不贴任何已有消息（2026-12-07 改，Gitee #IKY0NZ）。
+- **会话头块**：线里**第一条**满足「会话头块」那节判据的消息，贴副本。
 
-**用户消息在不在看线，不看「本轮元素」**：`agent/setup.mjs` 的 `if (!resume) {` 块内才有 `pushReal(agent, { role: "user", content: input })`，续跑那一轮不写新用户消息。按线向上取最后一条用户消息，续跑时就贴到装回线里的那一条上。
+**为什么每轮 A 块独立成消息**：A 段里有每请求都可能变的格（`time`）。贴到「最后一条用户消息」的副本上时，工具往返之后该条的 `time` 改变 ⇒ 一条**已经发出过**的消息被改写，其后整段工具历史都落在差异点之后、全部重算。
 
-**取不到锚点时的返回面**：`findIndex` ∥ `findLastIndex` 返回 `-1`，那一处不贴；装配照常返回，不新造消息。这是两个查找函数的返回面处置，不依赖某一种会话状态：任何让它返回 `-1` 的输入都走这一支，且装配结果里不因此多出一条消息。
+实测代价：同一账号输入缓存命中率 94.7% → 77.16%，回退版本即回升。独立追加把变化钉在线尾，共同前缀 = `system` … 第一条用户消息（含头块）。
 
-**两个锚点落在同一条消息上时**（线里只有一条合格用户消息）：副本先接会话头块、再接每轮块，中间换行；顺序固定，不合并成一段。
+**代价**：末位多一条消息。Anthropic 的 R10 合并与 Google 的同角色合并会把它并进前一条（`tool_result` 仍在前，`PROVIDER.md` §2.1 的约束不破），OpenAI 形直接接受相邻 user。
+
+**为什么值得**：前缀缓存按「与上次请求逐字节相同的前缀」计价。已发出的消息被改一个字节，从该处起全部重算——省下的那点消息分隔开销远小于重算成本。
+
+**用户消息在不在看线，不看「本轮元素」**：`agent/setup.mjs` 的 `if (!resume) {` 块内才有 `pushReal(agent, { role: "user", content: input })`，续跑那一轮不写新用户消息。头块按线向上取第一条合格用户消息，续跑时贴到装回线里的那一条上。
+
+**取不到锚点时的返回面**：`findIndex` 返回 `-1` 时头块不贴、装配照常返回。每轮 A 块不看锚点（恒在末尾追加），所以装配结果只会因这一块多出一条消息，不会因找不到锚点多出或丢掉内容。
+
+**会话头块与每轮块不再落在同一条上**：头块贴首条合格用户消息的副本，每轮块是末尾独立一条消息——两者位置不相交，「先头块后每轮块」的排序问题因此不存在。
 
 **内容两形**：用户消息的 `content` 可以是字符串，也可以是分片数组——依据 `thincoder-core/agent/record-results.mjs`「content: [{ type: "text", text: parsed.text }, ...parsed.images]」。字符串 ⇒ 换行接上一段文本；数组 ⇒ 末尾加一个 `{ type: "text", text }` 分片。
 
@@ -721,7 +730,7 @@ verification 面只收真正执行过命令的工具（bash、execute）。
 有效窗口 = min(providerSpec(provider).context, agent.contextCaps[档位] × 1024)
 ```
 
-档位自 2026-11-28 起参与上下文容量（用户裁决）：tiny 缺省封 512K，normal 与 engineering 缺省封 1024K（2026-11-30 用户裁定翻倍）；三键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改，值域 = 正整数 K。模型窗口小于上限时用模型窗口，大于时用上限。模型窗口仍只由 providerSpec 回答（四级链见 PROVIDER.md §6.15），本档不改它。
+档位自 2026-11-28 起参与上下文容量（用户裁决）：tiny 缺省封 512K，normal 与 engineering 缺省封 1024K（2026-11-30 用户裁定翻倍）；三键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改，值域 = 正整数 K。模型窗口小于上限时用模型窗口，大于时用上限。模型窗口仍只由 providerSpec 回答（五层链见 PROVIDER.md §6 窗口解析链），本档不改它。
 
 单点实现 = `thincoder-core/window-policy.mjs` 的 `effectiveWindow(provider, settings)` = `Math.min(providerSpec(provider, settings).context, contextCapTokens(provider, settings))`；`budgetOf` 在预算入口对传入窗口再封一次顶，所以 `requestBudget` 与 `policyBudget` 在窗口上同值。窗口派生的一切读数（threshold ∥ limit ∥ 尾部两式 ∥ 百分比分母）全从这里取，端侧不直读 `providerSpec`，也不另立算式。
 
@@ -756,7 +765,7 @@ advisor 面与主链共用同一个出口：`advisorContextBudget(provider)`（`
 reserve   = min(max(floor(base × ratio), min(OUTPUT_RESERVE_FLOOR_TOKENS, base)), floor(window ÷ 2))
 base      = explicit > 0 ? explicit                                    // ① 本次调用的显式预留（仅 auto-think 传）
           : reported > 0 ? reported                                  // ② 端自报的输出上限
-          : specMatched ? spec.maxOutput                             // ③ 静态表命中 = 能力上限
+          : specMatched ? spec.maxOutput                             // ③ 静态表命中 = 无条件受理的输出档（能力上限见行注）
           : max(1, floor(模型窗口 ÷ 4))                               // ④ 静态表未命中
 ratio     = min(1, window ÷ 模型窗口)                                   // 只缩不放：档位上限大于模型窗口时为 1
 reported  = 字段按序取第一个合法正整数：max_output_tokens，不得则跳 `max_completion_tokens`；皆不得 ⇒ null
@@ -814,7 +823,7 @@ threshold = max(1, floor(COMPACT_TOTAL_RATIO × window) - reserve)
 
 依据（保留作参数域出处）`https://api-docs.deepseek.com/zh-cn/api/create-chat-completion` 的 `max_tokens` 段：「限制一次请求中模型生成 completion 的最大 token 数。取值范围为 1 到 384K（393216）。未设置时，非思考模式默认 8K，思考模式默认 64K（`reasoning_effort` 为 `max` 时为 128K）。输入 token 和输出 token 的总长度受模型的上下文长度的限制。」参数域上界仍是硬事实；三个默认值不再是我们的预留来源。
 
-端自报的输出上限排在这一档之前（§2.2.3）——端自己是唯一知道它吃什么的那一方。四档顺序：`explicit`（本次调用的显式预留）→ `reported` → `spec`（静态表命中 = 能力上限）→ `absent`（窗口四分之一）；四档的返回值都再乘同一个比例、过同一个下限与半窗封顶。
+端自报的输出上限排在这一档之前（§2.2.3）——端自己是唯一知道它吃什么的那一方。四档顺序：`explicit`（本次调用的显式预留）→ `reported` → `spec`（静态表命中 = 无条件受理的输出档，能力上限见行注）→ `absent`（窗口四分之一）；四档的返回值都再乘同一个比例、过同一个下限与半窗封顶。
 
 覆盖范围按 `provider.format` 判，与渠道名单无关：`format === "anthropic"` 与其余格式现在走同一条链，差别只剩它们各自是否命中静态表。四档只有一个行为：说出这次预留多少，并被 `budgetOf` 按半窗封顶（§2.2）。
 
@@ -917,7 +926,7 @@ threshold = max(1, floor(COMPACT_TOTAL_RATIO × window) - reserve)
 |---|---|---|
 | ① 本次调用的显式预留 | `chat()` 的 `opts.reserveTokens` | 只有 auto-think 的分类调用传它；provider 上不得有模型侧的槽位，用户面键 `providers[].maxTokens` 2026-12-03 退役 |
 | ② 端自报 | `max_output_tokens` ?? `max_completion_tokens` | `model-context.mjs` 的 `listedOutputTokens` |
-| ③ 静态表命中 | `spec.maxOutput` | 模型族的能力上限；anthropic 面与 OpenAI 兼容面同取这一档 |
+| ③ 静态表命中 | `spec.maxOutput` | 本次请求无条件受理的输出档（族的上限若只在思考档可受理，取两模式共同受理值，上限记在行注）；anthropic 面与 OpenAI 兼容面同取这一档 |
 | ④ absent | `max(1, floor(模型窗口 ÷ 4))` | 静态表没有这一行（§2.2.1）；四档返回值都再乘比例、过下限 |
 
 两表同生同灭：`recordListedContext` 一次调用写两张表——窗口 token 与输出上限 token 是两个量，一个端报窗口不代它报输出上限。`_resetModelContextForTest` 清两表。
@@ -1556,7 +1565,7 @@ Continue from where you left off; read the batch record before acting on these.]
 - `previousSummary: string | null`，必填、无默认；`null` = 首次压缩，不插这一条；非字符串且非 `null` 即抛并点名该参数。默认值等于替调用方决定「这是第几次压缩」，而那正是调用点该写下来的东西。
 - `providerName` 与 `spec` 描述本次请求实际使用的 provider；`thinkingMode` 与 `toolsDeclared` 是必填布尔。后两者缺参或非布尔都在入口点名抛错，不由构造器猜请求模式或工具声明面。
 - 压缩调用点按 `{ ...agent.provider, thinking: null }` 与实际 `extras.tools` 计算本次请求判据；蒸馏调用点按 `{ ...provider, thinking: null }` 与自己的 `extras.tools` 计算。回声隔离规则见 `docs/core/design/AGENT-LOOP.md` §5.5.5「隔离规则」。
-- `previousSummary` 与可选第 10 参 `prefixExtras = { sessionHead?, retained?, turnBlock? }` 在两个调用点都与回合前缀对齐：压缩传 `agent._compactCheckpoint?.compactionSummary ?? null`（用于摘要累积），蒸馏传当前生效的 `compaction-summary` 格（`_inject` 格优先，回退 `_compactCheckpoint.compactionSummary`，未压缩会话为 `null`）；两处同传 `{ sessionHead: agent._sessionHead, retained: agent._retained, turnBlock: turnBlockOf(agent) }`。构造器按与 `assembleRequestMessages` 相同的 `system → C(_retained) → compaction-summary → middle(首条真实 user 副本贴 sessionHead；仅当完整 history 末条 user 落于 0..tailStart-1 内时再于其副本贴 turnBlock)` 序输出，确保二次压缩与收尾蒸馏均不击穿 KV Prefix Cache（摘要本身不在蒸馏里做二次累积）。
+- `previousSummary` 与可选第 10 参 `prefixExtras = { sessionHead?, retained?, turnBlock? }` 在两个调用点都与回合前缀对齐：压缩传 `agent._compactCheckpoint?.compactionSummary ?? null`（用于摘要累积），蒸馏传当前生效的 `compaction-summary` 格（`_inject` 格优先，回退 `_compactCheckpoint.compactionSummary`，未压缩会话为 `null`）；两处同传 `{ sessionHead: agent._sessionHead, retained: agent._retained, turnBlock: turnBlockOf(agent) }`。构造器按与 `assembleRequestMessages` 相同的 `system → C(_retained) → compaction-summary → middle(首条真实 user 副本贴 sessionHead) → turnBlock(末尾独立一条) → instruction` 序输出，确保二次压缩与收尾蒸馏均不击穿 KV Prefix Cache（摘要本身不在蒸馏里做二次累积）。
 - 插入点：`system` 与可选 C 段之后、`messages.push(...middle)` 之前；`role: "user"`，`content` = 原文。
 - `system` 取该 agent 在 run 起点装配的那一份：`SCENARIO_SLOT_FILES`（`thincoder-core/prompt-overlays.mjs`）里 engineering ∥ normal ∥ eng-coder ∥ eng-designer ∥ explore ∥ coder ∥ plan ∥ tester ∥ consult 各一组槽位，文本各不相同。本设计不按角色分支：压缩请求与蒸馏请求都传各自 run 起点的那一份。
 
@@ -1652,7 +1661,7 @@ headless 没有回调 ⇒ 全链可选链（`callbacks?.onCompressStart?.` ∥ `
 
 也验证注入不进机读线：线上每条都是真的用户输入 ∥ 模型回复 ∥ 工具结果；会话头块不在线上，它只贴副本。
 
-装配次序为 system → C → 压缩摘要 → 对话 → B。会话头块与 A 其余 9 格都不另行占位：头块贴在线里第一条真实用户消息的副本上，其余 9 格并成一块贴在线里最后一条用户消息的副本上；两者落在同一条时先头块后每轮块。`agent._inject` 的 `compaction-summary` 一格仍在对话之前，`agent._pendingInject` 再在对话之后。
+装配次序为 system → C → 压缩摘要 → 对话 → A 其余 9 格 → B。会话头块不另占位（贴在线里第一条真实用户消息的副本上——它恒定、不击穿前缀）；A 其余 9 格并成一块，**作为末尾独立一条 user 消息追加**，不贴任何已有消息——贴到历史会改写已发出的字节，贴到最后一条又会被下一轮工具结果顶掉，两者都击穿前缀。`agent._inject` 的 `compaction-summary` 一格仍在对话之前，`agent._pendingInject` 再在其后。
 
 `agent._pendingInject` 在回合结束时清空、不是每次 `chat` 返回处；中断占位由发送层按 `tool_call_id` 补，旧槽里带回的注入按原样装回、不被筛掉。
 

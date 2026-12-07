@@ -313,6 +313,23 @@ function realCwd(cwd) {
   return realCwdCache.get(cwd)
 }
 
+/** GH#38：git-bash / MSYS 的盘符形（`/c/TEMP/x`）在 win32 上被 `path.resolve` 解析成
+ *  `<当前盘>:\c\TEMP\x`，而 `bash` 工具按 MSYS 规则解析成 `C:\TEMP\x` —— 两侧都成功、都不报错，
+ *  于是「写文件 → 编译/运行」实际操作的是两份不同的文件（issue 的复现里，新旧两版都报绿）。
+ *  这里把 `/x/…` 映射成 `X:\…`：**只在 win32**、且**该盘符真实存在**时才映射 —— `/c` 在 POSIX 上是
+ *  一个真实目录，一律映射会把正常路径搬走。判据形态与 `tools/process-doc-mark.mjs` 的 `resolveOnDisk`
+ *  同族（那里是输出打标面，这里是文件工具解析面，两处各自判、不互相 import —— 那档的静态闭包带 sqlite）。
+ *  @returns {string|null} 映射后的绝对路径；不适用 ⇒ null（调用方回落到既有 `resolve(cwd, p)`）。
+ */
+export function msysToWindowsPath(p) {
+  if (process.platform !== "win32") return null
+  const m = /^\/([A-Za-z])(\/.*)?$/.exec(String(p ?? ""))
+  if (!m) return null
+  const drive = `${m[1].toUpperCase()}:`
+  if (!existsSync(`${drive}\\`)) return null
+  return `${drive}${(m[2] ?? "/").replace(/\//g, "\\")}`
+}
+
 /** Resolve a user-supplied path relative to cwd — no directory boundary assertion
  *  (§10.1 2026-09-02: workspace confinement removed; resolveInCwd ≡ resolveExternal,
  *  trust model + approval gate is the only guard — same boundary as bash). */
@@ -325,6 +342,9 @@ export function resolveExternal(ctx, p) {
   if (typeof p !== "string" || !p.trim()) {
     throw new Error("path is required (pass a non-empty file or directory path string)")
   }
+  // GH#38：MSYS 盘符形先映射（与 bash 工具同一套解析），其余走既有 cwd 相对解析。
+  const msys = msysToWindowsPath(p)
+  if (msys) return resolve(msys)
   const cwd = realCwd(ctx.cwd)
   return resolve(cwd, p)
 }

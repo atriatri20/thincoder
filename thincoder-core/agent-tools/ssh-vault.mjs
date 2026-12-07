@@ -72,6 +72,11 @@ export function _resetVaultBackendForTest() {
   _backendPrefix = []
 }
 
+// Gitee #IKX4TX（2026-12-07）：这里**固定 `powershell.exe`（5.1），有意不跟随 PS 7**。
+// 本档用 `ConvertFrom-SecureString` ∥ DPAPI 存 SSH 凭据；换 PowerShell 版本后旧密文能否解开未经
+// 实测，猜错的代价是用户已存的全部 SSH 凭据失效。其余辅助 PowerShell 路径（剪贴板 ∥ 进程枚举 ∥
+// 浏览器进程）已改走 `ps-host.mjs` 的「pwsh 优先」单源；本处留作**已知不一致**，理由与代价记在
+// `docs/core/design/TOOLS.md` §4。
 const backendCommand = () => _backendCommand ?? "powershell.exe"
 /** 可用性单点（§6.22 裁决 ④：本批仅 Windows DPAPI；缺席 ⇒ 保存不可用，连接照常）。 */
 export const vaultAvailable = () => _backendCommand !== null || process.platform === "win32"

@@ -1,5 +1,5 @@
 /**
- * provider-entries.mjs — `/model` L1 列表行的构建纯函数（`docs/core/design/PROVIDER.md` §6.29「可见面」）。
+ * provider-entries.mjs — `/model` L1 列表行的构建纯函数（`docs/core/design/PROVIDER.md` §7 模型选择「可见面」）。
  *
  * 为什么单独成档：崩溃点就在这个函数体里——`${p.name.padEnd(12)}`。装载层漏进一条无 `name` 的
  * 条目（`{ ...null }` 得 `{}`）时，`undefined.padEnd` 抛
@@ -14,7 +14,7 @@
  * （`thincoder-core/config.mjs` 的装载过滤 ∥ `reloadProviders`）。
  */
 
-/** 告警行文案（逐字，`docs/core/design/PROVIDER.md` §6.29「新名与文案」）：列表首行，指向要改的那一处。 */
+/** 告警行文案（逐字，`docs/core/design/PROVIDER.md` §7 模型选择「新名与文案」）：列表首行，指向要改的那一处。 */
 function droppedHeaderText(count) {
   return count === 1
     ? '⚠ 1 provider entry skipped — no "name" (fix providers[] in config.json)'

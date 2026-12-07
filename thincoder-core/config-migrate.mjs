@@ -151,7 +151,7 @@ export async function migrateCore(deps) {
         const meta = legacyMeta[name]
         if (!meta?.baseURL) return // orphan key, no way to reconstruct（渠道不携模型——2026-10-09 清除批：门只认 baseURL，model 零读零落）
         entry = { name, baseURL: meta.baseURL }
-        // PROVIDER.md §15 D-C4: migrate-settings is the same source — a legacy
+        // CONFIG.md §2.1 装载管线 D-C4: migrate-settings is the same source — a legacy
         // settings entry carrying context (K units) rides along into config.json.
         if (meta.context != null) entry.context = meta.context
       }

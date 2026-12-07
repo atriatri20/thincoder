@@ -13,15 +13,16 @@
  * 静态 import 会把 node:sqlite 拉进 `read_history` 的装配期静态闭包）。
  */
 import { DatabaseSync } from "node:sqlite"
-import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { configDir } from "./config-io.mjs"
 import { segmentCJK } from "./fts-text.mjs"
 
 /** 库名（单库——与 `memory.db` 同区 `~/.thincoder/`；D-SE43）。 */
 export const SESSION_INDEX_DB_NAME = "session-index.db"
-/** schema 版本（`index_meta.v` 不符 ⇒ 重建——不做迁移；D-SE46）。 */
-export const SESSION_INDEX_SCHEMA_VERSION = "1"
+/** schema 版本（`index_meta.v` 不符 ⇒ 重建——不做迁移；D-SE46）。
+ *  "2"（2026-12-05 卡顿批 #161）：`sessions` 加 `seg_ready` 列 ⇒ 旧库版本不符即自愈重建。 */
+export const SESSION_INDEX_SCHEMA_VERSION = "2"
 /** 多进程（CLI + VSC 同启）竞争：WAL + busy_timeout（`memory/schema.mjs` 同值）。 */
 export const SESSION_INDEX_BUSY_TIMEOUT = 3000
 /** 水位 `tail_hash` 窗口 = 末段尾 4KB（D-SE45——等长改写检出）。 */
@@ -34,6 +35,8 @@ export const INDEX_PASS_MAX_SESSIONS = 40
 /** 查询窗口缺省 / 上限（与 read_history 参数面同值：缺省 50 / 上限 200）。 */
 export const DEFAULT_QUERY_LIMIT = 50
 export const MAX_QUERY_LIMIT = 200
+/** 整会话删除的块大小（2026-12-05 卡顿批 #161——分块删 + 块间让出，免 2–4.5s 单点阻塞）。 */
+export const DELETE_CHUNK_ROWS = 5000
 
 // ── 测试缝（`_setLedgerDirForTest` 同款：测试不碰真实用户目录）─────────────────
 let indexDirOverride = null
@@ -59,6 +62,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   seg_bytes INTEGER NOT NULL DEFAULT 0,
   seg_mtime REAL NOT NULL DEFAULT 0,
   tail_hash TEXT NOT NULL DEFAULT '',
+  seg_ready INTEGER NOT NULL DEFAULT 0,
   UNIQUE(cwd_key, slot)
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -111,6 +115,16 @@ function openRaw(path) {
   return db
 }
 
+/** 现场改名（自愈第一步）：`renameSync` 优先（同卷原子改名）；失败回退 `copyFileSync` + `unlinkSync`。
+ *  **为什么要有回退**（2026-12-05 卡顿批 #161 实测）：某些 Windows 目录（本机 `~/.thincoder` 与
+ *  `%TEMP%` 均命中）对 `renameSync` 报 `ENOENT`（`\\?\` 长前缀环境怪象，与文件无关——同目录小文件
+ *  也失败），但 `copyFileSync` / `unlinkSync` 正常。若只走 rename，version 不符的库将**永远无法
+ *  自愈**（第二次 open 仍撞同一版本，`openSessionIndex` 返回 null ⇒ 查询面整体不可用）。 */
+function preserveFile(path, stamp) {
+  try { renameSync(path, stamp); return } catch { /* 回退 copy+unlink（同语义：现场保留 + 原名腾出） */ }
+  try { copyFileSync(path, stamp); unlinkSync(path) } catch { /* 尽力面——保不住现场时不阻塞后续新建 */ }
+}
+
 /** 打开即验 + 开箱自愈（D-SE46）：缺失 ⇒ 建；打开 / DDL / 版本失败 ⇒ 现场改名
  *  `session-index.db.corrupt-<epochms>`（连同 `-wal` / `-shm`——否则残 WAL 会挂到新库上）+ 新建空库。
  *  仍失败（磁盘满 / 目录不可写 / 无 node:sqlite）⇒ **null = 静默降级**（查询回落主存路径，主存零险）。 */
@@ -119,7 +133,7 @@ export function openSessionIndex({ path = sessionIndexDbPath() } = {}) {
   try { return openRaw(path) } catch { /* 缺失 / 坏库 / 版本不符 ⇒ 走自愈 */ }
   const stamp = `${path}.corrupt-${Date.now()}`
   for (const suffix of ["", "-wal", "-shm"]) {
-    try { if (existsSync(path + suffix)) renameSync(path + suffix, stamp + suffix) } catch { /* 现场保留尽力面 */ }
+    try { if (existsSync(path + suffix)) preserveFile(path + suffix, stamp + suffix) } catch { /* 现场保留尽力面 */ }
   }
   try { return openRaw(path) } catch { return null }
 }
@@ -171,8 +185,12 @@ export function capArguments(s) {
 
 // ── 删除面单点（FTS 同删义务——无触发器：四条删除路径全部经此函数，同事务内同步删；§6.19）──
 
-/** 删行单点：`fromIdx = null` ⇒ 整会话（消息 + FTS + 工具声明 + 会话行）；给定 `fromIdx` ⇒ 区间
- *  （`idx >= fromIdx` 的消息 / FTS 与 `msg_idx >= fromIdx` 的声明——段重写 / 重扫面）。 */
+/** 删行单点（**单次同步删除**——调用侧须自行包事务）：`fromIdx = null` ⇒ 整会话（消息 + FTS +
+ *  工具声明 + 会话行）；给定 `fromIdx` ⇒ 区间（`idx >= fromIdx` 的消息 / FTS 与 `msg_idx >= fromIdx`
+ *  的声明——段重写 / 重扫面）。
+ *  **大会话走分块面**：整会话删除若用本函数一次做完，一个 6 万行（含 FTS）的会话实测 2–4.5 秒
+ *  单点阻塞 —— `reset` 面改调 `deleteSessionRowsChunked`（块间让出，见下）。本函数保留给
+ *  小块调用（`fromIdx` 区间面 / `dropSessionRows` / 测试）。 */
 export function deleteSessionRows(db, sid, { fromIdx = null } = {}) {
   const range = fromIdx === null ? "" : " AND idx >= ?"
   const mArgs = fromIdx === null ? [sid] : [sid, fromIdx]
@@ -181,6 +199,41 @@ export function deleteSessionRows(db, sid, { fromIdx = null } = {}) {
   db.prepare(`DELETE FROM tool_calls WHERE sid = ?${tRange}`).run(...mArgs)
   db.prepare(`DELETE FROM messages WHERE sid = ?${range}`).run(...mArgs)
   if (fromIdx === null) db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sid)
+}
+
+/** 整会话分块删除（异步——块间让出事件循环）：每次删 `chunk` 行（一个事务），删完置会话行删除。
+ *  仅在 `reset` 面（重建 / 重扫）用；小块调用（`fromIdx` 区间、测试）用同步 `deleteSessionRows`。
+ *  `yieldFn` 由调用侧注入（避免本档依赖 build 侧的让出缝）。
+ *  **先把 `seg_ready` 置 0**（首事务）：分块删期间会话行仍在、消息行已部分删除 —— 并发读者
+ *  否则会把缩水会话当就绪命中发出（同 `ingestSidecar` 的构建中读可见性面）。 */
+export async function deleteSessionRowsChunked(db, sid, { chunk = DELETE_CHUNK_ROWS, yieldFn = null } = {}) {
+  db.exec("BEGIN IMMEDIATE")
+  try { db.prepare("UPDATE sessions SET seg_ready = 0 WHERE id = ?").run(sid); db.exec("COMMIT") }
+  catch (e) { try { db.exec("ROLLBACK") } catch { /* ignore */ } throw e }
+  for (;;) {
+    db.exec("BEGIN IMMEDIATE")
+    let n = 0
+    try {
+      const rows = db.prepare("SELECT rowid FROM messages WHERE sid = ? LIMIT ?").all(sid, chunk)
+      if (rows.length > 0) {
+        const ids = rows.map((r) => r.rowid)
+        const ph = ids.map(() => "?").join(",")
+        db.prepare(`DELETE FROM messages_fts WHERE rowid IN (${ph})`).run(...ids)
+        db.prepare(`DELETE FROM messages WHERE rowid IN (${ph})`).run(...ids)
+      }
+      n = rows.length
+      db.exec("COMMIT")
+    } catch (e) { try { db.exec("ROLLBACK") } catch { /* ignore */ } throw e }
+    if (n < chunk) break
+    if (yieldFn) await yieldFn()
+  }
+  // 剩余：声明行 + 会话行（一次删完——体量远小于消息面）
+  db.exec("BEGIN IMMEDIATE")
+  try {
+    db.prepare("DELETE FROM tool_calls WHERE sid = ?").run(sid)
+    db.prepare("DELETE FROM sessions WHERE id = ?").run(sid)
+    db.exec("COMMIT")
+  } catch (e) { try { db.exec("ROLLBACK") } catch { /* ignore */ } throw e }
 }
 
 /** 单会话清行（源消失面——单事务；幂等）：删四表该会话行 + 推进 `pass_at`
@@ -229,16 +282,16 @@ export function insertSession(db, row) {
   const old = findSessionByCwdSlot(db, row.cwd_key, row.slot)
   if (old) deleteSessionRows(db, old.id, { fromIdx: null })
   const r = db.prepare(
-    `INSERT INTO sessions (cwd_key, slot, file, cwd, title, identity, src, updated_at, indexed_at, seg_n, seg_bytes, seg_mtime, tail_hash)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (cwd_key, slot, file, cwd, title, identity, src, updated_at, indexed_at, seg_n, seg_bytes, seg_mtime, tail_hash, seg_ready)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(row.cwd_key, row.slot, row.file, row.cwd ?? null, row.title ?? null, row.identity ?? null, row.src,
-    row.updated_at ?? null, row.indexed_at ?? null, row.seg_n ?? 0, row.seg_bytes ?? 0, row.seg_mtime ?? 0, row.tail_hash ?? "")
+    row.updated_at ?? null, row.indexed_at ?? null, row.seg_n ?? 0, row.seg_bytes ?? 0, row.seg_mtime ?? 0, row.tail_hash ?? "", row.seg_ready ?? 0)
   return Number(r.lastInsertRowid)
 }
 
 /** 会话级元数据 / 水位推进（单语句——写面在同一事务内调用）。 */
 export function updateSession(db, sid, patch) {
-  const cols = ["cwd", "title", "identity", "src", "updated_at", "indexed_at", "seg_n", "seg_bytes", "seg_mtime", "tail_hash"]
+  const cols = ["cwd", "title", "identity", "src", "updated_at", "indexed_at", "seg_n", "seg_bytes", "seg_mtime", "tail_hash", "seg_ready"]
   const set = cols.filter((c) => patch[c] !== undefined)
   if (set.length === 0) return
   db.prepare(`UPDATE sessions SET ${set.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...set.map((c) => patch[c]), sid)

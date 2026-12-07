@@ -13,14 +13,13 @@ import { readdir, stat } from "node:fs/promises"
 import { join, basename, extname, relative } from "node:path"
 // 排除名单单源（零依赖叶档 `skip-dirs.mjs`——2026-10-27 四份名单合一）：本档不再持本地副本。
 // 两项旧值随之退场：`turbo`（无点，笔误——另三份都是 `.turbo`）、`bin`（`thincoder-cli/bin/**`
-// 是 CLI 入口、产品代码，不该从任何面上被剪掉）。
-import { SKIP_DIRS } from "../skip-dirs.mjs"
+// 是 CLI 入口、产品代码，不该从任何面上被剪掉）。二进制扩展名同样住那里（与 `ls` 共用一份）。
+import { BINARY_EXTS, SKIP_DIRS } from "../skip-dirs.mjs"
 // 过程档默认排除 + 层标识（机制 = `docs/core/design/TOOLS.md` §7.1）：只对**档结果**判，目录节点照留。
 import { isProcessDocPath, layerLabel, processDocsReport } from "./process-doc-mark.mjs"
 
 const MAX_ENTRIES = 200
 const DEFAULT_DEPTH = 3
-const BINARY_EXTS = new Set([".exe", ".dll", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".7z", ".mp3", ".mp4", ".woff", ".woff2", ".ico"])
 
 // ─── cwd 归一注入缝（#56——「cwd 归一开关按端注入」，形态参 §2.13.5 注入缝）─────────
 /**
@@ -44,7 +43,7 @@ export const treeTool = {
     properties: {
       path: { type: "string", description: "Root directory (default cwd)" },
       depth: { type: "integer", description: `Tree depth (default ${DEFAULT_DEPTH}, max 6)` },
-      count: { type: "boolean", description: "Summary mode: one row per directory (up to `depth`), right column = that directory's recursive file count — no file names are listed. A row also says how many of its own files it contains and how many process docs were excluded from its count. Counts ignore `depth`; only the listed directory levels do. Each row also carries graph signals when the graph is available: `←N` cross-directory inbound import edges, `hub <file>(N)` the most-imported file in that subtree, `⚠cycle a↔b` directory-level cycles, and `entry N` files with no in-repo importer. When the graph is unavailable all four say `n/a` (never `0`) and the output starts with a line saying why. Omit for the normal tree" },
+      count: { type: "boolean", description: "Summary mode: one row per directory (up to `depth`), right column = that directory's recursive file count — no file names are listed. A row also says how many of its own files it contains and how many process docs were excluded from its count. Counts ignore `depth`; only the listed directory levels do. Each row also carries graph signals when the graph is available: `←N` cross-directory inbound import edges, `hub <file>(N)` the most-imported file in that subtree (`<file>` is a path relative to that row's directory, so it can be located directly), `⚠cycle a↔b` directory-level cycles, and `entry N` files with no in-repo importer. When the graph is unavailable all four say `n/a` (never `0`) and the output starts with a line saying why. Omit for the normal tree" },
       includeProcessDocs: { type: "boolean", description: "Include process-layer docs (batch records, archived material) — omitted = excluded by default; true = include them" },
     },
     required: [],
@@ -247,7 +246,10 @@ function graphColumns(r, signals) {
     parts.push(`←${inbound}`)
     if (inbound > 0) {
       const h = signals.hub.get(relDir)
-      if (h) parts.push(`hub ${basename(h.file)}(${h.count})`)
+      // 相对**该行目录**的路径，不是 basename：hub 是子树聚合的结果，被点名的档可以在下面好几层，
+      // 只给 basename 时既读不出它在哪，也拼不回可用路径（被动种子面要拿它当种子）。
+      // 它必在该行子树内（`hub` 沿祖先链聚合），所以 `relative` 不会回出 `../`。
+      if (h) parts.push(`hub ${relative(r.dir, signals.absOf(h.file)).replace(/\\/g, "/")}(${h.count})`)
     } else {
       parts.push("无入边")
     }
@@ -298,6 +300,9 @@ async function loadDirSignals(root) {
       return {
         available: true,
         relDirOf: (abs) => relDirOf(resolved.root, abs),
+        // 图里的 `hub.file` 是**仓内相对路径**；渲染时要换成「相对该行目录」的形，故交回一个
+        // 由它拼绝对路径的取值口。`relDirOf` 已是同一次解析的产物，两者放在同一处返回。
+        absOf: (rel) => join(resolved.root, rel),
         ...buildDirSignals(db),
       }
     } finally {

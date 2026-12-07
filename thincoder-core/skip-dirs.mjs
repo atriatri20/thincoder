@@ -49,6 +49,14 @@ export const SKIP_DIRS_FOLD = new Set([
 /** 目录名前缀族（`bazel-<workspace>` 无法枚举——workspace 名任意）。 */
 export const SKIP_DIR_PREFIXES = ["bazel-"]
 
+/** 二进制扩展名（小写）——预览与计数面直接跳过：二进制档既不是代码也不是文档，
+ *  给它们算「N 个档」只会把「这目录有什么」搅浑。`tools/tree.mjs` 与 `doc-graph/ls-work-graph.mjs`
+ *  共用这一份：同一目录在两个工具里不能一个算进去、一个不算。 */
+export const BINARY_EXTS = new Set([
+  ".exe", ".dll", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".docx", ".xlsx", ".pptx",
+  ".zip", ".7z", ".mp3", ".mp4", ".woff", ".woff2", ".ico",
+])
+
 /**
  * 构建产物目录族——**只在大纲编撰面生效**，不进 `SKIP_DIRS`、不改索引准入：
  * 库里的行照留（由维护面按 `ENOENT` 判死），只是不进大纲三段

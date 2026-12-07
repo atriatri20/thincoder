@@ -4,8 +4,9 @@
  * inbox = `~/.thincoder/inbox/{sessionId}/{msgId}.json`，内容 `{ msgId, text, sentAt, re?, from: { sessionId, end, cwd } }`；
  * 原子写 = `writeSessionFile`（§4.4.1 同原语）。
  *
- * **取件口径 = 一次性**：取到即 `rename` → 删除；进程重启零重放；目标在取走前死掉的残留条目由扫描按
- * `INBOX_STALE_MS` 清理并记 `logEvent`，**不重投**——这就是「不落待取队列」的落地形态。
+ * **取件口径 = 一次性**：取到即夺得取件权并删除；进程重启零重放；目标在取走前死掉的残留条目由扫描按
+ * `INBOX_STALE_MS` 清理并记 `logEvent`，**不重投**——这就是「不落待取队列」的落地形态。取件权首选
+ * `rename`，在它不可用的文件系统上降级为 `copy` + `unlink`（仍不重复交付，见 `takeInbox`）。
  *
  * **可达性 = 写前一次，四态全部当场报错点名**（D-MI26，与感知面 D-MI10 方向相反）：
  * 无此会话 ∥ dead ∥ unknown ∥ inbox 不可写。**判据三条 = 名册有条目 ∧ pid 活 ∧ inbox 目录可写**；
@@ -22,7 +23,7 @@
  * 回程消息原样注入（不改写、不报错、不丢弃——处置在取件面）。形不合（非字符串 / 空串 / 超长）拒发点名，
  * 与另两参同一口径：不静默丢弃一个坏值。
  */
-import { readdirSync, renameSync, readFileSync, statSync, unlinkSync } from "node:fs"
+import { readdirSync, renameSync, readFileSync, statSync, unlinkSync, copyFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { randomBytes } from "node:crypto"
 import { configDir } from "./config-io.mjs"
@@ -42,7 +43,7 @@ export const MAX_RE_LEN = 128
 /** 收件箱根目录（缝外 = `~/.thincoder/inbox`）。 */
 let _dirOverride = null
 export function _setInboxDirForTest(dir) { _dirOverride = dir }
-export function _resetInboxDirForTest() { _dirOverride = null }
+export function _resetInboxDirForTest() { _dirOverride = null; _fallbackLogged.clear() }
 export function inboxRoot() { return _dirOverride ?? join(configDir, "inbox") }
 export function inboxDir(sessionId) { return join(inboxRoot(), sessionId) }
 
@@ -127,19 +128,61 @@ export async function sendMessage({ sessionId, text, re } = {}, { cwd = null } =
 }
 
 /**
- * 取件（**一次性**）：本会话 inbox 下全部 `*.json` 逐条 `rename` → 读 → 删；返回消息数组（按 id 时序）。
- * `rename` 是取件权的唯一闸（并发两取件只有一个 rename 成功）⇒ 进程重启零重放、二次取件零命中。
+ * 取件（**一次性**）：本会话 inbox 下全部 `*.json` 逐条「夺得取件权 → 读 → 删」；返回消息数组（按 id 时序）。
+ * 取件权首选 `rename`（并发两取件只有一个 rename 成功）——但 **rename 失败不等于被抢走**：源还在就直接
+ * `continue` 会把「取件失败」当成「已被取走」，消息永远卡在 inbox 而取件面报空。故失败时以 `existsSync(src)`
+ * 定去留（不用错误码：异常环境下 renameSync 报的码与「源没了」重合），源还在则退化为 `copyFileSync` +
+ * `unlinkSync`。进程重启零重放、二次取件零命中不变。
  * 损坏条目：删 + `logEvent`（不重投、不阻塞后续条目）。
  */
+// 取件权的 rename 调用点（**测试缝**：注入一个必抛的函数即可验降级路径，不依赖坏文件系统）。
+let _renameForTake = renameSync
+export function _setTakeInboxRenameForTest(fn) { _renameForTake = fn ?? renameSync }
+
+// 降级日志去重：同一会话同一个文件只记一次，不每拍重刷。
+// 有上限：去重只是降噪手段，不是状态——满额后清空重来，避免长跑进程无界成长。
+const _fallbackLogged = new Set()
+const FALLBACK_LOG_MAX = 200
+
+function noteFallback(sessionId, name) {
+  const key = `${sessionId}\u0000${name}`
+  if (_fallbackLogged.has(key)) return
+  if (_fallbackLogged.size >= FALLBACK_LOG_MAX) _fallbackLogged.clear()
+  _fallbackLogged.add(key)
+  logEvent("ev:inbox-take-fallback", { session: sessionId, file: name })
+}
+
 export function takeInbox(sessionId = getSessionId()) {
   const dir = inboxDir(sessionId)
   let names
-  try { names = readdirSync(dir) } catch { return [] } // 目录未生 ⇒ 零件
+  // 目录不存在 = 零件（正常态，裸会话未收过消息）；其它读错（权限 / I/O）= 取件面真的看不见，
+  // 不能和「没有消息」混为一谈——记一条日志，否则消息卡在盘上而无人知道原因。
+  try { names = readdirSync(dir) } catch (e) {
+    if (e?.code !== "ENOENT") logEvent("ev:inbox-dir-unreadable", { session: sessionId, code: e?.code ?? "unknown" })
+    return []
+  }
   const taken = []
   for (const name of names.filter((n) => n.endsWith(".json")).sort()) {
     const src = join(dir, name)
     const dst = `${src}.taken`
-    try { renameSync(src, dst) } catch { continue } // 已被取走 ⇒ 跳过（一次性，不重取）
+    // 取件权 = rename 独占；失败时**不能一律 `continue`**——那会把「取件失败」当成「已被别的取件者
+    // 抢走」，消息留在盘上而本拍报空（取件面读到 0 条，消息永不取走）。判据用「源还在不在」、不用错误
+    // 码：某些环境下 renameSync 报的码与「源没了」重合（本机实测：Windows 上 Node 对同目录重命名
+    // 报 ENOENT，而源文件明明存在），靠码分不开。源还在 ⇒ 退化为 copy+unlink：copy 成功而 unlink
+    // 失败的进程在 catch 里退出、不读 dst，故「取件一次性」仍成立（不重复交付）。
+    try {
+      _renameForTake(src, dst)
+    } catch {
+      if (!existsSync(src)) continue // 真被别的取件者赢走了（一次性口径，不重取）
+      noteFallback(sessionId, name)
+      try {
+        copyFileSync(src, dst)
+        unlinkSync(src)
+      } catch (e) {
+        logEvent("ev:inbox-take-error", { session: sessionId, file: name, code: e?.code ?? "unknown" })
+        continue
+      }
+    }
     let msg = null
     try { msg = JSON.parse(readFileSync(dst, "utf8")) } catch { msg = null }
     try { unlinkSync(dst) } catch { /* 删除失败：下次扫描按残留清理 */ }

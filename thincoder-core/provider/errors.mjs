@@ -56,10 +56,10 @@ export function isNonRetryableError(status, text) {
   return false
 }
 
-/** 图像语义拒绝词表（PROVIDER.md §6.26——词表可扩 = 一处改）。 */
+/** 图像语义拒绝词表（PROVIDER.md §10 图像与签名——词表可扩 = 一处改）。 */
 export const IMAGE_REJECTION_RE = /image|图片|图像|视觉|vision|multimodal/i
 
-/** 错误文本具图像语义否（§6.26 T1 判据件——纯函数；未知文本 ⇒ false）。 */
+/** 错误文本具图像语义否（PROVIDER.md §10 图像与签名——纯函数；未知文本 ⇒ false）。 */
 export function looksLikeImageRejection(text) {
   return IMAGE_REJECTION_RE.test(String(text ?? ""))
 }
@@ -136,10 +136,29 @@ export function classifyResponsesErrorCode(code) {
   }
 }
 
-/** 越窗报文特征（§6.17 HTTP 400 分类——三个渠道的逐字形态；词表就这一处）。 */
-const CONTEXT_OVERFLOW_PHRASES = ["maximum context length", "context_length_exceeded", "prompt is too long"]
+/** 越窗报文特征（PROVIDER.md §4.1 HTTP 400 分类——三个渠道的逐字形态；词表就这一处）。
+ *  `maximum prompt length` 也在内：否则 `SERVER_WINDOW_RE` 的 `prompt` 分支永远是死代码
+ *  （一个永远进不来的形态分派 = 读者以为支持、实际不支持）。 */
+const CONTEXT_OVERFLOW_PHRASES = ["maximum context length", "maximum prompt length", "context_length_exceeded", "prompt is too long"]
 
-/** 越窗 typed 错误（§6.17）：三实数逐字带出（prompt / max_tokens / 窗口，另附 limit）；kind / retryable
+/** 报文里的服务端窗口数字——`maximum context length is 524288 tokens` ·
+ *  `maximum prompt length is N` 一类形态（不区分大小写，容许中间夹字）。
+ *  取不到 ⇒ `null`（不发明数字）：不同渠道的报文形态不一，取不到就是取不到，
+ *  上层按「未实测」处理即可（解析链落下一层，行为与无本层时逐位相同）。 */
+const SERVER_WINDOW_RE = /maximum\s+(?:context|prompt)\s+length\s+is\s+(\d+)/i
+
+/** 从 400 报文里取服务端自报的窗口（token）。**服务端是唯一知道真实窗口的一方**，
+ *  而它只在越窗报错里说出来——不取这个数，压缩线就按静态表立在服务端不接受的位置
+ *  （2026-12-07：表写 1,000,000、服务端 524288、压缩线 768,928 永不可达，强压两轮仍 400）。
+ *  纯函数、零 IO：调用面在 `markContextOverflow`（HTTP 400 分类出口）。 */
+export function observedContextFromText(text) {
+  const m = SERVER_WINDOW_RE.exec(String(text ?? ""))
+  if (!m) return null
+  const n = Number(m[1])
+  return Number.isInteger(n) && n > 0 ? n : null
+}
+
+/** 越窗 typed 错误（PROVIDER.md §4.1）：三实数逐字带出（prompt / max_tokens / 窗口，另附 limit）；kind / retryable
  *  复用同族既有词表（`classifyResponsesErrorCode("context_length_exceeded")`），零新词。
  *  `basis` = 被判那个数的口径（`"measured"` ∥ `"estimated"`，§2.5）：A 之后这个数可能来自整量实测、
  *  也可能来自发送面估算，两个口径的数不同量——不标口径，读者拿它跟状态行比对时分不出比的是哪一个。
@@ -220,7 +239,9 @@ export function assertPromptFits(provider, estPrompt, logCtx, budget, measuredPr
   )
 }
 
-/** HTTP 400 越窗报文 ⇒ typed 错误（§6.17）；未命中 ⇒ 原样返回入参错误（不发明分类）。 */
+/** HTTP 400 越窗报文 ⇒ typed 错误（PROVIDER.md §4.1）；未命中 ⇒ 原样返回入参错误（不发明分类）。
+ *  命中时另挂 `observedContextTokens`（若报文给了数）：服务端自报的真实窗口，
+ *  由 `turn-loop.mjs` 写进 `model-context.mjs` 的 L1b 层，让随后的预算重算与强压发生在真实窗口上。 */
 export function markContextOverflow(error, status, text) {
   if (status !== 400) return error
   const lower = String(text ?? "").toLowerCase()
@@ -229,5 +250,7 @@ export function markContextOverflow(error, status, text) {
   error.kind = cls.kind
   error.retryable = cls.retryable
   if (cls.hint) error.message += `（${cls.hint}）`
+  const observed = observedContextFromText(text)
+  if (observed !== null) error.observedContextTokens = observed
   return error
 }

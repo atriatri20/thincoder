@@ -109,6 +109,7 @@ export function attachComposer(host, deps = {}) {
   const pushSubs = []
   let panel = null
   let noticesAnchor = null
+  let openModelMenuRef = null // issue IL11C3：fallback 提示行动作钮出口（装配期后置位 —— 访问器注入同步派生面）
 
   const slotEl = () => (typeof document === "undefined" ? null : document.querySelector(COMPOSER_SLOT))
   const activeKey = () => store.get()?.activeSession ?? null
@@ -169,6 +170,7 @@ export function attachComposer(host, deps = {}) {
     store, activeKey, call, push, pushSubs, wire,
     panelOf: () => panel,
     noticesOf: () => noticesAnchor,
+    openModelMenu: () => openModelMenuRef === null ? undefined : openModelMenuRef(), // issue IL11C3：动作出口——装配前未接线 ⇒ undefined（消费面记错，零静默）；返回面板的 `true`/`false` 读数
   })
 
   // 本地先行块登记（`noteEcho`）与**退流**（`retractEcho`）随写面出档 `renderer/composer-wire.mjs`（收正轮拆分）；
@@ -303,6 +305,7 @@ export function attachComposer(host, deps = {}) {
     if (panel === null || typeof panel.openModelMenu !== "function") return false
     return panel.openModelMenu(anchorEl, onPicked) === true
   }
+  openModelMenuRef = openModelMenu // issue IL11C3：装配期后置位（访问器注入随动派生面——fallback 提示行动作钮出口）
 
   return { submit, refresh, keys: COMPOSER_KEYS, detach, refreshCandidates: sync.refreshCandidates, printHelp, openModelMenu }
 }

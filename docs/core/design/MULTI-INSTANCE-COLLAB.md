@@ -58,6 +58,12 @@ fields 级 read-modify-write 保留另一面与未知字段；`writeSessionFile`
 
 残留清扫 = `sweepInbox`（同上档）：超过 `INBOX_STALE_MS`（同上档，24 h）且目标已不在世的条目删除并记 `logEvent`，不重投。
 
+取件 `takeInbox`（同上档）的取件权首选 `rename`（并发两取件只一个成功），失败时**不据错误码定去留**：异常文件系统下 `renameSync` 报的码与「源没了」重合（本机（Windows）实测：Node 对同目录重命名报 `ENOENT`，而源文件明明存在；同一环境下 `linkSync` 同样报 `ENOENT`，故不用硬链接作闸）——这是**单机读数，不是平台事实**；靠码分不开 ⇒ 判据用 `existsSync(src)`，源还在则退化为 `copyFileSync` + `unlinkSync`。
+
+降级**仍不破坏「取件一次性」**（需求 `MULTI-INSTANCE-COLLAB.md` §4 第 34 条）：`copy` 成功而 `unlink` 失败的进程在 `catch` 里退出、不读 `dst`，而 `copy` 本身失败的进程也不读 ⇒ 同一条消息只被一个进程返回。`rename` 静默降级首次记 `ev:inbox-take-fallback`（按会话+文件名去重，有上限），降级本身失败记 `ev:inbox-take-error`。
+
+**已知风险（本批认同但未修）**：写面非原子 × 取件面删坏档 = 一个静默丢消息窗口——`writeSessionFile` 在 rename 不可用的环境走回落写正文，若 `takeInbox` 恰好读到半截 JSON，会被当「损坏条目」删除并记 `ev:inbox-bad`，不重投。修它需写面加读校验（写完自己读回验证）或取件面加一次重试，两者都是设计变更，不在本批范围。
+
 ## 6. 取件闩
 
 `createInboxWatch({ ready, isBusy, onTake, onBlocked, onPending, sessionId, timer, clear })` = `thincoder-core/instance-inbox-watch.mjs`；`sessionId` 缺省 = 本进程会话，取件与待取计数同源。自续有界拍 `INBOX_POLL_MS`（同上档，1000 ms）：

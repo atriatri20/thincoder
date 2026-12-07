@@ -19,7 +19,8 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 
 - 候选来自运行期 /models；providers[].models 与 providers[].model 不是当前选择源。
 - defaultModel 使用 provider:model；显式合法复合值不要求出现在候选里。
-- 会话槽选择优先于默认；无有效默认时可运行回退必须明示。
+- 会话槽选择优先于默认；无有效默认时可运行回退必须明示。**「明示」= 指出该去哪选**，不是打一行日志继续跑（2026-12-07 · 台账 #176）：`fallback` 态下 `model` 可能为 `null`（`resolveProviderPlan` 模型面第③档），那时任何端都发不出成功请求（`assertProviderModel` 拒绝空 model）。有界面的端在进界面或提交时引导选模型（TUI 弹 picker ∥ VSC 与桌面在提交面拦并打开模型菜单）；无界面的端提前拒（CLI `chat` 可读错误 + 退出码 1 ∥ ACP 的 `session/prompt` 返 `INVALID_PARAMS`，但 `session/new` ∥ `load` ∥ `list` 照常放行，否则「建会话 → 选模型 → 再发」这条正路被堵死）。`fallback` **不等于**无模型：`defaultModel` 是「其他渠道:模型」而本渠从槽取到时仍带模型，不该拦。
+- 明示面按**本会话能否开工**判在场，不按 config 是否有默认模型（2026-12-07 · 台账 #178）：用户已在会话槽选定模型（`fallback` 态下 `sessionUsable` 为真）⇒ 提示行/横幅退场，不许再挂「默认模型未设置」。判据单源 = `resolveProviderPlan` 的 `sessionUsable`（= `model !== null`）；`state` 的 config 级语义不变（KD-841-3）。「已配置」与「无 provider」两态的既有呈现不受本判据影响。
 - 候选未命中不静默改变当前选择。
 - 配置迁移保留凭据与 defaultModel，清理旧模型字段。
 
@@ -27,7 +28,7 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 
 - 静态查表按模型名最后一个 `/` 段、大小写不敏感和当前前缀规则。
 - modelContext 与列表 id 按末段相等，不向同族长名发散。
-- 上下文优先级：modelContext[K] → 列表自报 token → 静态表 → DEFAULT_SPEC。旧键 provider.context 已于 2026-11-29 退役，不再参与解析（写在配置里的该键静默忽略）。
+- 上下文优先级：modelContext[K] → 服务端实测（越窗 400 报文自报）→ 列表自报 token → 静态表 → DEFAULT_SPEC。旧键 provider.context 已于 2026-11-29 退役，不再参与解析（写在配置里的该键静默忽略）。
 - 列表字段兼容 context_window/context_length/max_model_len。输出上限字段兼容 max_output_tokens/max_completion_tokens。
 - 输出预留优先级（四档序，全项目统一编号）：① 本次调用的显式预留（`chat()` 的 `opts.reserveTokens`，引擎内部覆盖，不是用户旋钮）→ ② 端自报的输出上限 → ③ 静态表 maxOutput → ④ 静态表未命中该模型时取模型窗口 ÷ 4。自报值超过静态表 4 倍时告警，照用不截断。用户面渠道级键 providers[].maxTokens 已于 2026-12-03 退役：只停读，不归一 ∥ 不剥键 ∥ 不告警，写它不再影响任何预算读数。
 - 非法值落下一层；异常大值照用并告警，不静默截断。
@@ -54,4 +55,4 @@ Google 渠道可按渠道开启搜索接地（`providers[].grounding`）：开�
 
 ## 7. 验收
 
-验证各 transport、流帧、配对、工具参数投影、错误分类、无 key、窗口四层、模型放行、列表失败、请求头、图像自愈和跨端一致性。具体模型能力以当前一手来源与实测为准。
+验证各 transport、流帧、配对、工具参数投影、错误分类、无 key、窗口五层、模型放行、列表失败、请求头、图像自愈和跨端一致性。具体模型能力以当前一手来源与实测为准。

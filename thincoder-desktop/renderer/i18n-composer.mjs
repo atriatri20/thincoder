@@ -8,8 +8,8 @@
  * 六件内取词走核 `i18n.t` —— 端侧经注册面 `setStringsSink(setStrings)` 注入，注册单点 = `renderer/app.mjs`；
  * 本档零装配逻辑，纯词表 —— 合并点仍 = `renderer/i18n.mjs` `HOST_DICT` 两语展开）。
  *
- * 分组（51 键 · 五组，按消费源档）：
- *   ① 提交面 ∕ 输入行（`panel.mjs` ∕ `attach.mjs` ∕ `atmenu.mjs`：placeholder 三态 + 守卫两词 + 满队 toast + 钮面四键〔car2 批〕+ a11y 五键〔car2 批〕）十五键；
+ * 分组（**55 键** · 五组，按消费源档；数字为 2026-12-07 实量——原写「51 键」已漂 3，以后改键请重数不手算）：
+ *   ① 提交面 ∕ 输入行（`panel.mjs` ∕ `attach.mjs` ∕ `atmenu.mjs`：placeholder 三态 + 守卫两词 + 满队 toast + 钮面四键〔car2 批〕+ a11y 五键〔car2 批〕+ **`input.pickModel`**〔台账 #176〕）十九键；
  *   ② 控件行 ∕ AUTO 确认（`controls.mjs`：五键 + 钮面五键〔car2 批〕+ a11y 六键〔car2 批〕）十六键；
  *   ③ 模型 ∕ 推理两浮层（`model-menu.mjs`）十一键（含 footer 三出口 —— 桌面出口映射 = 设置面，见批档 §2.2 A8）；
  *   ④ 推理档位词八键（`model-menu.mjs` `reasoning.<level>` 动态取词 —— 枚举 = 核 `specForModel().reasoningEffortEnum`
@@ -25,6 +25,7 @@ export const COMPOSER_DICT = Object.freeze({
   en: {
     // ── ① 输入行 ∕ 提交面（`panel.mjs`）──
     "input.placeholder": "Ask ThinCoder... (Shift+Enter for new line)",
+    "input.pickModel": "Pick a model first — no default model is set yet.",
     "input.busyPlaceholder": "Main session busy — Enter submit is restricted — you can keep typing",
     "input.slotFull": "Task running — the queue is full (8 messages); wait for them to be processed before submitting again.",
     "input.interruptPlaceholder": "Interrupt — inject a message… (Enter to send, Esc to cancel)",
@@ -91,6 +92,7 @@ export const COMPOSER_DICT = Object.freeze({
   zh: {
     // ── ① 输入行 ∕ 提交面 ──
     "input.placeholder": "向 ThinCoder 提问...（Shift+Enter 换行）",
+    "input.pickModel": "请先选一个模型——当前还没设置默认模型。",
     "input.busyPlaceholder": "主会话处理中——Enter 提交受限——可继续输入",
     "input.slotFull": "主会话处理中——排队已满 8 条消息，请等其处理完成后再发送",
     "input.interruptPlaceholder": "中断 — 注入消息…（Enter 发送，Esc 取消）",

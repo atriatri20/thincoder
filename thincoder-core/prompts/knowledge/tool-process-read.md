@@ -3,9 +3,6 @@ aliases: 进程, 只读进程
 
 这一工具面承载的动作：`list`（默认）。它每个进程返回一行（名称 / PID，Windows 上另加内存）。
 
-**改用 process，而不是 bash：**
-- `tasklist`（Windows）/ `ps aux`（POSIX）→ process
-
 参数：
 - action（可选，默认 'list'）：list —— 显示运行中的进程
 - name：（list）子串过滤（不区分大小写），例如 "node"、"python"

@@ -117,7 +117,12 @@ export function createTurnInput({ post, ensure, flights, queued, chain, suspensi
     drive(key, agent, attached.text, attached) // 回合驱动尾（续发径同源）
     // #841（「provider 态投影注」）：成功回执携 `providerState` —— 发送时点刷新（渲染面落切片 ⇒
     // 提示带明示行重派生）；失败径零叠加（沿 #840 `providerKind` 面）。
-    const providerState = providerStateOf(agent.config)
+    // 2026-12-07 三端一致批：喂**本会话槽**（`agent.activeProvider/activeModel` —— `applySession` 落）⇒
+    // `sessionUsable` 含会话选定 —— 用户选完模型发出首条消息时，提示行据此退场（config 级 `state` 仍 `fallback`）。
+    const providerState = providerStateOf(agent.config, {
+      provider: agent.activeProvider ?? null,
+      model: agent.activeModel ?? null,
+    })
     return attached.degraded ? { ok: true, degraded: attached.degraded, providerState } : { ok: true, providerState }
   }
 

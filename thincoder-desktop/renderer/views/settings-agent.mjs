@@ -1,8 +1,8 @@
 /**
  * settings-agent.mjs — 设置面 agent 段体（「桌面处理流 · VSC 对齐」批 R8 · 自 `renderer/views/settings-sections.mjs`
- * 拆出 —— 300 行层拆分，零语义变化）：可编辑类型闭集 ∕ 具名控件**二十八键**表（`NAMED_FIELDS`，条数以表字面量为准）∕
+ * 拆出 —— 300 行层拆分，零语义变化）：可编辑类型闭集 ∕ 具名控件**三十键**表（`NAMED_FIELDS`，条数以表字面量为准）∕
  * 具名控件行与出值 ∕ `agentBody`。
- * 面形要点（随迁）：agent 参数（**具名控件二十八键** + 即改即存 —— 「对齐第三批」P15 十键 + **R7 增
+ * 面形要点（随迁）：agent 参数（**具名控件三十键** + 即改即存 —— 「对齐第三批」P15 十键 + **R7 增
  * `agent.autoThink`**〔auto-think 档〕+ **B10 W3 增七键**：S10 子代理模型槽六件（`agent.subagentModel` +
  * `agent.subagentModels.{explore,plan,coder,eng-coder,eng-designer}` —— 模型**选择器**，候选 = `model:list`
  * 投影 · 写 `settings:agent` patch 同键 · 清空 = 删键）+ S14b guard 开关（`agent.advisor.guard` —— 值面 =
@@ -24,7 +24,7 @@ const EDITABLE_KINDS = Object.freeze(["string", "number", "boolean"])
  *  照出空控件，禁假造值）：S10 模型槽 ∕ S11 推理档 ∕ S14b guard 开关。 */
 const SELF_FACED_KINDS = Object.freeze(["mode", "model", "effort", "guard"])
 
-/** agent 具名控件**二十八键**（「对齐第三批」P15 十键 + R7 增 `agent.autoThink`〔auto-think 档〕+ B10 W3 七键 + 注入开关三键（#1420 #1465）
+/** agent 具名控件**三十键**（「对齐第三批」P15 十键 + R7 增 `agent.autoThink`〔auto-think 档〕+ B10 W3 七键 + 注入开关三键（#1420 #1465）
  *  + 本批增 `agent.keepToolTurns`〔保留窗宽——0 ∥ 缺省 = 全部保留〕
  *  —— 本表 = 键集 / 词键 / 表定控型三面单源）：
  *  `path` = 全点分路径（字段读面同域；缺字段面 ⇒ 表定控型照出空控件）；`kind` = 字段缺位时的控型回退；
@@ -76,6 +76,11 @@ export const NAMED_FIELDS = Object.freeze([
   // 规划步（CONFIG.md §5.7 / AGENT-LOOP.md §7.3）：总开关 + 节拍两具名键。写径与其余具名键同一条（`settings:agent` 单键 patch，值域在主进程）。
   { path: "agent.planningNextMoves.enabled", word: "settings.planningNextMoves", kind: "boolean" },
   { path: "agent.planningNextMoves.intervalTurns", word: "settings.planningIntervalTurns", kind: "number" },
+  // 规划步模型与思考强度（CONFIG.md §5.7）：模型 = `provider:model` 复合串选择器（空选 = 删键回继承会话模型）；
+  // 强度档候选 = 该规划模型的 `effortEnum`（归属模型由 `planningTargetOf(section, fields)` 从
+  // `agent.planningNextMoves.model` 字段取，缺则回落**会话激活模型** `section.activeModel`）。
+  { path: "agent.planningNextMoves.model", word: "settings.planningModel", kind: "model" },
+  { path: "agent.planningNextMoves.reasoningEffort", word: "settings.planningEffort", kind: "effort" },
 ])
 
 /** 列表切片：缺 / 非数组 ⇒ 空表（零节点 —— 禁假数据）。 */
@@ -111,6 +116,29 @@ function advisorEffortValue(fields) {
  *  与主侧写面同源同序 —— S11 收正 · 顾问评审 🟡2；缺 ⇒ `null` 即枚举空，零假造）。 */
 const advisorTargetOf = (section) => str(section?.advisorModel)
 
+/** 规划步推理档候选归属模型（CONFIG.md §5.7）：优先取已配的规划模型
+ *  （`agent.planningNextMoves.model` 字段值，`provider:model` 复合串 —— 取模型段）；
+ *  缺 ⇒ **回落会话模型**（与核同源：`resolvePlanningModelParams` 在规划模型缺席时把 effort 叠加到
+ *  `agent.modelParams`，生效模型 = 会话模型；**不是**顾问模型）。`section.activeModel` = 会话激活模型单档。零假造。 */
+function planningTargetOf(section, fields) {
+  const raw = str(fields.get("agent.planningNextMoves.model")?.value)
+  if (raw !== null) {
+    const at = raw.indexOf(":")
+    return at > 0 ? raw.slice(at + 1) : raw
+  }
+  return str(section?.activeModel)
+}
+
+/** 推理档现值 + 候选归属模型：按控件路径分派（advisor 走 `advisorEffortValue`/`advisorTargetOf`，
+ *  规划步走规划模型的 `reasoningEffort`/`planningTargetOf`）。两族的「读面两 off 形 ⇒ none」规则同源。 */
+function effortFaceOf(entry, fields, section) {
+  if (entry.path === "agent.planningNextMoves.reasoningEffort") {
+    const eff = fields.get(entry.path)
+    return { current: typeof eff?.value === "string" ? eff.value : "", target: planningTargetOf(section, fields) }
+  }
+  return { current: advisorEffortValue(fields), target: advisorTargetOf(section) }
+}
+
 /** 选项集（值字面）：占位项恒首（值 `""`）+ 逐候选去重 + **表外现值自成一选项**（禁吞 · 零改写——
  *  沿 models 段 picker 同律）。 */
 function selectOptions(values, current, placeholder) {
@@ -139,13 +167,15 @@ function submodelOptions(section, current) {
   return selectOptions(values, current, t("settings.inherit"))
 }
 
-/** advisor 推理档选项（S11）：占位 `—`（值 `""` = 中性 ⇒ 删两记）+ `none`（关思考 ⇒ 族别 off 形）
- *  + 该模型 `effortEnum`（滤 `"none"` ∕ `"enabled"` ∕ 空串 —— 两特值已占位）+ 表外现值自成一选项（禁吞）。 */
-function effortOptions(section, current) {
-  const target = advisorTargetOf(section)
+/** 推理档选项（S11/规划步）：占位 `—`（值 `""` = 中性 ⇒ 删记）+ 该模型 `effortEnum`（滤 `"none"` ∕ `"enabled"`
+ *  ∕ 空串）+ 表外现值自成一选项（禁吞）。
+ *  `withNone` = advisor 专有——「关思考」特值（写面按族取 off 形）；规划步**不含**它：核
+ *  `resolvePlanningModelParams` 按字面叠加 `reasoningEffort`，没有 off 形接线（与 VSC `effortSelectView` 同面）。 */
+function effortOptions(section, current, target, withNone) {
   const entry = listOf(section?.models).find((row) => row?.id === target)
   const levels = listOf(entry?.effortEnum).filter((level) => typeof level === "string" && level !== "" && level !== "none" && level !== "enabled")
-  return selectOptions(["none", ...levels], current, t("settings.noneMark"))
+  const values = withNone ? ["none", ...levels] : levels
+  return selectOptions(values, current, t("settings.noneMark"))
 }
 
 /** 新会话默认工作模式：固定三档，无自由文本或额外清除态。 */
@@ -187,8 +217,10 @@ function namedFieldNode(entry, field, section, handlers) {
     const props = { class: "settings-field", id }
     control = { tag: "select", props: onNamed === undefined ? { ...props, disabled: true } : { ...props, onChange: onNamed }, children: modeOptions(fields) }
   } else if (entry.kind === "model" || entry.kind === "effort") {
-    const current = entry.kind === "model" ? modelValueOf(fields, id) : advisorEffortValue(fields)
-    const options = entry.kind === "model" ? submodelOptions(section, current) : effortOptions(section, current)
+    const current = entry.kind === "model" ? modelValueOf(fields, id) : effortFaceOf(entry, fields, section).current
+    const options = entry.kind === "model"
+      ? submodelOptions(section, current)
+      : effortOptions(section, current, effortFaceOf(entry, fields, section).target, entry.path !== "agent.planningNextMoves.reasoningEffort")
     const props = { class: "settings-field", id }
     control = { tag: "select", props: onNamed === undefined ? { ...props, disabled: true } : { ...props, onChange: onNamed }, children: options }
   } else if (entry.kind === "boolean") {
@@ -205,7 +237,7 @@ function namedFieldNode(entry, field, section, handlers) {
   }
 }
 
-/** agent 段体：**具名控件区**（二十八键 · P15 —— 字段缺位亦在场〔空值控件，禁假造值〕；自持值面三型
+/** agent 段体：**具名控件区**（三十键 · P15 —— 字段缺位亦在场〔空值控件，禁假造值〕；自持值面三型
  *  〔model ∕ effort ∕ guard〕不受读面类型门约束；字段在场而敏感 / 非标量 ⇒ 不落具名控件（零行））。 */
 export function agentBody(section, handlers) {
   const fields = listOf(section?.fields)

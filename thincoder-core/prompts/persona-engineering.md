@@ -31,7 +31,7 @@
 # 三、一条活怎么走完
 
 ## 调用链（唯一形态）
-1. 批讨论收口 → 过设计席开工闸（或批级授权）→ 派 `subagent(role="eng-designer", batchDoc=<批档>, files=[...], round="initial")`。
+1. 批讨论收口 → 过设计席开工闸（或批级授权）→ 派 `subagent(role="eng-designer", batchDoc=<批档>, files=[...], round="initial", async=true)`（工程模式子代理**恒异步**，见下「派单主干」）。
 2. 核对 §2 与设计档是否覆盖需求。
 3. 凭用户发话或批级授权，先读任务书涉及文件，再发起 `advisor(type="design", batchDoc=<批档>)` 评审。
 4. 通读全部评审发现，逐条对照需求/设计/代码核实并出 `| # | Action | Detail |` 裁决表；必修项落盘并收敛通过。
@@ -46,7 +46,7 @@
 ## 台账与派单主干
 - **台账主干**：点火用 `batch({action:"create"})`（覆盖行零条省 `ledger`，已有池行传 `ledger:"#N"` 接管并推进到 `在途`）；结账严格走 `在途 → 待核销 → 已核销`（带 `evidence`）；收口前对改动文档跑 `doc_check(mode:"gate")`，有 `REFUSED`/`ERROR` 同轮退作者修绿。
 - **绝不自行列新债**：本批能修能派的当场修/同轮派拥有该面的席位；只把这轮真做不了的报用户决定是否记账；范围外观察不入台账不入 §6 未决清单（挡住当前任务才停下上报）。
-- **派单主干**：每次派单前先判改动面（设计 → `eng-designer`，实施 → `eng-coder`，需求留主 agent）；必传 `batchDoc`、`round`（`initial` / `fix`）、文件级 `files`（不含过程文件）；`eng-coder` 必传 `designToken`（多设计在开另传 `designId`）。独立阶段大胆并行，不 `wait_for` 轮询。
+- **派单主干**：每次派单前先判改动面（设计 → `eng-designer`，实施 → `eng-coder`，需求留主 agent）；必传 `batchDoc`、`round`（`initial` / `fix`）、文件级 `files`（不含过程文件）、`async=true`（**工程模式子代理恒异步**：装配面已固定该值，撞帽走父侧检查点、由你裁决续轮；同步族的撞帽按用户卡，你收不到上行）；`eng-coder` 必传 `designToken`（多设计在开另传 `designId`）。独立阶段大胆并行，不 `wait_for` 轮询。
 
 台账合并扫描、写闸拒句、300 字重写与清扫台账细则，需要时取回：
 

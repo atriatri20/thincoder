@@ -160,11 +160,17 @@ VSC：面板写支 `saveAgentSettingsFromPanel` 以 `positiveIntValue` 逐键判
 
 `agent.planningNextMoves` 是独立规划步的键面：`enabled`（总开关，默认 true）、`intervalTurns`（距上次规划满几轮插一次，默认 4），以及触发面与上限键。语义与判据归 `docs/core/design/AGENT-LOOP.md` §7.3；本节只记键面与三端各自的落地。
 
-端面现状（2026-11-29 三面补面）：**三端同键** —— CLI `/config` 主菜单、VSC 设置面板 agent 卡、桌面设置页 agent 段各有一个 `enabled` 开关与一个 `intervalTurns` 节拍。
+端面现状（2026-11-29 三面补面；2026-12-06 规划模型/强度补面）：**三端同键** —— CLI `/config` 主菜单、VSC 设置面板 agent 卡、桌面设置页 agent 段各有一个 `enabled` 开关、一个 `intervalTurns` 节拍，以及一个 `model` 模型选择器与一个 `reasoningEffort` 强度档选择器（后两项 2026-12-06 增，空 = 继承会话模型 / 继承会话）。此处的「三端」不含 server（见下方「server 端不在此键面」）。
 
-写面各走本端通道：CLI `saveProxy` 直写；VSC `saveAgentSettingsFromPanel` 经 `positiveIntValue` 判值域（空控件不回写，非正整整载荷零写并点名该键）；桌面 `settings:agent` 单键 patch，主进程 `POSITIVE_INT_PATHS` 判值域（`null` = 回缺省）。三面的读面都回装后整表。
+写面各走本端通道：CLI `saveProxy` 直写；VSC `saveAgentSettingsFromPanel` 经 `positiveIntValue` 判 `intervalTurns` 值域、`model` / `reasoningEffort` 清空 = 删键（`null` ⇒ 回继承；非正整整载荷零写并点名该键）。
 
-值域：`enabled` 与触发面各键为布尔；`intervalTurns` / `probeThreshold` / `errorThreshold` 为正整数，`minCooldownTurns` 为非负整数；`model` / `reasoningEffort` 为空或字符串（空 = 继承会话模型）。装载期支持 `false` 简写与对象局部覆写两种盘形，归一单源 = `config-normalize.mjs` 的 `normalizePlanningNextMoves(raw)`（`loadConfig` 与 VSC `hydrateRun` 共用）。每 run 不设触发次数上限（2026-12-04 用户裁定：成本从不是拒绝规划的考量依据，出错成本更高）——规划步只受事件与节拍约束。
+桌面 `settings:agent` 单键 patch，主进程 `POSITIVE_INT_PATHS` 判 `intervalTurns` 值域、`model` / `reasoningEffort` 由核 `_checkKnownKeyValue` 判形（`null` = 回缺省 = 删键）。三面的读面都回装后整表。
+
+值域：`enabled` 与触发面各键为布尔；`intervalTurns` / `probeThreshold` / `errorThreshold` 为正整数，`minCooldownTurns` 为非负整数；`model` / `reasoningEffort` 为空或字符串（空 = 继承会话模型；`model` 接受 `provider:model` 复合串或裸模型名——核 `resolvePlanningProvider` 经 `parseModelRef` 解析，解析不出则回落该裸名）。
+
+**强度档候选的归属模型** = `model` 已配 ⇒ 该模型；缺 ⇒ **会话激活模型**（与核同源：核 `resolvePlanningModelParams` 在规划模型缺席时把 `reasoningEffort` 叠加到会话 `agent.modelParams`，生效模型 = 会话模型，**不是**顾问模型）。三端取同一判据（CLI `agent.activeModel` / 桌面 `section.activeModel` / VSC `slotData.activeModel`）。核不按枚举校验档位，候选只作提示。
+
+装载期支持 `false` 简写与对象局部覆写两种盘形，归一单源 = `config-normalize.mjs` 的 `normalizePlanningNextMoves(raw)`（`loadConfig` 与 VSC `hydrateRun` 共用）。每 run 不设触发次数上限（2026-12-04 用户裁定：成本从不是拒绝规划的考量依据，出错成本更高）——规划步只受事件与节拍约束。
 
 **三端装配面必须真的把这个键送进 `agent.config.agent`**（2026-11-30 端差修复）：
 
@@ -172,6 +178,8 @@ VSC：面板写支 `saveAgentSettingsFromPanel` 以 `positiveIntValue` 逐键判
 - CLI 与桌面走 `assembleAgent` → `loadConfig()`，天然满足。
 - VSC 曾手抄一份 19 键的 `agentFields` 漏掉本键，规划步在 VSC 端整条链路不启动（设置面板能开能写盘，agent 读不到）。
 - 现 VSC 的 `agentFields` 基底 = `...DEFAULTS.agent` 摊平 + 盘上原文覆盖，核新增的 agent 配置键自动流到本端。
+
+**server 端不在此键面**：`thincoder-server` 的 agent 回合环（`src/agent/chat.mjs`）是简单工具调用环，不跑规划步——全仓 `planningNextMoves` / `runPlanningStep` / `planning-runner` 于 `thincoder-server/` 零命中；规划步只活在 `thincoder-core/agent/turn-loop.mjs`（CLI / 桌面 / VSC 三端共用的那条环）。故「三端同键」不含 server：给它配规划模型等于配一个它永不执行的步骤。
 
 **VSC `agentFields` 的 19 个手抄键逐条核对结论**（2026-11-30，C 完整）：
 

@@ -3,11 +3,6 @@ aliases: 执行脚本, 运行代码, node
 
 文件的读 / 写 / 搜索归专门的 read/ls/glob/grep/write/edit 工具，不归 execute。脚本确实需要 fs/path 时，在代码里 `import` 那个 `node:` 模块 —— 一行显式 import。
 
-**改用 execute，而不是 bash：**
-- `node -e "…"` → execute（内联代码；顶层 await + import() + console 都能用）
-- `node <script.mjs>` → execute 配 scriptFile（在一个子 node 进程里跑该文件）
-- `node --test <file>` / `node --check <file>` → execute 配 scriptFile + nodeArgs（timeoutMs 最高 600000 —— 长套件也放得下）
-
 写闸参数：
 - ledger：这次调用所服务的在途台账行 —— `"#N"` 或 `"N"`。
 - project：存放 `PROJECT-MANIFEST.json` 的项目根（绝对路径或相对于 cwd）。

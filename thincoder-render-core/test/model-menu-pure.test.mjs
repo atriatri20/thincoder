@@ -5,7 +5,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { computePlacement } from "../composer/model-menu-place.mjs"
-import { menuStateOf } from "../composer/model-menu-state.mjs"
+import { menuStateOf, shouldBlockSendForModel } from "../composer/model-menu-state.mjs"
 
 const VIEWPORT = { width: 1200, height: 800 }
 
@@ -46,4 +46,34 @@ test("computePlacement up:true ⇒ 翻上；下方无位亦翻上（夹到 ≥ 4
   assert.equal(computePlacement({ anchorRect: rect, viewport: VIEWPORT, panelHeight: 300, up: true }).top, Math.max(4, rect.top - 300 - 4))
   const tight = { left: 300, top: 300, right: 400, bottom: 340, width: 100, height: 40 }
   assert.equal(computePlacement({ anchorRect: tight, viewport: { width: 1200, height: 400 }, panelHeight: 300, up: false }).top, 4)
+})
+
+// ── 发之前模型门（2026-12-07 · 台账 #176）────────────────────────────────────────────────────────
+// 判据来自 `RENDER-CORE.md` 需求 RC-C1 与设计 §4.1：候选已有而没选 ⇒ 拦；其余两态放行。
+
+test("shouldBlockSendForModel · 候选已到且非空 + 未选 ⇒ 拦（这是唯一该拦的一态）", () => {
+  assert.equal(shouldBlockSendForModel([{ id: "m-1" }], ""), true)
+  assert.equal(shouldBlockSendForModel([{ id: "m-1" }], null), true)
+  assert.equal(shouldBlockSendForModel([{ id: "m-1" }], undefined), true)
+  // 选了就放行
+  assert.equal(shouldBlockSendForModel([{ id: "m-1" }], "m-1"), false)
+})
+
+test("shouldBlockSendForModel · 候选未到（loading）⇒ 放行——否则会误伤已有 prefs 的模型", () => {
+  // `applyModels([])` 在候选空时清空选中项且不回落 `prefs`：此刻选中项为空，但用户可能其实有模型
+  assert.equal(shouldBlockSendForModel(null, null), false)
+  assert.equal(shouldBlockSendForModel(undefined, null), false)
+})
+
+test("shouldBlockSendForModel · 传访问器（`models: () => _models` 的真实形状）也判得出来", () => {
+  // 2026-12-07 评审第 3 轮 #1 的回归位：panel 递进来的就是函数，不解引用则判定永远落 loading。
+  assert.equal(shouldBlockSendForModel(() => [{ id: "m-1" }], ""), true, "访问器返回非空 + 未选 ⇒ 拦")
+  assert.equal(shouldBlockSendForModel(() => [{ id: "m-1" }], "m-1"), false, "访问器返回非空 + 已选 ⇒ 放行")
+  assert.equal(shouldBlockSendForModel(() => [], ""), false, "访问器返回空表 ⇒ 放行")
+  assert.equal(shouldBlockSendForModel(() => null, ""), false, "访问器返回 null ⇒ loading ⇒ 放行")
+})
+
+test("shouldBlockSendForModel · 已到但空（empty）⇒ 放行——弹出来只会是空菜单", () => {
+  assert.equal(shouldBlockSendForModel([], null), false)
+  assert.equal(shouldBlockSendForModel([], "m-1"), false)
 })

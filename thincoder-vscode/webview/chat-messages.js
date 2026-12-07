@@ -153,8 +153,8 @@ export function initMessageLoop(deps) {
       case "providerStatus":
         S._lastProviderStatus = m.status || {}
         updateProviderStatus(S._lastProviderStatus)
-        ctx._keyOk = m.keyOk === true // keyOk := 非 invalid 类（宿主核态派生——#841；WEBVIEW.md §4.8）
-        // #841 三态横幅（state 单判据直映射）+ 动作钮开径 = 会话级模型菜单（模型钮同径——KD-80 ⑤）
+        ctx._keyOk = m.keyOk === true // keyOk := 非 invalid 类（宿主核态派生——#841；WEBVIEW-PROTOCOL.md §1.1）
+        // #841 三态横幅（state 单判据直映射 + `sessionUsable` 会话级退场判据——2026-12-07 · 台账 #178）+ 动作钮开径 = 会话级模型菜单（模型钮同径——KD-80 ⑤）
         showBanner(ctx, S._lastProviderStatus.providerState ?? null, () => document.getElementById("model-btn")?.click())
         clearTimeout(_loadingTimeout); dismissLoadingScreenOnce() // 启动加载画面移除（握手四件最后一环到达——2026-09-21）
         maybeShowWelcome(S._lastProviderStatus, m.keyOk)

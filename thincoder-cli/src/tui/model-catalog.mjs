@@ -1,5 +1,5 @@
 /**
- * model-catalog.mjs — 会话级模型清单 helper（PROVIDER.md §16.2 M2/M9——2026-09-10 MODEL-SELECTION）。
+ * model-catalog.mjs — 会话级模型清单 helper（PROVIDER.md §5 规格——2026-09-10 MODEL-SELECTION）。
  *
  * 清单唯一权威 = provider 运行期拉取（`GET /models`——thincoder-core/provider/list-models.mjs 按 format 分派）。
  * 本模块提供：

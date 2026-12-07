@@ -11,6 +11,7 @@ aliases: 工程派单, 评审收敛, 并行派单, 设计凭证槽, 看门狗, �
 
 ### 2. 设计凭证槽与恢复
 - 压缩或重启丢掉 token / designId 时，调 `subagent(action:"design-slots")` 查回完整凭证（可传 `designId` 过滤）。
+- **取凭证按批过滤、不凭记忆**：清点面每行 = `designId ∥ live/expired ∥ ageDays ∥ expiresAt ∥ 批 ∥ designToken`。**只认与本批 `batchDoc` 同属的那一行**（「批」列 = 该槽的批次归属名）—— 派单前先按它挑；跨件活带旧 `designId` = 错。`designId`/`designToken` **一律从清点行取，不抄旧值**；多个槽同属本批或归属不可得时，不猜，报出来让人裁。
 - 交付核实、链闭合后调 `subagent(action:"consume-design", designId=...)` 消费凭证；token / designId 值与占位符不写进设计档、状态行或变更日志。
 - 用户选形状/选项只算需求确认，不能绕过评审；链闭合前修复轮复用同一 `designToken`（仍须保持被审文档零写入），链到终态后再派须重审发新凭证。
 

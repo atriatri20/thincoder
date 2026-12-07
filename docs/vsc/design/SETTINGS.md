@@ -29,7 +29,13 @@ agent 卡的档位上下文上限三键（`agent.contextCaps.{tiny,normal,engine
 
 读面 `loadAgentSettings` 过 `resolveContextCaps` 逐键归一，快照恒交三键整表。手写只落 tiny 一档的部分表，不会让 `normal` / `engineering` 交成 undefined。
 
-agent 卡的规划步（`agent.planningNextMoves.enabled` 总开关、`agent.planningNextMoves.intervalTurns` 节拍，CONFIG.md §5.7）各一个控件：开关 `id=ag-planning`、节拍 `id=ag-planning-interval`（number，缺省 4），同属 `planningNextMoves` 字段组提交。空节拍控件不上送（键不落盘 = 缺省生效）；值域在写面判 —— `saveAgentSettingsFromPanel` 过 `positiveIntValue` 收正整数，非正整整载荷零写并点名该键。快照 `agentSettings()` 带出该键的整表，面板首帧不靠 `?? 4` 掩默认值。
+agent 卡的规划步（`agent.planningNextMoves.enabled` 总开关、`.intervalTurns` 节拍、`.model` 模型槽、`.reasoningEffort` 强度档，CONFIG.md §5.7）各一个控件：开关 `id=ag-planning`、节拍 `id=ag-planning-interval`（number，缺省 4）。
+
+模型槽 `id=planning-model-slot`（`submodel-slot` 同款，挂 `provider:model` 复合串，空 = 继承会话模型）、强度档 `id=ag-planning-effort`（select，候选 = 该规划模型 `effortEnum`，`—` = 继承会话），同属 `planningNextMoves` 字段组提交。
+
+空节拍控件不上送（键不落盘 = 缺省生效）；空模型槽 / `—` 强度档亦不上送（= 继承）。
+
+值域在写面判 —— `saveAgentSettingsFromPanel` 过 `positiveIntValue` 收正整数（非正整整载荷零写并点名该键）；`model` / `reasoningEffort` 空串不回写。快照 `agentSettings()` 带出该键的整表，面板首帧不靠 `?? 4` 掩默认值。
 
 ## 4. 删除与外部变化
 

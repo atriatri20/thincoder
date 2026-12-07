@@ -1,5 +1,5 @@
 /**
- * agent/image-heal.mjs — 图片拒绝自愈（PROVIDER.md §6.26；批 image-history-400 · 台账 #1450）。
+ * agent/image-heal.mjs — 图片拒绝自愈（PROVIDER.md §10 图像与签名；批 image-history-400 · 台账 #1450）。
  *
  * 判定（T1 图像语义 400 ∥ T2 同态重复）→ 全剥历史图（copy-on-write，人读线 `_fullHistory`
  * 零损）→ 机读注记 → `_imageFailStreak` 记账（单源本档）。返回 `{ healed, dropped }`；零抛

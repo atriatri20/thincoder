@@ -1,7 +1,7 @@
 aliases: 读文档, 读文件, 查看文件
 **读源码默认不传 `offset` / `limit`，一次读入完整代码文件**（默认上限 2000 行，覆盖绝大多数源码文件；仅对超过单次窗口的超大文件或日志才用 `offset` / `limit` 顺次分页续读）。**不要把常态源码切成几十行碎片读**——读碎片会漏掉上下游调用链、状态初始化/复位和边界逻辑。
 
-**改用 read，而不是 bash：** `cat` / `type` / `head` / `tail` / `sed -n` / `Get-Content` / `node -e "fs.readFileSync(...)"` / `python -c "open(...).read()"` → `read`。读代码文件是一次完整 `read` —— 绝不为它 shell 出去抓碎片。
+读代码文件是一次完整 `read`。
 
 **路由：**
 - 查模块全景（所属需求/设计 + 上下游调用链 + 同级兄弟 + 测试）、接手陌生仓库或批量扫多份文档章节大纲？→ 唯一首选 `repo_graph(action="context"|"overview"|"outline")`。

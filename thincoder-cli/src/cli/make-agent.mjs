@@ -8,6 +8,11 @@
  * `DEFAULT_DEPS`）——调用面 import 路径与名面零改。
  */
 import { join } from "node:path"
+// 起跑前的一次性窗口探测（2026-12-07 批、台账 #175）：L2（`/models` 自报窗口）的写面原本只在
+// 模型选择器 ∥ 渠道流程 ∥ 配置探针三处，会话不打开选择器时缓存是空的 ⇒ 解析链落到静态表
+// （模型**官方规格**，不是本部署实际窗口）。本档是全部端壳（TUI ∕ ACP ∕ chat ∥ distill ∥ memory）
+// 的共同建面——在这里探一次，首次请求前窗口就到位。幂等 + 5s 硬超时 + 失败静默。
+import { ensureListedModels } from "@thincoder/core/provider/list-models.mjs"
 // 装配序核单源（B5 装配序上提批）：本档 = 核调用 + MCP 缝 + 后处理。
 import { assembleAgent as coreAssemble, DEFAULT_DEPS, gitAuthor, teamConfig, validateProvider } from "@thincoder/core/agent/assemble.mjs"
 import { resolveEngineeringManifest, projectView } from "@thincoder/core/manifest.mjs"
@@ -48,6 +53,11 @@ export async function assembleAgent({ excludeTools = [], slotData, deps = {} } =
   // SESSION.md §6.8 D-S1：assembleAgent 后唯一校验点（TUI/chat 两路径同源）——不抛错不退出，
   // 标记由调用侧消费（TUI 弹重选 / headless 报错）。空 provider 由 TUI 路径在 startTUI 前清空。
   validateProvider(agent, agent.config)
+  // 会话起点①（与 `attachManifest` 同层）：把该渠道的 `/models` 自报窗口拉进核缓存，
+  // 让首次请求的预算与压缩线按**部署实际窗口**算而不是静态表（台账 #175）。
+  // 幂等（每端点每进程一次）+ 5s 硬超时 + 失败静默：探测不阻断装配，失败时解析链落下一层，
+  // 越窗后还有 400 报文兜底（`turn-loop.mjs` 写 L1b 层）。
+  await ensureListedModels(agent.provider)
   return agent
 }
 

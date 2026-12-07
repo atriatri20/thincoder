@@ -159,6 +159,8 @@ export async function handleConfigCommand(ctx, args = []) {
       { type: "item", text: `agent.verifyGuard = ${ac.verifyGuard === true ? "on" : "off"}`, action: "agent.verifyGuard" },
       { type: "item", text: `agent.planningNextMoves.enabled = ${ac.planningNextMoves?.enabled === true ? "on" : "off"}（规划步——独立规划模型轮，触发面：开局 / 评审后 / 里程碑 / 压缩后）`, action: "agent.planningNextMoves" },
       { type: "item", text: `agent.planningNextMoves.intervalTurns = ${ac.planningNextMoves?.intervalTurns ?? DEFAULTS.agent.planningNextMoves.intervalTurns} 轮（距上次规划满节拍即插入一次规划轮）`, action: "agent.planningNextMoves.intervalTurns" },
+      { type: "item", text: `agent.planningNextMoves.model = ${ac.planningNextMoves?.model ?? "(继承会话模型)"}（规划步专用模型——空 = 继承）`, action: "agent.planningNextMoves.model" },
+      { type: "item", text: `agent.planningNextMoves.reasoningEffort = ${ac.planningNextMoves?.reasoningEffort ?? "(继承会话)"}（规划步思考强度——空 = 继承）`, action: "agent.planningNextMoves.reasoningEffort" },
       { type: "item", text: `traces.enabled = ${tc.enabled === false ? "off" : "on"}（轨迹存档——发布默认关——隐私）`, action: "traces.enabled" },
       { type: "item", text: `traces.retentionHours = ${tc.retentionHours ?? 24} h（超期文件启动时清理）`, action: "traces.retentionHours" },
       { type: "item", text: `diagnostics.heapSnapshot = ${dc.heapSnapshot === true ? "on" : "off"}（堆快照采集——默认关——桌面会话即时生效）`, action: "diagnostics.heapSnapshot" },
@@ -191,7 +193,7 @@ export async function handleConfigCommand(ctx, args = []) {
       pushLine(`agent.keepToolTurns: ${keepDisplay}（保留窗宽——0 或缺省 = 全部轮次保留）`, C.dim)
       pushLine(`agent.contextCaps: tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")}（请求窗口 = min(模型窗口, 上限)；模型窗口小于上限时用模型窗口）`, C.dim)
       pushLine(`agent.verifyGuard: ${ac.verifyGuard === true ? "on" : "off"}`, C.dim)
-      pushLine(`agent.planningNextMoves: ${ac.planningNextMoves?.enabled === true ? "on" : "off"}（间隔 ${ac.planningNextMoves?.intervalTurns ?? DEFAULTS.agent.planningNextMoves.intervalTurns} 轮 · 独立规划模型轮 · 模型档 ${ac.planningNextMoves?.model ?? "继承会话"}）`, C.dim)
+      pushLine(`agent.planningNextMoves: ${ac.planningNextMoves?.enabled === true ? "on" : "off"}（间隔 ${ac.planningNextMoves?.intervalTurns ?? DEFAULTS.agent.planningNextMoves.intervalTurns} 轮 · 独立规划模型轮 · 模型 ${ac.planningNextMoves?.model ?? "继承会话"} · 强度 ${ac.planningNextMoves?.reasoningEffort ?? "继承会话"}）`, C.dim)
       pushLine(`traces.enabled: ${tc.enabled === false ? "off" : "on"}（默认 off——发布隐私——本地分析可开）`, C.dim)
       pushLine(`traces.retentionHours: ${tc.retentionHours ?? 24}（超期文件启动清理——D-TR10）`, C.dim)
       pushLine(`diagnostics.heapSnapshot: ${dc.heapSnapshot === true ? "on" : "off"}（堆快照采集——默认关——桌面会话即时生效）`, C.dim)
@@ -321,6 +323,70 @@ export async function handleConfigCommand(ctx, args = []) {
         pushLine(`agent.planningNextMoves.intervalTurns = ${turns} 轮（下次主循环生效）`, C.tool)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue // 回主菜单（Esc 退出）
+    }
+
+    if (choice.action === "agent.planningNextMoves.model") {
+      // 规划步专用模型（CONFIG.md §5.7）：空 = 继承会话模型；非空 = `provider:model` 复合串（核
+      // `resolvePlanningProvider` 经 `parseModelRef` 解析，解析不出则回落该裸模型名）。走 /model 同款槽位选择器。
+      const curModel = ac.planningNextMoves?.model
+      // 前置菜单给「继承会话」出口（与 effort handler 的 `__inherit__` 同形）：否则本键一旦设定即单向门，
+      // 而桌面 ✕ 槽 / VSC 槽清空均可回继承——三端可达面不一致。
+      const mode = await showPicker("Planning model", [
+        { type: "header", text: `agent.planningNextMoves.model = ${curModel ?? "(继承会话模型)"}` },
+        { type: "item", text: "选模型…", action: "pick" },
+        { type: "item", text: `(继承会话模型)${curModel ? "" : "  ← 当前"}`, action: "inherit" },
+      ])
+      if (!mode) continue
+      try {
+        if (mode.action === "inherit") {
+          await saveProxy((raw) => {
+            raw.agent ??= {}
+            const next = spreadPlan(raw.agent.planningNextMoves)
+            delete next.model
+            raw.agent.planningNextMoves = next
+          })
+          pushLabel("❯ Config", ansi.bold + C.tool)
+          pushLine("agent.planningNextMoves.model = (继承会话模型)（下次规划轮生效）", C.tool)
+          continue
+        }
+        const picked = await pickModelForSlot()
+        if (!picked?.provider || !picked?.model) continue // Esc 取消（不写盘）
+        const value = `${picked.provider}:${picked.model}`
+        await saveProxy((raw) => {
+          raw.agent ??= {}
+          raw.agent.planningNextMoves = { ...spreadPlan(raw.agent.planningNextMoves), model: value }
+        })
+        pushLabel("❯ Config", ansi.bold + C.tool)
+        pushLine(`agent.planningNextMoves.model = ${value}（下次规划轮生效）`, C.tool)
+      } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
+      continue
+    }
+
+    if (choice.action === "agent.planningNextMoves.reasoningEffort") {
+      // 规划步思考强度（CONFIG.md §5.7）：空 = 继承会话 modelParams；候选 = 该规划模型的 reasoningEffortEnum。
+      // 归属模型 = 已配的规划模型（未配则用当前会话模型）——与 `resolvePlanningModelParams` 的叠加语义同源。
+      const planModel = ac.planningNextMoves?.model ?? agent.activeModel ?? agent.provider?.model ?? ""
+      const { specForModel } = await import("@thincoder/core/config.mjs")
+      const levels = specForModel(planModel).reasoningEffortEnum ?? []
+      const curEffort = ac.planningNextMoves?.reasoningEffort
+      const chosen = await showPicker("Planning reasoning effort", [
+        { type: "header", text: `模型 ${planModel || "(会话模型)"} 的强度档；继承会话 = 不写本键` },
+        { type: "item", text: `(继承会话)${curEffort ? "" : "  ← 当前"}`, action: "__inherit__" },
+        ...levels.map((lv) => ({ type: "item", text: `${lv}${curEffort === lv ? "  ← 当前" : ""}`, action: lv })),
+      ])
+      if (!chosen) continue
+      const effort = chosen.action === "__inherit__" ? null : chosen.action
+      try {
+        await saveProxy((raw) => {
+          raw.agent ??= {}
+          const prev = spreadPlan(raw.agent.planningNextMoves)
+          if (effort) raw.agent.planningNextMoves = { ...prev, reasoningEffort: effort }
+          else { const next = { ...prev }; delete next.reasoningEffort; raw.agent.planningNextMoves = next }
+        })
+        pushLabel("❯ Config", ansi.bold + C.tool)
+        pushLine(`agent.planningNextMoves.reasoningEffort = ${effort || "(继承会话)"}（下次规划轮生效）`, C.tool)
+      } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
+      continue
     }
 
     if (choice.action === "traces.enabled") {

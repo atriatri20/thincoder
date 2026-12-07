@@ -271,8 +271,11 @@ function indexEntry(r) {
   return entry
 }
 
-/** 单会话：索引命中 ⇒ SQL 检索结果；未命中（非 sessions 树 / 库不可用 / 库内无此会话）⇒ `null` = 回落。
- *  懒保证射程 = 有段档（`src=sidecar`——`session-index-build` 内判；`src=json` 档免 ensure）。 */
+/** 单会话：索引命中 ⇒ SQL 检索结果；未命中（非 sessions 树 / 库不可用 / 库内无此会话 / 库内行已过期）⇒ `null` = 回落。
+ *  懒保证射程 = 有段档（`src=sidecar`——`session-index-build` 内判）；`src=json` 档免 ensure ——
+ *  但**库内已存在的 `src=json` 行若其源档已变**（`ensure` 回 `stale: "json-source"`，延迟拍收窄后
+ *  无人自动刷新它），此处按「未覆盖」回落槽 JSON（需求档 §4「索引不是权威，不可用时回落槽 JSON」）。
+ *  不这么做，`querySessionRows` 的「有行即命中」会把过期内容永久发给读者。 */
 async function queryIndexedSession(file, filters) {
   const face = await loadIndexFace()
   if (!face) return null
@@ -280,7 +283,9 @@ async function queryIndexedSession(file, filters) {
   try {
     db = face.idx.openSessionIndex()
     if (!db) return null
-    try { face.build.ensureSessionIndexed(db, file) } catch { /* 懒保证失败 ⇒ 用现有行判命中（回落路径兜住） */ }
+    let staleJson = false
+    try { staleJson = (await face.build.ensureSessionIndexed(db, file))?.stale === "json-source" } catch { /* 懒保证失败 ⇒ 用现有行判命中（回落路径兜住） */ }
+    if (staleJson) return null // 过期 ⇒ 回落槽 JSON（既有两道护栏路径）
     const rows = face.query.querySessionRows(db, file, filters)
     return rows === null ? null : JSON.stringify(rows.map(indexEntry))
   } catch { return null } finally { if (db) db.close() }
@@ -303,7 +308,7 @@ async function queryAllSessions(filters, current = null) {
   try {
     db = face.idx.openSessionIndex()
     if (!db) return "Error: session index unavailable — the derived index could not be opened; query one session with path=<file> instead"
-    if (current !== null) { try { face.build.ensureSessionIndexed(db, current) } catch { /* 懒保证失败 ⇒ 用现有行（回落面零影响） */ } }
+    if (current !== null) { try { await face.build.ensureSessionIndexed(db, current) } catch { /* 懒保证失败 ⇒ 用现有行（回落面零影响） */ } }
     const rows = face.query.queryAllRows(db, filters)
     return JSON.stringify(rows.map((r) => ({
       session: { slot: r.slot, cwd: r.cwd ?? null, file: r.file, title: r.title ?? null },

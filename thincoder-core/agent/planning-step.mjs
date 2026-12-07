@@ -19,11 +19,14 @@ import { isWebSearchTool } from "./setup-reminders.mjs"
 import { isBashCodeFragmentCommand } from "../tools/bash.mjs"
 import {
   CODE_FILE_RE,
+  DOC_FILE_RE,
   GRAPH_PASSIVE_SEARCH_TOOLS,
+  MAX_GRAPH_DOC_SEEDS,
   MAX_GRAPH_SEED_FILES,
+  addToPool,
   normalizeRelPath,
   noteReadFootprint,
-  resultCodePaths,
+  resultSeedPaths,
 } from "./planning-graph-guardrail.mjs"
 
 // 公开面原样再导出：既有 importer（`turn-loop.mjs` / `post-turn.mjs` / `run-stages.mjs` / `run-start.mjs`）不变。
@@ -32,7 +35,6 @@ export {
   PLAN_REASONING_FALLBACK_MAX_CHARS,
   PLAN_DRIFT_WARN_TURN,
   buildPlanningPromptMessage,
-  buildToolRouting,
   capPlanTextForInject,
   loadPlanningChecklist,
   summarizeGoalForAnchor,
@@ -321,11 +323,15 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       const addSeed = (rawPath, { primary = false } = {}) => {
         const norm = normalizeRelPath(rawPath, cwd)
         if (!norm || state.guardSuggestedPaths.has(norm)) return
-        if (!state.touchedCodeFiles.has(norm) && state.touchedCodeFiles.size >= MAX_GRAPH_SEED_FILES) return
-        const isNew = !state.touchedCodeFiles.has(norm)
+        // A3：搜索命中的文档档与代码档**分池**（判据与 `noteReadFootprint` 同一条）——
+        // 否则 `grep`/`glob` 命中的 `.md` 会白占一个代码种子位，而层闸要到消费侧才判得出来。
+        if (!(state.touchedDocFiles instanceof Set)) state.touchedDocFiles = new Set()
+        const isDocSeed = DOC_FILE_RE.test(String(rawPath))
+        const pool = isDocSeed ? state.touchedDocFiles : state.touchedCodeFiles
+        const cap = isDocSeed ? MAX_GRAPH_DOC_SEEDS : MAX_GRAPH_SEED_FILES
         if (primary) state.primaryTargetFiles.add(norm)
-        state.touchedCodeFiles.add(norm)
-        if (isNew && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) state.graphPassivePending = true
+        // 池满时挤掉最旧的，不拒收 —— 拒收会让文档池读满几份后永久锁死（与 `noteReadFootprint` 同一条）。
+        if (addToPool(pool, norm, cap) && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) state.graphPassivePending = true
       }
       const rawGp = String(parsed?.path ?? (name === "repo_graph" ? parsed?.query : "") ?? "").trim()
       if (rawGp && CODE_FILE_RE.test(rawGp)) {
@@ -336,7 +342,7 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       }
       if (!errored && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) {
         const resText = typeof r?.result === "string" ? r.result : ""
-        for (const rawPath of resultCodePaths(name, parsed, resText)) addSeed(rawPath)
+        for (const rawPath of resultSeedPaths(name, parsed, resText, cwd)) addSeed(rawPath)
       }
     }
     if (name === "read" && !errored) {
@@ -357,9 +363,13 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       const targetText = String(directPath || parsed?.patch || "")
       if (CODE_FILE_RE.test(targetText)) {
         state.mutatedCodeFiles = true
+        // B4 的判据需要**改动面**：布尔只能回答「改没改」，回答不了「改了几个」。
+        // 这里顺手记路径集合（布尔字段保留，别处按真值读它的地方不受影响）。
+        if (!(state.mutatedCodeFilePaths instanceof Set)) state.mutatedCodeFilePaths = new Set()
         if (directPath && CODE_FILE_RE.test(directPath)) {
           const normMut = normalizeRelPath(directPath, cwd)
           if (normMut) {
+            state.mutatedCodeFilePaths.add(normMut)
             state.primaryTargetFiles.add(normMut)
             state.touchedCodeFiles.add(normMut)
           }

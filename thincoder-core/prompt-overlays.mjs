@@ -102,8 +102,7 @@ export function filterToolRouting(prompt, tools) {
         if (editList) parts.push(`改用 ${editList}`)
         const opsList = joinMounted(["delete", "file_ops"])
         if (opsList) parts.push(`删改移用 ${opsList}`)
-        const findList = joinMounted(["ls", "glob", "grep", "tree", "doc_search", "code_search"])
-        if (findList) parts.push(`找文件与内容用 ${findList}`)
+        if (has("repo_graph")) parts.push("找文件与内容用 `repo_graph`")
         if (parts.length > 0) out.push(`- **读写与查找**：${parts.join("，")}。`)
         continue
       }
