@@ -27,6 +27,14 @@ async function fakeGemini() {
     let raw = ""
     req.on("data", (chunk) => { raw += chunk })
     req.on("end", () => {
+      // 启动期的模型目录刷新走 `GET {baseURL}/models`（无 body，见 `provider/list-models.mjs` 的 google 行）。
+      // 夹具原先只认 POST，遇到这次合法的 GET 就在 `JSON.parse("")` 上崩；它不是被测对象，回一份空列表即可。
+      // 这条 GET 不入 `requests`——下方 `requests.length === 1` 判的是「第一轮对话请求」。
+      if (req.method !== "POST" || raw.trim() === "") {
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ models: [] }))
+        return
+      }
       const body = JSON.parse(raw)
       requests.push({ url: req.url, body })
       if (requests.length === 1) {

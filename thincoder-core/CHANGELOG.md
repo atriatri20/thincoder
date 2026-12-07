@@ -3,6 +3,25 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.2] — 2026-12-07
+
+### Added
+
+- **会话用量统计**：`usage-totals.mjs` 聚合与 `stats-command.mjs` 读面；用量随会话保存写进 manifest 槽的 `tokens` 键（缺键读作未知，不回填 0），`thincoder stats` 跨会话按模型与 provider 汇总。
+- **PowerShell 宿主单源**：`ps-host.mjs` 的 `resolvePowerShellHost()`——PATH 里的 `pwsh.exe` 优先、其次常见安装路径、最后回退 `powershell.exe`；装 PowerShell 7 后辅助路径不再偷跑 5.1。
+
+### Changed
+
+- **Claude 5 族思考档位声明更正**：`claude-opus-5` ∥ `claude-sonnet-5` 由 `thinking:false` 改为真实支持的 adaptive 形。
+
+### Fixed
+
+- **Anthropic 请求面补齐**：思考只认 `{type:"adaptive"}`（发它时删 temperature）；prompt caching 断点最多 4 处（tools 末项 ∥ 末两条消息末块，不动 `body.system` 字符串形态）。
+- **工具参数与图像有效性护栏**：非法或空串 `arguments` 归 `{}` 并留 `llm:tool-args:repaired`；单边超 8192px 的位图发送前换占位（读头取尺寸，读不出不拦）。
+- **设计评审韧性**：发起时校验批档 `## §3` 节头（缺则拒发并说清补哪行）；异步结算回调抛错不再逃逸成未处理拒绝。
+- **MSYS 盘符路径**：`/c/x` 形在 win32 上映射到 `C:\x`，与 bash 工具看到同一个文件。
+- **会话写盘与取件健壮性**：`writeSessionFile` 回落分支不再遗留 `.tmp`；`takeInbox` 取件权改以源存在性判去留（`rename` 不可用时降级 `copy`+`unlink`，仍不重复交付）。
+
 ## [0.12.1] — 2026-12-03
 
 ### Added

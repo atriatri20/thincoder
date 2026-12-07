@@ -1,3 +1,18 @@
+## [0.12.86] — 2026-12-07
+
+### Added
+
+- **`thincoder stats [--json]`**：跨会话 token 用量（按模型与 provider 列 prompt ∥ completion ∥ cache hit-miss ∥ calls），未知份数如实回报、不并进 0。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.2`（随核本次发行）。
+- **剪贴板与进程枚举改走 PowerShell 宿主单源**：PATH 里的 `pwsh.exe` 优先，未装则回退 5.1。
+
+### Fixed
+
+- **MCP 启动警告分支崩溃**：`tuiCommand` 调 `pushInject` 而缺对应 import ⇒ 有 MCP 连接失败时交互界面以 `ReferenceError` 退出。
+
 ## [0.12.85] — 2026-12-03
 
 ### Added

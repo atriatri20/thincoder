@@ -2,6 +2,16 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.2] — 2026-12-07
+
+### Added
+
+- **随核升 0.12.2**：内嵌核补上 Anthropic 思考与 prompt caching 请求面、工具参数与图像尺寸护栏、会话写盘与跨实例取件健壮性。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.2`（随核本次发行）。
+
 ## [0.12.1] — 2026-12-03
 
 ### Added
