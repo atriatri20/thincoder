@@ -319,12 +319,14 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
 
   // 团队台账自动双向同步（2026-12-08 用户裁定「放核里」）：核 `assembleAgent` 已为 CLI ∕ 桌面 ∥
   // 服务端沙盒成员 agent 装好；本端自建装配面（不走核装配）⇒ 在此单独接线，行为与核侧一致。
-  // 仅顶层会话（子代理不装）；`startAutoSync` 幂等（定时器按项目根登记）⇒ 每轮调用是空操作。
-  // 未登录直接返回 false（零网络、零定时器）；失败不阻装配。
+  // 仅顶层会话（子代理不装）；`startAutoSync` 幂等（**按 `cwd` 登记**）⇒ 同一目录每轮是空操作
+  // （不同目录各留一个定时器，生产面无注销口——设计档 §1 已知边界）。
+  // 注入缝 = `opts.autoSync`（与核 `deps.autoSync` 同形）：测试面注入空实现 ⇒ 零网络、零定时器。
   if (depth === 0 && typeof cwd === "string" && cwd !== "") {
-    void import("@thincoder/core/team-sync-auto.mjs")
-      .then((m) => m.startAutoSync(cwd))
-      .catch(() => { /* 同步编排不可用 ⇒ 会话照常 */ })
+    const run = opts?.autoSync
+      ? () => opts.autoSync(cwd) // 注入面（测试用：空实现 ⇒ 零网络、零定时器）
+      : () => import("@thincoder/core/team-sync-auto.mjs").then((m) => m.startAutoSync(cwd))
+    void Promise.resolve().then(run).catch(() => { /* 同步编排不可用 ⇒ 会话照常 */ })
   }
 
   return { agent, history, fullHistory, input }

@@ -1,6 +1,7 @@
 /**
  * agent/assemble.mjs — 会话装配序**核单源**：配置 → 代理注入 → 记忆（+embedder）→ 文件规则 →
- * 记忆层（项目 → 团队）→ 工具 →〔工具终形缝〕→ 代理 + 三字段（providers ∕ activeProvider ∕ activeModel）。
+ * 记忆层（项目 → 团队）→ 工具 →〔工具终形缝〕→ 代理 + 三字段（providers ∕ activeProvider ∕ activeModel）
+ * → 自动同步（团队台账定时对账，注入缝 `deps.autoSync`）。
  * 来源（纯搬 —— 端壳零副本）：desk `src/main/agent-assemble.mjs`（其前身 = `agent-host.mjs` 装配段逐字搬运）
  * ∕ CLI `src/cli/make-agent.mjs` 装配段——两造 1–8 步逐段对齐（同序同义），本档为其唯一实现。
  * 本档出 `assembleAgent` + 装配缺省面 `DEFAULT_DEPS`（逐项可注入 —— 装配序可机验 U79）+ 团队层取值
@@ -112,6 +113,9 @@ export async function assembleAgent({ cwd, deps = {}, toolsFinalize = null }) {
   // 与 `deps.injectProxy` 同一形式（位次可机验 U79）。未登录时 `startAutoSync` 直接返回 false
   // （零网络、零定时器），本机账独立运行。定时器 unref（不阻进程退出）；失败不阻装配。
   const autoSync = D.autoSync ?? (await import("../team-sync-auto.mjs")).startAutoSync
-  try { autoSync(cwd) } catch { /* 同步编排不可用 ⇒ 会话照常装配 */ }
+  // 同步 ∥ 异步注入都兜住：`void Promise.resolve().then(...)` 会把「被拒的 Promise」也引到这条
+  // catch 上——裸 `try { autoSync(cwd) }` 只挡同步抛错，async 注入的拒绝会变成 unhandledRejection
+  // （Node ≥22 默认终止进程），那样装配就不是「照常」了。
+  void Promise.resolve().then(() => autoSync(cwd)).catch(() => { /* 同步编排不可用 ⇒ 会话照常装配 */ })
   return agent
 }

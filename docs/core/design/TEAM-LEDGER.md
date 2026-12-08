@@ -30,7 +30,13 @@ team_ledger 支持 query/count/add/update/close/sync。query/count 可用 scope/
 
 **运行面闸门（默认关）**：写后触发挂在核的写函数上（`ledger-cmd.mjs` / `ledger-write-ops.mjs` / `ledger-close.mjs` 三处写入面），但 `notifyLedgerWrite` 在运行面未开时直接返回——连登录态都不读。开门只有一条路：装配时 `startAutoSync` 把闸打开（核装配尾 ∥ VSCode `hydrateRun` 尾）。这条设计的理由是测试面：核的写函数被全部单元 / 集成测试共用，若默认开，任何带 `team.token` 的机器跑一遍测试就等于对着真实团队账写一遍。
 
-**装配面在核里**（2026-12-08 用户裁定「放核里」）：`thincoder-core/agent/assemble.mjs` 的装配尾调一次 `startAutoSync(cwd)`——CLI、桌面、服务端沙盒里的成员 agent 都经这一处装配，因此**三端一起生效**。注入缝 = `deps.autoSync`（缺省动态 import 核单源），测试面注入空实现即零网络。VSCode 自建装配面（`hydrateRun` 不走核装配），在 `thincoder-vscode/src/agent/setup.mjs` 的 `hydrateRun` 尾部单独接一次，仅顶层会话（`depth === 0`）；`startAutoSync` 幂等（定时器按项目根登记），每轮调用是空操作。
+**装配面在核里**（2026-12-08 用户裁定「放核里」）：`thincoder-core/agent/assemble.mjs` 的装配尾调一次 `startAutoSync(cwd)`——CLI、桌面、服务端沙盒里的成员 agent 都经这一处装配，因此**三端一起生效**。注入缝 = `deps.autoSync`（缺省动态 import 核单源），测试面注入空实现即零网络。
+
+VSCode 自建装配面（`hydrateRun` 不走核装配），在 `thincoder-vscode/src/agent/setup.mjs` 的 `hydrateRun` 尾部单独接一次，仅顶层会话（`depth === 0`）。
+
+**登记键是 `cwd`**，不是解析后的项目根：同一目录重复装配是空操作，但**不同目录各留一个定时器**，且生产面没有注销口（只有测试用的 `_resetAutoSyncForTest`）。长驻的 extension host 里开过的每个项目目录都会留下一个常驻 60 秒定时器，直到进程退出——这是当前形态的已知边界。
+
+**分发边界**：服务端沙盒里的成员 agent 也走核装配，但它的核来自**镜像内的包**（`core-run.mjs` 的 `loadCore()` 动态 import `/opt/thincoder/app/node_modules/@thincoder/core`），不是工作树。所以那一端要等 `@thincoder/core` 发版并重建镜像后才真正开始对账——代码层接线已就位。
 
 **装配时未登录、之后才登录**：装配那一次 `startAutoSync` 返回 `false`（不装定时器），但运行面闸已打开；用户在会话内登录后，**下一次本机账写**会补装定时器并立刻对账一次——不必重开会话。**完全没写过账**的会话则要到下一会话才有定时对账（写后触发是唯一的补装入口）。
 
