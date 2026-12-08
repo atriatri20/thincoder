@@ -23,7 +23,6 @@ export const DEFAULT_DEPS = Object.freeze({
   loadConfig, createMemory, createAgent, assembleBuiltinTools, discoverRules, syncDir,
   team: teamConfig, author: gitAuthor,
 })
-
 /** 团队层配置（核 `config.memory.team` 有 repo 才成层）——原两造逐字同构，归一至此；
  *  未配置 ⇒ null（装配跳过团队层）。缺省 name = `"default"`；`dir` 缺省 = `<configDir>/teams/<name>`。 */
 export function teamConfig(config) {
@@ -107,5 +106,12 @@ export async function assembleAgent({ cwd, deps = {}, toolsFinalize = null }) {
   agent.providers = providers
   agent.activeProvider = provider?.name ?? ""
   agent.activeModel = provider?.model ?? null
+  // 团队台账自动双向同步（2026-12-08 用户裁定「放核里」）：装配尾装一次，CLI ∕ 桌面 ∥ 服务端沙盒成员
+  // agent 一起生效——这三端都经本函数装配（VSCode 自建装配面，另在 `hydrateRun` 接线）。
+  // 注入缝 = `deps.autoSync`（缺省动态 import 核单源）：测试面注入空实现即零网络、零定时器；
+  // 与 `deps.injectProxy` 同一形式（位次可机验 U79）。未登录时 `startAutoSync` 直接返回 false
+  // （零网络、零定时器），本机账独立运行。定时器 unref（不阻进程退出）；失败不阻装配。
+  const autoSync = D.autoSync ?? (await import("../team-sync-auto.mjs")).startAutoSync
+  try { autoSync(cwd) } catch { /* 同步编排不可用 ⇒ 会话照常装配 */ }
   return agent
 }

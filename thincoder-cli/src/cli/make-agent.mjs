@@ -58,13 +58,8 @@ export async function assembleAgent({ excludeTools = [], slotData, deps = {} } =
   // 幂等（每端点每进程一次）+ 5s 硬超时 + 失败静默：探测不阻断装配，失败时解析链落下一层，
   // 越窗后还有 400 报文兜底（`turn-loop.mjs` 写 L1b 层）。
   await ensureListedModels(agent.provider)
-  // 团队台账自动双向同步（2026-12-08 用户裁定：同步必须自动且双向）：登录态为前提，未登录时
-  // `startAutoSync` 直接返回 false（零网络、零定时器），本机账独立运行。定时器 unref（不阻进程退出）。
-  // 放本端壳而不是核 `assembleAgent`：核装配被全部测试面共用，在核里默认开 = 跑测试时对着真实
-  // 团队服务器读写（测试会改到真账）。端壳是「真的有人要用这个会话」的唯一标志。
-  void import("@thincoder/core/team-sync-auto.mjs")
-    .then((m) => m.startAutoSync(cwd))
-    .catch(() => { /* 同步编排不可用 ⇒ 会话照常 */ })
+  // 团队台账自动双向同步**不在本端壳接线**（2026-12-08 用户裁定「放核里」）：装配序核单源
+  // `assembleAgent` 尾部已装一次，CLI ∕ 桌面 ∥ 服务端沙盒成员 agent 一起生效。
   return agent
 }
 

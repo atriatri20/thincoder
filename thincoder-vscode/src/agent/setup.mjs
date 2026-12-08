@@ -317,6 +317,16 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
   // #823 装配尾（晚于 resetRunState 清队 ∥ 槽回填）：MCP 失败提醒入队——指纹去重、零警告零写。
   applyMcpWarnings(agent, mcpWarnings)
 
+  // 团队台账自动双向同步（2026-12-08 用户裁定「放核里」）：核 `assembleAgent` 已为 CLI ∕ 桌面 ∥
+  // 服务端沙盒成员 agent 装好；本端自建装配面（不走核装配）⇒ 在此单独接线，行为与核侧一致。
+  // 仅顶层会话（子代理不装）；`startAutoSync` 幂等（定时器按项目根登记）⇒ 每轮调用是空操作。
+  // 未登录直接返回 false（零网络、零定时器）；失败不阻装配。
+  if (depth === 0 && typeof cwd === "string" && cwd !== "") {
+    void import("@thincoder/core/team-sync-auto.mjs")
+      .then((m) => m.startAutoSync(cwd))
+      .catch(() => { /* 同步编排不可用 ⇒ 会话照常 */ })
+  }
+
   return { agent, history, fullHistory, input }
 }
 
