@@ -151,6 +151,28 @@ test("短档位不需要探活：冷却 60 秒 + 探活在 5 分钟后 ⇒ 到�
   assert.ok(s.calls.length > 0, "发了请求")
 })
 
+test("探活只放行**一次**：放行后 probeAt 推后，下一轮回到冷却（删掉推后那行则本条变红）", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setAutoSyncEnabledForTest(true)
+  auto._setCooldownForTest(REPO, Date.now() + 1_800_000, Date.now() + 300_000)
+  auto._makeProbeDueForTest(REPO) // 探活时刻到期 ⇒ 本轮应放行
+  // 让这一轮的 GET 直接抛：`runSync` 抛给 `autoSyncOnce` 的 catch（返回 `{ error }`，**不**涨档），
+  // 这样本用例只验「放行一次」这条限流，不被 `bumpCooldown` 的重设掩盖。
+  const calls = []
+  const fetchImpl = async () => {
+    calls.push(1)
+    throw new Error("simulated network failure")
+  }
+  const first = await withFetch(fetchImpl, () => auto.autoSyncOnce(dir))
+  assert.ok(first.error, "第一轮真的尝试了（抛错被收敛）")
+  assert.ok(calls.length > 0, "第一轮发了请求")
+  const afterFirst = calls.length
+  const second = await withFetch(fetchImpl, () => auto.autoSyncOnce(dir))
+  assert.equal(second.skipped, "冷却中", "第二轮回到冷却——探活窗口已消耗")
+  assert.equal(calls.length, afterFirst, "第二轮零请求")
+})
+
 test("探活间隔常量是 5 分钟", () => {
   assert.equal(auto.REPO_PROBE_INTERVAL_MS, 300_000)
 })

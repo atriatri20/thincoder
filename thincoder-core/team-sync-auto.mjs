@@ -47,8 +47,10 @@ const debounces = new Map()
 const inflight = new Set()
 /** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏；成功后清掉）。 */
 const lastLogged = new Map()
-/** 仓（`repo` 原文）→ 仓级熔断条目 `{ fails, until, reason }`。
- *  **只对自动面生效**：`autoSyncOnce` 在跑之前查、跑之后记；显式 `sync` 不查不记（用户主动要求就该试）。
+/** 仓（`repo` 原文）→ 仓级熔断条目 `{ fails, until, probeAt, reason }`。
+ *  - `fails` 连续失败次数；`until` 冷却到期时刻；`reason` 最近一次仓级拒绝原因。
+ *  - `probeAt` **探活放行时刻**：冷却期内每 `REPO_PROBE_INTERVAL_MS` 推后一次，到点放行一轮真实尝试。
+ *  **只对自动面生效**：`autoSyncOnce` 在跑之前判、跑之后记；显式 `sync` 不查不记（用户主动要求就该试）。
  *  状态只在内存：进程重启后重置——重启往往意味着配置被改过（登记了仓 / 补了权限），值得立刻重试一次。 */
 const repoCooldowns = new Map()
 /** 仓级拒绝对应的退避表（毫秒）：1 分钟起翻档，封顶 30 分钟。仓不可用是**配置状态**，
@@ -56,7 +58,8 @@ const repoCooldowns = new Map()
 export const REPO_BACKOFF_MS = Object.freeze([60_000, 120_000, 300_000, 600_000, 1_800_000])
 /** 冷却期内的**探活间隔**（毫秒）。冷却是「不重试」的优化，不该变成「用户改完配置也干等半小时」——
  *  配置可能在**另一个进程**里被改好（控制台补登记 / 补权限），本进程不知道。每 `5 分钟`放行一次真实
- *  尝试，最坏恢复时间从 30 分钟压到 5 分钟，代价是每 5 分钟 1 个请求。 */
+ *  尝试，最坏恢复时间从 30 分钟压到 5 分钟。**成本**：空账轮 = 1 个列表请求；而配置刚被改好的那一轮
+ *  恰恰最可能需要真正推送，那一轮的成本 = 1 个 GET + 该轮实际要推的行数。 */
 export const REPO_PROBE_INTERVAL_MS = 300_000
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
  *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
@@ -83,31 +86,34 @@ function unref(handle) {
   return handle
 }
 
-/** 该仓本轮是否应跳过。三态：
- *  - `now >= until` ⇒ 不冷却，正常尝试；
- *  - 冷却中但 `now >= probeAt` ⇒ **放行这一次探活**，并把 `probeAt` 推后一个探活间隔；
- *  - 其余 ⇒ 冷却中，跳过（零请求）。
- *  探活的意义：配置可能在另一个进程里被改好，本进程不该干等整个冷却期。 */
-function inCooldown(repo) {
+/** **会写状态**：判断该仓本轮是否放行，放行探活时**推后 `probeAt`**（消耗一次探活窗口）。
+ *  - `now >= until` ⇒ 放行（正常尝试，不改状态）；
+ *  - 冷却中但 `now >= probeAt` ⇒ 放行**这一次探活**，并把 `probeAt` 推后一个探活间隔；
+ *  - 其余 ⇒ 不放行（冷却中，零请求）。
+ *  名字用 `admit` 而不是 `inCooldown`：它不是纯判据——调一次可能花掉一次探活窗口。 */
+function admitRepoAttempt(repo) {
   const entry = repoCooldowns.get(repo)
-  if (entry === undefined) return false
+  if (entry === undefined) return true
   const now = Date.now()
-  if (now >= entry.until) return false
+  if (now >= entry.until) return true
   if (now >= entry.probeAt) {
     entry.probeAt = now + REPO_PROBE_INTERVAL_MS // 放行这一次；失败会在 bumpCooldown 里再推后
-    return false
+    return true
   }
-  return true
+  return false
 }
 
-/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻。 */
+/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻。
+ *  探活时刻取 `min(now + 探活间隔, until)`：短冷却档（`60s` / `120s`）里 `probeAt === until`，
+ *  「到期优先」不再依赖两个常量的大小巧合——探活只对冷却时长超过探活间隔的档有意义。 */
 function bumpCooldown(repo, reason) {
   const prev = repoCooldowns.get(repo)
   const fails = (prev?.fails ?? 0) + 1
   const step = REPO_BACKOFF_MS[Math.min(fails - 1, REPO_BACKOFF_MS.length - 1)]
   const now = Date.now()
-  repoCooldowns.set(repo, { fails, until: now + step, probeAt: now + REPO_PROBE_INTERVAL_MS, reason })
-  return { fails, nextMs: step }
+  const until = now + step
+  repoCooldowns.set(repo, { fails, until, probeAt: Math.min(now + REPO_PROBE_INTERVAL_MS, until), reason })
+  return { fails, nextMs: step, probeMs: Math.min(REPO_PROBE_INTERVAL_MS, step) }
 }
 
 /** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期。 */
@@ -149,8 +155,9 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     // 自动面推**六态全量**（`includeArchived: true`）：团队账是本机账的镜像，归档行也是账的一部分。
     // 只推未决四态会让「账上全是归档行」的项目静默同步 0 条——那正是「一条也没同步过去」的成因。
     // 成本可控：冲突按 updated_at 判，首轮之后团队侧恒不旧于本机 ⇒ 后续周期只发列表请求。
-    // `shouldSkip` = 仓级熔断检查：冷却期内连列表请求都不发（显式 `sync` 不传这个缝，永不被熔断挡住）。
-    const result = await runSync(ready.server, ready.token, key, { includeArchived: true, shouldSkip: inCooldown })
+    // `admit` = 仓级熔断判据（**会写状态**：放行探活时推后 `probeAt`）；返回 `false` ⇒ 连列表请求都不发。
+    // 显式 `sync` 不传这个缝，永不被熔断挡住。
+    const result = await runSync(ready.server, ready.token, key, { includeArchived: true, admit: admitRepoAttempt })
     if (result?.skipped === "冷却中") return result // 冷却期内：零请求
     if (result?.aborted != null && result.aborted.fatal !== true) {
       // 仓级拒绝 ⇒ 熔断该仓。`fatal`（网络不可达 / 401）**不**熔断：那是本轮全局状态，下一轮重试是合理的。

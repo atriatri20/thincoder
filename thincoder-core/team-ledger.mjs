@@ -415,11 +415,11 @@ const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.content
  *  单行失败不中断整轮（该行记 `failed`，其余照走）；**整仓级拒绝**（网络/401 这类 fatal ∥ 无写权 403 ∥
  *  仓不可见 404 ∥ 该仓未登记 400）一旦确认即中止本轮推送——仓内其余行结论相同，逐行重试没有信息价值
  *  （`isRepoLevelError`）。首个列表请求（`fetchTeamRows`）的失败仍直接抛给调用面。 */
-export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd, shouldSkip = null } = {}) {
+export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd, admit = null } = {}) {
   const repo = deriveRepoOrFail(cwd)
-  // **熔断判断点（`runSync` 自身无状态）**：自动面在仓级冷却期内传 `shouldSkip` 返回 true ⇒ 连列表请求都不发。
-  // 显式 `sync` 不传 ⇒ 永不跳过——用户刚登记完仓就该立刻能同步。
-  if (typeof shouldSkip === "function" && shouldSkip(repo) === true) {
+  // **熔断判断点（`runSync` 自身无状态）**：自动面传 `admit`，它返回 `false` ⇒ 连列表请求都不发。
+  // 语义是「放行」而不是「跳过」：`admit(repo) === true` 表示本轮可以试。显式 `sync` 不传 ⇒ 永不被挡住。
+  if (typeof admit === "function" && admit(repo) === false) {
     return {
       repo,
       skipped: "冷却中",
