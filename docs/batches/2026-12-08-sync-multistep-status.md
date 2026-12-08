@@ -65,6 +65,62 @@
 5. 团队无此行 ⇒ 仍单步建行；既有测试全绿
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过（轮次 1 · 无 🔴 · 🟡2 / 🔵5 转父侧文档层）
+
+
+
+### 轮次 1（评审子代理）
+
+轮次 1（全范围评审）· 对象 = 同步投影直写（implemented · delivery verification）
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🟡 | New | `docs/server/design/ledger/LEDGER.md` §2「已核销/已废弃是终态，任何再写均 400」∥ 同档 §3「跳过迁移表与终态门」 |
+| 2 | 🟡 | New | `thincoder-server/src/ledger/client-routes.mjs`「body.projection === true」∥ `ledger/LEDGER.md` §3「门没有被取消，只是不再拦镜像」 |
+| 3 | 🔵 | New | `docs/core/design/TEAM-LEDGER.md` §1「团队端 400 非法迁移」 |
+| 4 | 🔵 | New | `thincoder-server/src/ledger/client-routes.mjs`「kind: "create"」 |
+| 5 | 🔵 | New | `thincoder-server/src/ledger/items.mjs` `createItem`（约 67 行 · 三条写路） |
+| 6 | 🔵 | New | `docs/core/design/TEAM-LEDGER.md` §5 ∥ `docs/server/design/ledger/LEDGER.md` §4（验证节无投影直写） |
+| 7 | 🔵 | New | `thincoder-server/src/ledger/items.mjs`「existing?.closed_at ?? at」 |
+
+计数：7 条发现 = 🟡 2 + 🔵 5，🔴 0。用户裁定「同步只存数据、不卡流程」已落到同步径（真实环境 3 行写成功、二轮幂等）；人工面的门在代码面仍在。
+
+VERDICT: pass
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
+**状态行**：实施完成
+
+
+
+## 实施记录
+
+### 1. 落点
+
+| 档 | 改动 |
+|---|---|
+| `thincoder-server/src/ledger/items.mjs` | `createItem` 增 `projection` 选项；`closedAt` 的投影原值解析提到两分支之前（新行 ∥ 既有行同判）；投影径跳过迁移表与终态门，保留 `uid` 严判与别仓拒 |
+| `thincoder-server/src/ledger/client-routes.mjs` | 端侧 `POST /api/client/ledger` 透传 `body.projection === true`；控制台面 `routes.mjs` 不传 |
+| `thincoder-core/team-ledger.mjs` | `pushRow` 上送体带 `projection: true` 与 `closedAt: row.closed_at ?? null` |
+
+### 2. 验证读数
+
+| 判据 | 读数 |
+|---|---|
+| 本批单元测试 | **8 pass / 0 fail** |
+| server 既有测试 | **21 pass / 0 fail** |
+| 台账相关旧批回归 | **30 pass / 0 fail** |
+| **真实环境首轮** | push `total 3 · updated 3 · failed 0`，pull 0 |
+| **真实环境第二轮** | push `0 / 0 / 0 / 0`，pull 0 ⇒ 幂等收敛 |
+| 服务端终态 | 201 行，**两侧状态不一致 = 0**；#198 / #199 / #200 三行均为 `已核销` |
+| 文档门 | `DOC-CHECK GATE: PASS` |
+
+### 3. 实施中修正的一处自身缺陷
+
+首版把 `body.closedAt` 的投影原值只加在「既有行」分支，新建分支仍用 `now` —— 用例「投影两侧指纹一轮即相等」当场红了（`fbfc79e5…` vs `20ad6013…`）。改成两分支共用同一段解析后转绿。
+
+### 4. 部署
+
+测试环境 `10.0.0.5` 重建镜像（回滚 tag `thincoder-server:pre-20261208-2300`）并 `compose up -d --force-recreate`；容器内 `items.mjs` 含 `projection`（grep 计数 4），`healthz` 200。
+
 ## §6 验证与收口（父代理）

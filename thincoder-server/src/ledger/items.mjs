@@ -295,6 +295,9 @@ export function createItem(db, { member, input = {}, now = Date.now(), projectio
   if (projection === true) {
     // 投影直写（新行 ∥ 既有行同判）：本机账是源，`closed_at` 按原值落库，两侧指纹一轮即相等。
     // **不判**迁移表与终态门——那不是流程门，是「人在改账」的约束（见函数头注）。
+    // 回退 `existing?.closed_at ?? at` 的用途：投影目标为归档态却没携 `closedAt` 时（已发布的客户端恒携，
+    // 故当前无真实路径——F2-7），服务端只能取「首次得知该行已归档的时刻」。**不落 `null`**：归档行没有
+    // 收口时刻会让指纹在中途抖动一轮。若将来客户端改为不携 `closedAt`，这条回退就是唯一语义来源。
     const given = body.closedAt
     closedAt = typeof given === "string" && given.trim() !== "" ? given : ARCHIVED_STATUSES.includes(status) ? existing?.closed_at ?? at : null
   } else if (existing) {

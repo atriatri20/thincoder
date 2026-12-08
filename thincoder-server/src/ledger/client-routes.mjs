@@ -38,7 +38,8 @@ export function registerClientLedgerRoutes(routes, { db } = {}) {
     // 投影直写（2026-12-08 用户裁定——同步是投影）：仅端侧透传，控制台面 `routes.mjs` 不传。
     const projection = body !== null && typeof body === "object" && !Array.isArray(body) && body.projection === true
     const { row, created } = createItem(db, { member, input: body, projection })
-    recordLedgerEvent(db, { member, kind: "create", uid: row.uid, repo: row.repo, surface: "client" })
+    // 审计分流：投影常改既有行（同步把已核销行直写回别的状态），一律记 create 会掩盖真实动作。
+    recordLedgerEvent(db, { member, kind: created ? "create" : "edit", uid: row.uid, repo: row.repo, surface: "client" })
     sendJson(res, 200, { item: itemViewOf(db, member, row), created })
   })
 
