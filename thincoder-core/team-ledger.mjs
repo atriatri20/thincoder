@@ -360,6 +360,11 @@ async function pushRow(server, token, repo, row) {
       title,
       detail: row.evidence ?? null,
       status: row.status,
+      // 投影直写（2026-12-08 用户裁定）：同步是镜像，团队账只存数据、不套状态机。
+      // 本机账该行已经走完自己的状态门；团队账若还停在旧状态（如本机一次收口跨了两步），直写即可。
+      projection: true,
+      // 本机 `closed_at` 原值随投影落库——两侧指纹一轮即相等，省掉一次「对齐 closed_at」的往返。
+      closedAt: row.closed_at ?? null,
     })
   } catch (e) {
     // 长度类失败（本机 evidence 无写上限、团队 detail ≤4000）就地点名原因，不埋进通用 400。

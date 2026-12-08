@@ -244,8 +244,15 @@ export function visibleRepos(db, member) {
  *   - uid 已存在**别仓**行 ⇒ 400（行身份跨仓唯一——静默改写会把别仓的行搬到本仓）。
  * `status` 缺席 ⇒ `待讨论`（控制台建面零变）；**在场非法 ⇒ 400**（在场字段的非法值是失败，不是缺省）。
  * 返回 `created` 标志（true = 新建 ∥ false = 改既有），供端侧同步回执区分两径。
+ *
+ * **`projection`（2026-12-08 用户裁定——同步是投影，`ledger/LEDGER.md` §3）**：`sync` 上送带此旗时，
+ * 同仓同 uid 的既有行**直写** `status` / `title` / `detail` / `closed_at` / `content_hash`，**跳过迁移表与
+ * 终态门**。理由：本机账是源，该行已经走完本机账自己的状态门；团队账只负责把这份数据**存下来**，不是人
+ * 在改账。`projection` 只由端侧 `POST /api/client/ledger` 透传（控制台面不传 ⇒ 人工入口的门原样保留）。
+ * 直写径仍保留 `uid` 严判与别仓拒——那是行身份约束，不是流程门。
+ * 投影携 `closedAt`（本机 `closed_at` 原值）时按原值落库，使两侧 `content_hash` 一轮即相等；缺席则按状态推。
  */
-export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
+export function createItem(db, { member, input = {}, now = Date.now(), projection = false } = {}) {
   const body = input !== null && typeof input === "object" && !Array.isArray(input) ? input : {}
   if (!Object.hasOwn(body, "repo")) throw new HttpError("invalid_request_error", "建条目须携 repo（仓标记——端侧自动派生 ∥ 控制台选自可见项目）")
   const repo = normalizeRepo(body.repo)
@@ -284,10 +291,15 @@ export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
     }
     status = body.status
   }
-  // 既有行（uid 已存在）⇒ 走**本账状态机**：终态门 + 迁移表判——同 `updateItem` 口径，不直写。
-  // 同步（本机账为源）撞上团队账既有行时，这里的判定就是「团队账行不得被非法/不可逆地改动」的防线。
   let closedAt = ARCHIVED_STATUSES.includes(status) ? at : null
-  if (existing) {
+  if (projection === true) {
+    // 投影直写（新行 ∥ 既有行同判）：本机账是源，`closed_at` 按原值落库，两侧指纹一轮即相等。
+    // **不判**迁移表与终态门——那不是流程门，是「人在改账」的约束（见函数头注）。
+    const given = body.closedAt
+    closedAt = typeof given === "string" && given.trim() !== "" ? given : ARCHIVED_STATUSES.includes(status) ? existing?.closed_at ?? at : null
+  } else if (existing) {
+    // 非投影的既有行 ⇒ 走**本账状态机**：终态门 + 迁移表判——同 `updateItem` 口径，不直写。
+    // 人工面（控制台 ∥ 端侧 add/update/close）撞上既有行时，这里的判定就是「团队账行不得被非法/不可逆改动」的防线。
     if (ARCHIVED_STATUSES.includes(existing.status)) {
       throw new HttpError("invalid_request_error", `条目已归档（${existing.status}）——不可再改（行保留；撤回须先于归档）`)
     }
@@ -295,6 +307,8 @@ export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
       throw new HttpError("invalid_request_error", `非法状态迁移：${existing.status} → ${status}（不在允许迁移表）`)
     }
     closedAt = ARCHIVED_STATUSES.includes(status) ? existing.closed_at ?? at : existing.closed_at // 首次收口时刻不被重复上送重盖
+  }
+  if (existing) {
     db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
       .run(status, title, detail, owner, at, closedAt, contentHashOf({ status, title, detail, closedAt }), uid)
   } else {

@@ -35,7 +35,9 @@ export function registerClientLedgerRoutes(routes, { db } = {}) {
   routes.add("POST", "/api/client/ledger", async (req, res) => {
     const { member } = requireApiKey(db, req)
     const body = await readJsonBody(req)
-    const { row, created } = createItem(db, { member, input: body })
+    // 投影直写（2026-12-08 用户裁定——同步是投影）：仅端侧透传，控制台面 `routes.mjs` 不传。
+    const projection = body !== null && typeof body === "object" && !Array.isArray(body) && body.projection === true
+    const { row, created } = createItem(db, { member, input: body, projection })
     recordLedgerEvent(db, { member, kind: "create", uid: row.uid, repo: row.repo, surface: "client" })
     sendJson(res, 200, { item: itemViewOf(db, member, row), created })
   })
