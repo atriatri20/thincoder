@@ -4,7 +4,7 @@
 > 编制：主 agent · 2026-12-08 · 来源 = 用户裁定「显式同步显然是不合适的！我们需要自动同步！」与「服务器端有新的台账也要拉到本地！同步必须是双向的」。
 > 台账 = #192「team-ledger-bidirectional-auto」（core · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-08
 - **自动推进**：未授权 · 本批尚无批级授权
 批起 sha = 49f675835dba6a65470ff163bec8ab364916a77d
 <§1 模板占位：本批条目 / 关键判据 / 授权口径>
@@ -159,4 +159,29 @@ VERDICT: changes-required
 
 首版单元测试放在 `test/team-sync-auto.test.mjs`——`test/run.mjs` 的 SC-1 反查规定仓根 `test/` 下所有 `*.test.mjs` 必须在 `test/integration/`，否则集成入口直接失败。已移到 `docs/batches/`（项目规定单元测试档住这里）。
 
+### 7. 评审三轮与修复
+
+轮 1 → `VERDICT: changes-required`（1🔴 4🟡 3🔵）：回收不推 `updated_at`（拉取会在 60s 内把本机重开并档翻回 `待核销`）、写后触发只接三分之二写入口、失败无出口、写后触发在核里等于测试面也打真账、死代码 `readLocalRows`、档头单向措辞、批档机读清单幽灵路径、显式 `sync` 的 `boundary` 口径。
+
+轮 2 → `VERDICT: changes-required`（0🔴 5🟡 5🔵）：需求档（规范正本）仍写「显式发起、不自动写团队账」；服务端设计档 §3 旧句与新拉取段并列；`stopAutoSync`/`lastSyncState` 零消费者；`runSync` 档头「两入口同一口径」与代码不符；测试靠墙钟等待。
+
+轮 3 → `VERDICT: changes-required`（0🔴 2 必修🟡 + 3🟡 + 5🔵）：拉取降级到 `待讨论` 不解绑 `task_book`/`trigger`/`executor`（违反需求档 §②.5，且 `resolveBatchRows` 按指针选行 ⇒ 已退回的行仍算原批成员）；逐行失败被丢弃（只有抛错才出声）；装配时未登录则本会话永不苏醒；单飞键用原始 `cwd`；`_flushDebounceForTest` 只清计时器不跑同步。
+
+三轮全部逐条核实成立后修复，最终读数：**单元 12/12**、台账集成 **23/23**、`doc_check` PASS。
+
+修复后的自检：`[team-sync]` 告警在用例输出里真实出现（证明失败出口接通）；套件耗时 3.8s → 0.49s（墙钟等待已消除）。
+
 ## §6 验证与收口（父代理）
+
+## 收口
+
+同步从「agent 显式调一次、只往上推」改成**自动双向**：本机账写成功后去抖 1.5s 上送；会话装配时装一个 60s 的 unref 定时器做双向对账，把团队端的新行／新改动拉回本地；冲突按 `updated_at` 较新者胜、相等不动（幂等）。未登录时一切零网络，本机账独立运行。
+
+真实环境读数（测试环境 `10.0.0.5` + 真 token）：`D:\repos\v2-accounting` 27 行全部推上去（`created 27 / failed 0`），服务端库总 37 行（thincoder 10 + v2-accounting 27），本机状态分布同步前后一致（已核销 12 / 已废弃 15，零改写）；隔离临时账本拉取 10 行，第二轮两侧零变动。
+
+### 遗留
+
+1. **只有 CLI 端壳接了线**（`thincoder-cli/src/cli/make-agent.mjs`）。VSCode / 桌面自建装配未调 `startAutoSync`——那两个端仍需显式 `sync`。接法已写进设计档 §1，一行装配尾调用即可。
+2. **拉取降级到 `待讨论` 会解绑三件**（`task_book`/`trigger`/`executor`，需求档 §②.5）；`在途`/`待核销` 团队行在本机无指针时同样落 `待讨论`。这两条都是「不伪造指针」的直接后果，会在回执 `note` 点名。
+3. **备份服务仍坏**（#190 遗留）：`systemd` unit 的 `--config` 路径写错，定时备份自 2026-10-09 未成功；修它要 sudo 口令。
+4. **发布检查缺依赖区间守卫**（#190 遗留）：`thincoder-server/package.json` 的 caret 靠人工核对。

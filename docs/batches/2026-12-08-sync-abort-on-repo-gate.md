@@ -4,7 +4,7 @@
 > 编制：主 agent · 2026-12-08 · 来源 = 用户 2026-12-08 19:12 裁定「可以」（前一轮发现：整仓级 400 不中止逐行推送，thincoder 195 + database 39 = 234 请求/分钟）。
 > 台账 = #196「sync-abort-on-repo-gate」（core · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-08
 - **自动推进**：未授权 · 本批尚无批级授权
 批起 sha = a05c1e51cbbe20acb4a763c5a20a72463633061e
 <§1 模板占位：本批条目 / 关键判据 / 授权口径>
@@ -38,6 +38,25 @@
 3. 未命中的行行为与改前一致。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
+
+### 轮次 1（评审子代理）
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🟡 | New | 本批测试 `_setGitRunnerForTest(() => ({ status: 0, stdout: "https://gitee.com/shanghai-xinbo/abort-demo.git\n" }))` ∥ `realGitRun` 的 `String(execFileSync(...)).trim()` ∥ 兄弟测试 `_setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))` |
+| 2 | 🟡 | New | `docs/core/design/TEAM-LEDGER.md` §1「五道纪律」 ∥ `team-sync-auto.mjs` 头注「四道纪律」 |
+| 3 | 🟡 | New | `isRepoLevelError` 只判 403 ∥ 400 含「该仓未登记」∥ `items.mjs` `createItem` 的 `if (!caps.can.view) throw new HttpError("not_found", PROJECT_NOT_FOUND_MESSAGE)` |
+| 4 | 🔵 | New | `runSync` 头注「网络 / 认证类失败在首次请求即抛，由调用面处置」 ∥ `pushRow` 的 `catch (e)` |
+| 5 | 🔵 | New | `docs/core/design/TEAM-LEDGER.md` §5「验证」无本机制条目 |
+| 6 | 🔵 | New | `docs/core/design/TEAM-LEDGER.md` §1「判据见 `isRepoLevelError`」（该符号非 export） |
+| 7 | 🔵 | New | 本批测试 `import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"` — `rmSync` / `mkdirSync` 未使用 |
+
+VERDICT: pass
+计数：🔴 0 · 🟡 3 · 🔵 4（表内条目 7）
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
@@ -66,3 +85,34 @@
 **没做**：整仓级拒绝后仍每 60 秒重试一次（1 个请求/轮）。再压需要「仓级熔断 + 退避」，属于新机制，未在本批范围。
 
 ## §6 验证与收口（父代理）
+
+**本批做了什么**
+
+整仓级拒绝（网络/401 这类 fatal、无写权 403、仓不可见 404、该仓未登记 400）一旦确认即中止本轮推送；行级 400 不中止。判据优先用状态码，仅「未登记」一支靠文案，且文案若改只会退化成逐行试（改前行为），不会错判成中止。
+
+**改动清单**
+
+- `thincoder-core/team-ledger.mjs`：`request` 给非 2xx 与 fatal 类错误带 `status` / `fatal` 标记；新增 `isRepoLevelError`；`pushRow` 回执带 `repoLevel`；`runSync` 推送循环命中即中止。
+- `thincoder-core/team-sync-auto.mjs`：头注由「四道纪律」改为「五道纪律」并补该条（原为与设计档不一致的第二份计数副本，现标注正文在 `TEAM-LEDGER.md` §1）。
+- `docs/core/design/TEAM-LEDGER.md`：§1 加第五条纪律并去掉对私有符号的点名；§5 补本机制验收口径。
+- `docs/batches/2026-12-08-sync-abort-on-repo-gate.test.mjs`：新建，7 条用例。
+
+**读数**
+
+| 判据 | 读数 |
+|---|---|
+| thincoder（已在服务端注销登记）196 行 | 改前 196 POST → 改后 **1 GET + 1 POST** |
+| 回执完整性 | 196 行每行仍有可读原因，末行带「本轮中止：」前缀 |
+| 单元 | **7/7** |
+| 回归（#192 / #193 单元） | **30/30** |
+| `doc_check` | PASS |
+| 独立评审 | 首轮 `VERDICT: pass`，7 条建议全修 |
+
+**评审修复的两处真缺陷**
+
+1. 判据漏了 `404`（仓已登记但无 `can.view` ⇒ 每行 404，仍逐行发 N 个请求）与网络/401（每行各吃一次 15 秒超时）——同一形态的覆盖缺口，已并入。
+2. 测试的假 git 面返回对象而真实契约是 `String(...).trim()` 字符串，导致 `repo` 变成 `[object Object]` 而断言全绿——假面不忠实，已改为按 args 返回字符串并断言上送 `repo` 是 origin 原文。
+
+**没做**
+
+整仓级拒绝后仍每 60 秒重试一次（现为 1 个请求/轮）。再压需要「仓级熔断 + 退避」，是新机制，不在本批范围。
