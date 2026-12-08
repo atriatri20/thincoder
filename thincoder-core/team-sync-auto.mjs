@@ -24,6 +24,7 @@
  *  - **仓级熔断 + 退避 + 探活**：自动面按仓记连续失败次数（`repoCooldowns`），按 `REPO_BACKOFF_MS`
  *    （60s → 120s → 300s → 600s → 1800s 封顶）退避；冷却期内默认零请求，但每 `REPO_PROBE_INTERVAL_MS`
  *    （5 分钟）**放行一次探活**——配置可能在另一个进程里被改好（控制台补登记 / 补权限），本进程不该干等。
+ *    短冷却档（`60s` / `120s` / `300s`）`probeAt === until`，到期即尝试、没有独立探活点，细则见设计档 §1。
  *    清零两条路：自动面一轮无整仓级中止，或显式 `sync` 一轮跑通。
  *    只作用于自动面——显式 `sync` 不查这张表（用户刚改完配置就该立刻能同步）。状态只在内存，重启即重置。
  *
@@ -58,7 +59,8 @@ const repoCooldowns = new Map()
 export const REPO_BACKOFF_MS = Object.freeze([60_000, 120_000, 300_000, 600_000, 1_800_000])
 /** 冷却期内的**探活间隔**（毫秒）。冷却是「不重试」的优化，不该变成「用户改完配置也干等半小时」——
  *  配置可能在**另一个进程**里被改好（控制台补登记 / 补权限），本进程不知道。每 `5 分钟`放行一次真实
- *  尝试，最坏恢复时间从 30 分钟压到 5 分钟。**成本**：空账轮 = 1 个列表请求；而配置刚被改好的那一轮
+ *  尝试。**恢复时间上限 = 一个探活间隔 + 一个对账周期**（探活时刻只在轮次里判定，粒度 = `AUTO_SYNC_INTERVAL_MS`），
+ *  即最坏约 6 分钟，而不是原来的 30 分钟。**成本**：空账轮 = 1 个列表请求；而配置刚被改好的那一轮
  *  恰恰最可能需要真正推送，那一轮的成本 = 1 个 GET + 该轮实际要推的行数。 */
 export const REPO_PROBE_INTERVAL_MS = 300_000
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
@@ -112,8 +114,10 @@ function bumpCooldown(repo, reason) {
   const step = REPO_BACKOFF_MS[Math.min(fails - 1, REPO_BACKOFF_MS.length - 1)]
   const now = Date.now()
   const until = now + step
-  repoCooldowns.set(repo, { fails, until, probeAt: Math.min(now + REPO_PROBE_INTERVAL_MS, until), reason })
-  return { fails, nextMs: step }
+  const probeMs = Math.min(REPO_PROBE_INTERVAL_MS, step)
+  repoCooldowns.set(repo, { fails, until, probeAt: now + probeMs, reason })
+  // `probeMs` 一并返回：报时文案要用它，规则只留在这里一处（调用方不重算 `min(...)`）。
+  return { fails, nextMs: step, probeMs }
 }
 
 /** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期。 */
@@ -161,10 +165,9 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     if (result?.skipped === "冷却中") return result // 冷却期内：零请求
     if (result?.aborted != null && result.aborted.fatal !== true) {
       // 仓级拒绝 ⇒ 熔断该仓。`fatal`（网络不可达 / 401）**不**熔断：那是本轮全局状态，下一轮重试是合理的。
-      const { fails, nextMs } = bumpCooldown(result.repo, result.aborted.reason)
+      const { fails, nextMs, probeMs } = bumpCooldown(result.repo, result.aborted.reason)
       // 报时须与探活一致：冷却 `600s` / `1800s` 两档期间仍每 5 分钟再试一次，
       // 说成「N 秒内不再重试」在这两档是假话，而那正是「用户改完了也干等」误解的可见来源。
-      const probeMs = Math.min(REPO_PROBE_INTERVAL_MS, nextMs)
       const probeNote = probeMs < nextMs ? `（其间每 ${Math.round(probeMs / 1000)} 秒探活一次）` : ""
       reportOnce(key, `仓 ${result.repo} 暂不可用（连续第 ${fails} 次），最长 ${Math.round(nextMs / 1000)} 秒后恢复尝试${probeNote}：${result.aborted.reason}`)
       return result
@@ -255,21 +258,26 @@ export function _cooldownOfForTest(repo) {
   return repoCooldowns.get(repo) ?? null
 }
 
-/** 测试摆位：直接把某仓推进冷却期（`until` 用毫秒时间戳）。探活时刻缺省 = 冷却到期（即期内不探活）。 */
+/** 测试摆位：直接把某仓推进冷却期（`until` 用毫秒时间戳）。
+ *  `probeAt` 缺省 = `until`，且**钳到不晚于 `until`** —— 与 `bumpCooldown` 的 `min(now + 探活间隔, until)`
+ *  同一不变量（`probeAt <= until`）。测试不许造出生产里不存在的态。 */
 export function _setCooldownForTest(repo, until, probeAt = until) {
-  repoCooldowns.set(repo, { fails: 1, until, probeAt, reason: "test" })
+  repoCooldowns.set(repo, { fails: 1, until, probeAt: Math.min(probeAt, until), reason: "test" })
 }
 
 /** 测试摆位：把该仓的探活时刻拨到过去（模拟「探活时间到了」），保留其余字段。 */
 export function _makeProbeDueForTest(repo) {
   const entry = repoCooldowns.get(repo)
-  if (entry !== undefined) entry.probeAt = Date.now() - 1
+  if (entry !== undefined) entry.probeAt = Math.min(Date.now() - 1, entry.until)
 }
 
-/** 测试摆位：让该仓的冷却**到期**但**保留失败计数**（验退避翻档用——不能清表，否则每次都从第 1 档重来）。 */
+/** 测试摆位：让该仓的冷却**到期**但**保留失败计数**（验退避翻档用——不能清表，否则每次都从第 1 档重来）。
+ *  `probeAt` 一并钳到不晚于 `until`：保持 `probeAt <= until` 的不变量，否则造出的是生产不可达态。 */
 export function _expireCooldownForTest(repo) {
   const entry = repoCooldowns.get(repo)
-  if (entry !== undefined) entry.until = Date.now() - 1
+  if (entry === undefined) return
+  entry.until = Date.now() - 1
+  entry.probeAt = Math.min(entry.probeAt, entry.until)
 }
 
 /** 测试复位（清定时器 / 去抖 / 记录 / 熔断表，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */
