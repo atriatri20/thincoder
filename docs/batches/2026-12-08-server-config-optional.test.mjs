@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { Readable } from "node:stream"
 import test from "node:test"
 
 const SERVER = new URL("../../thincoder-server/", import.meta.url)
@@ -26,11 +27,14 @@ test("parseArgs：省略 --config ⇒ null（内置缺省态）", () => {
   assert.deepEqual(parseArgs([]), { configPath: null })
 })
 
-test("parseArgs：两种显式形式都接受，空值归一为 null", () => {
+test("parseArgs：两种显式形式都接受", () => {
   assert.deepEqual(parseArgs(["--config", "a.json"]), { configPath: "a.json" })
   assert.deepEqual(parseArgs(["--config=a.json"]), { configPath: "a.json" })
-  assert.deepEqual(parseArgs(["--config="]), { configPath: null }, "空等号值 ⇒ 缺省态")
-  assert.deepEqual(parseArgs(["--config", ""]), { configPath: null }, "空串值 ⇒ 缺省态")
+})
+
+test("parseArgs：空值不作省略，与末尾裸旗同口径抛错", () => {
+  assert.throws(() => parseArgs(["--config="]), /参数缺值：--config/, "空等号值 ⇒ 抛")
+  assert.throws(() => parseArgs(["--config", ""]), /参数缺值：--config/, "空串值 ⇒ 抛（未设的 shell 变量）")
 })
 
 test("parseArgs：未知参数仍抛（fail-closed 不放松）", () => {
@@ -98,13 +102,77 @@ test("readConfigFile：文件态下文件不存在 ⇒ 仍 500（fail-closed 不
 
 test("运维 CLI：缺 --config ⇒ 退出 1（不套用服务端缺省态）", async () => {
   const { runCli } = await import(new URL("src/ops/cli.mjs", SERVER).href)
-  let err = ""
-  const code = await runCli(["member", "list"], {
-    stdout: { write: () => {} },
-    stderr: { write: (s) => { err += s } },
-  })
-  assert.equal(code, 1, "退出码 1")
-  assert.match(err, /缺少 --config/, "明确报错而非静默建库")
+  for (const argv of [["member", "list"], ["--config", "", "member", "list"], ["--config=", "member", "list"]]) {
+    let err = ""
+    const code = await runCli(argv, {
+      stdout: { write: () => {} },
+      stderr: { write: (s) => { err += s } },
+    })
+    assert.equal(code, 1, `${JSON.stringify(argv)} ⇒ 退出码 1`)
+    assert.match(err, /缺少 --config/, `${JSON.stringify(argv)} ⇒ 明确报错而非静默建库`)
+  }
+})
+
+/** 真路由链路：`registerConfigAdminRoutes` → 端点闭包 → `readConfigFile`。判据 3、4 必须走这条路，
+ *  否则「装配面有没有把 `allowDefaults` 传下去」这件事没有机检（第一轮评审即由此漏过）。 */
+async function routeHarness({ allowDefaults }) {
+  const { openDatabase } = await import(new URL("src/store/db.mjs", SERVER).href)
+  const { createMember } = await import(new URL("src/accounts/members.mjs", SERVER).href)
+  const { createSession } = await import(new URL("src/accounts/session.mjs", SERVER).href)
+  const { registerConfigAdminRoutes } = await import(new URL("src/gateway/config-admin.mjs", SERVER).href)
+  const db = openDatabase(":memory:")
+  const { member } = await createMember(db, { username: "admin", name: "admin", role: "admin", password: "passw0rd!" })
+  const { token } = createSession(db, member.id)
+  const handlers = new Map()
+  const routes = { add: (method, path, handler) => handlers.set(`${method} ${path}`, handler) }
+  const configPath = join(mkdtempSync(join(tmpRoot, "route-")), "config.json")
+  registerConfigAdminRoutes(routes, { db, configPath, allowDefaults })
+  const res = () => {
+    const r = { status: null, body: "", headersSent: false }
+    r.writeHead = (code) => { r.status = code; r.headersSent = true }
+    r.end = (text) => { r.body += text ?? "" }
+    return r
+  }
+  const req = (body = null) => {
+    const base = { headers: { cookie: `tc_session=${token}` }, socket: {} }
+    if (body === null) return base
+    // PATCH 走 readJsonBody：req 需是可读流，块须为 Buffer（与真实 socket 同形）
+    return Object.assign(Readable.from([Buffer.from(JSON.stringify(body), "utf8")]), base)
+  }
+  return { db, handlers, res, req, configPath }
+}
+
+test("判据 3：缺省态下 GET /api/admin/config 返回内置缺省有效值（200，不是 500）", async () => {
+  const h = await routeHarness({ allowDefaults: true })
+  const res = h.res()
+  h.handlers.get("GET /api/admin/config")(h.req(), res)
+  assert.equal(res.status, 200, "缺省态不得 500")
+  const body = JSON.parse(res.body)
+  assert.equal(body.config.host, DEFAULT_HOST, "回显内置缺省 host")
+  assert.equal(body.config.port, 8787)
+  h.db.close()
+})
+
+test("文件态：档丢失时 GET /api/admin/config 仍 500（fail-closed 不放松）", async () => {
+  const h = await routeHarness({ allowDefaults: false })
+  assert.throws(
+    () => h.handlers.get("GET /api/admin/config")(h.req(), h.res()),
+    /配置档不可读/,
+    "文件态丢档必须显式失败——否则会把 0.0.0.0 + 新空库当有效值",
+  )
+  h.db.close()
+})
+
+test("判据 4：缺省态下 PATCH 在目标路径生成 config.json", async () => {
+  const h = await routeHarness({ allowDefaults: true })
+  const res = h.res()
+  await h.handlers.get("PATCH /api/admin/config")(h.req({ autoUpdate: "auto" }), res)
+  assert.equal(res.status, 200, "PATCH 应成功")
+  assert.deepEqual(JSON.parse(res.body), { ok: true })
+  const written = JSON.parse(readFileSync(h.configPath, "utf8"))
+  assert.equal(written.host, DEFAULT_HOST, "生成的档含 host（可被 --config 载入）")
+  assert.equal(written.autoUpdate, "auto", "提交的键已生效")
+  h.db.close()
 })
 
 test("端到端：控制台写出的文件能被 --config 正常载入", async () => {

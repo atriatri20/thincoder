@@ -55,9 +55,10 @@ import { createStaticSite } from "../src/webui/static.mjs"
 
 export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 用内置缺省启动（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
 
-/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；省略 ⇒ `null`（内置缺省态）；未知参数 ⇒ 抛。
- *  **`--config` 带缺值（末尾裸旗）⇒ 抛**——那是笔误，不是「省略」：静默落到内置缺省会以 `0.0.0.0` 起服务，
- *  而用户以为自己指定了配置档。 */
+/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；**省略该参数** ⇒ `null`（内置缺省态）。
+ *  其余一律抛：未知参数 ∥ `--config` 带缺值（末尾裸旗）∥ 空值（`--config=` ∥ `--config ""`）。
+ *  理由：这些都是笔误，静默落到内置缺省会以 `0.0.0.0` 起服务，而用户以为自己指定了配置档；
+ *  空值尤其容易由未设的 shell 变量产生。「省略」只保留「不带该参数」一形。 */
 export function parseArgs(argv) {
   let configPath = null
   for (let i = 0; i < argv.length; i++) {
@@ -70,7 +71,10 @@ export function parseArgs(argv) {
     } else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
     else throw new Error(`未知参数：${arg}\n${USAGE}`)
   }
-  return { configPath: configPath === null || configPath.trim() === "" ? null : configPath }
+  if (configPath !== null && configPath.trim() === "") {
+    throw new Error(`参数缺值：--config（空值不作省略——省略请不带该参数；常见成因 = shell 变量未设）\n${USAGE}`)
+  }
+  return { configPath }
 }
 
 /** 优雅停机：停收新连（空闲连接即断）⇒ 在途请求完成后关库；`graceMs` 超时 ⇒ 强制断连（防流式长连无限拖停）。 */
@@ -277,7 +281,7 @@ export async function run(argv = process.argv.slice(2), log = createLogger(), { 
     // 路由族装配（OPS.md §4.1 A1——族表驱动）：按 ROUTE_FAMILIES 循环注册，每族一条表行；
     // 族间依赖经 familyDeps 传递（Gateway 族产出的 providerRuntime ∥ serverRef / updater 惰性取——注册序只看表序）。
     const familyDeps = {
-      db, config, log, configPath: configFile, guard: loginGuard, version, projectSync,
+      db, config, log, configPath: configFile, guard: loginGuard, version, projectSync, configSource,
       providerRuntime: null,
       getUpdater: () => updater,
       getServer: () => serverRef,

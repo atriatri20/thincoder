@@ -82,7 +82,40 @@
 VERDICT: changes-required
 计数：🔴 1 · 🟡 3 · 🔵 3 · 合计 7
 
+### 轮次 2（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔴 | Unfixed | 轮次 1 #1 的回落「宽松只作用于省略态」在 `config-admin.mjs` 已加门（`if (e?.code === "ENOENT" && allowDefaults === true) return defaultConfigObject()`），但装配面 `bin/thincoder-server.mjs` 路由族行「allowDefaults: d.configSource === "defaults"」而 `familyDeps` 实参「db, config, log, configPath: configFile, guard: loginGuard, version, projectSync,」不含 `configSource` ⇒ 恒 `false`；缺省态 `GET`/`PATCH /api/admin/config` 仍走文件分支 ⇒ `HttpError` 500 |
+| 2 | 🟡 | New | 端到端用例「const base = readConfigFile(target, { allowDefaults: true })」手搓 `readConfigFile`+`mergeConfigPatch`+`writeConfigAtomic`，从未经 `registerConfigAdminRoutes` ⇒ 判据 3/4 的装配径无用例，13/13 全绿而功能不可用 |
+| 3 | 🟡 | New | `src/ops/cli.mjs`「const value = eq >= 0 ? arg.slice(eq + 1)」得 `""` ⇒「if (parsed.configPath === null)」拦不住；`src/ops/config.mjs`「String(configPath).trim() === ""」判缺省 ⇒ `src/store/db.mjs`「if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true })」在 cwd 建空库（轮次 1 #2 的残余通道） |
+| 4 | 🟡 | New | `bin/thincoder-server.mjs`「configPath === null \|\| configPath.trim() === "" ? null : configPath」——`--config ""` / `--config=` 静默成 `0.0.0.0` 缺省态，与本函数自陈理由「`--config` 带缺值（末尾裸旗）⇒ 抛……静默落到内置缺省会以 `0.0.0.0` 起服务，而用户以为自己指定了配置档」相反 |
+| 5 | 🟡 | Unfixed | 批档「## §4 用户批准（主 agent）」无内容而 §5 已「**状态行**：实施完成」；§1 记「**自动推进**：未授权 · 本批尚无批级授权」——流程面，父侧处置 |
+| 6 | 🟡 | Fixed | 轮次 1 #2：`src/ops/cli.mjs`「if (parsed.configPath === null) {」+「错误：缺少 --config（运维 CLI 必须显式指定配置档——用于定位目标库，不套用服务端的缺省态）」 |
+| 7 | 🟡 | Fixed | 轮次 1 #3：`bin/thincoder-server.mjs`「if (value === undefined) throw new Error(`参数缺值：--config（省略该参数即用内置缺省；要给值请写 --config <配置档>）`」 |
+| 8 | 🔵 | Fixed | 轮次 1 #4：`config-admin.mjs`「// 读档失败 ⇒ 500（缺省态 ENOENT 除外）」与「（读档失败 ⇒ 500——不盲写；缺省态 ENOENT 除外）」 |
+| 9 | 🔵 | Fixed | 轮次 1 #5：`docs/server/design/ops/OPS.md` §1「**启动本身不写盘**；写盘只发生在控制台保存那一条径」 |
+| 10 | 🔵 | Fixed | 轮次 1 #7：`thincoder-server/README.md` §2「前提 = **启动目录可写**：库与保存路径同落该目录，不可写时开库即失败、`PATCH` 报 500」 |
+
+VERDICT: changes-required
+计数：🔴 1 · 🟡 5 · 🔵 0 · 合计 6（另 4 条轮次 1 项已 Fixed）
+
 ## §4 用户批准（主 agent）
+
+## 用户批准
+
+用户原话（2026-12-08 21:11 会话）：「我不太喜欢必须有配置文件，我希望不指定配置文件也能启动起来。」
+
+随后以选择题形式确认三条落地口径，用户逐条选定（同一会话轮，`question` 工具回执）：
+
+1. 不指定 `--config` ⇒ **一律用内置缺省，完全不找文件**
+2. 内置缺省里 `host` = **`0.0.0.0`（局域网可访问，会打警告）**
+3. 没有配置文件时，控制台「保存配置」**保持可用：保存时在默认路径生成 config.json**
+
+**授权范围**：仅上述三条。本批未扩大范围——运维 CLI（`src/ops/cli.mjs`）**不在放宽面内**，评审第 2 条据此把它的 `--config` 必填保留下来（缺省态会让运维在当前目录误建空库）。
+
+**驳回/未采纳**：无。首轮评审 6 条与二轮 6 条全部采纳并修复，无用户否决项。
+
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
 
