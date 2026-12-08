@@ -1,6 +1,6 @@
 # Function Spec · M2 台账（SQLite）
 
-> 当前设计 = `docs/core/design/LEDGER.md`；团队台账是另一套服务，不与本地台账混用——两账以 `uid` 关联，同步由端侧 `team_ledger` 的 `sync` 显式发起（本机账为源）。
+> 当前设计 = `docs/core/design/LEDGER.md`；团队台账是另一套服务，不与本地台账混用——两账以 `uid` 关联，**自动双向同步**（写后触发 ＋ 定时对账，机制正文 = `docs/core/design/TEAM-LEDGER.md` §1）。
 
 ## ① 模块目标
 
@@ -31,7 +31,7 @@
 
 ## ③ 边界
 
-- 本地台账不自动写团队账；两账以 `uid` 关联，同步由端侧 `team_ledger` 的 `sync` 显式发起（本机账为源、团队账为同步目标）。
+- 本地台账与团队账**自动双向同步**：本机账写成功后自动上送，另有定时对账把团队端的新行／新改动拉回本地；两账以 `uid` 关联，冲突按 `updated_at` 较新者胜。未登录时一切同步动作零网络。机制正文 = `docs/core/design/TEAM-LEDGER.md` §1。
 - 不在项目工作树写数据库或 Markdown 镜像。
 - 不让子代理写本地台账。
 - 不用任务标题相似度推断同一件事。

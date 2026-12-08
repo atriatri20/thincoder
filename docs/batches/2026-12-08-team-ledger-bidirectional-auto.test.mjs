@@ -196,7 +196,8 @@ test("未登录：写后触发零网络", async () => {
     assert.equal(started, false, "未登录不装定时器")
     const direct = await autoSync.autoSyncOnce(dir)
     assert.equal(direct.skipped, "未登录")
-    await new Promise((r) => setTimeout(r, autoSync.WRITE_DEBOUNCE_MS + 150))
+    autoSync._flushDebounceForTest(dir) // 显式冲一次去抖，不等墙钟
+    await new Promise((r) => setImmediate(r))
     assert.equal(server.calls.length, 0, "未登录 ⇒ 一次请求都不发")
   } finally { globalThis.fetch = realFetch }
 })
@@ -210,7 +211,8 @@ test("运行面默认关：没人装配会话时写后触发零网络（测试�
   try {
     autoSync._resetAutoSyncForTest() // 回到默认关
     autoSync.notifyLedgerWrite(dir)
-    await new Promise((r) => setTimeout(r, autoSync.WRITE_DEBOUNCE_MS + 150))
+    autoSync._flushDebounceForTest(dir) // 未开闸 ⇒ 根本没登记去抖，flush 返回 false
+    await new Promise((r) => setImmediate(r))
     assert.equal(server.calls.length, 0, "运行面未开 ⇒ 连登录态都不读，零请求")
   } finally { globalThis.fetch = realFetch }
 })

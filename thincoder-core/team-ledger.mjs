@@ -367,7 +367,9 @@ async function fetchTeamRows(server, token, repo) {
  *  标题/状态/正文三者一致就不拉——刚推上去的行服务端时间必然更新，只看时间会把它原样拉回一次。
  *  `includeArchived` 只作用于**推**：默认只推未决四态；**拉**恒不分状态——团队端把某行归档了，
  *  那是本机必须跟随的真实状态变化。
- *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（两条入口同一口径；无根 ⇒ 显式失败）。
+ *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（无根 ⇒ 显式失败）。`boundary` 缺省 = `cwd`：
+ *  两个调用点（工具面 `case "sync"` 传会话锚、自动面传已折好的项目根）都满足「`cwd` 自身即根或界」，
+ *  所以显式面在**会话锚不是项目根**（工作区根 / 更上层）时会明确报「未找到项目根」，而不是静默回空集。
  *  单行失败不中断整轮（该行记 `failed`，其余照走）；网络 / 认证类失败在首次请求即抛，由调用面处置。 */
 export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd } = {}) {
   const repo = deriveRepoOrFail(cwd)

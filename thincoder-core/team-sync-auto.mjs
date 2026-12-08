@@ -34,9 +34,7 @@ const timers = new Map()
 const debounces = new Map()
 /** 正在跑对账的 cwd（单飞）。 */
 const inflight = new Set()
-/** cwd → 最近一轮读数（诊断用；不入库、不下发模型面）。 */
-const lastState = new Map()
-/** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏）。 */
+/** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏；成功后清掉）。 */
 const lastLogged = new Map()
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
  *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
@@ -74,10 +72,7 @@ function unref(handle) {
 export async function autoSyncOnce(cwd, boundary = cwd) {
   if (typeof cwd !== "string" || cwd === "") return { skipped: "无会话项目根" }
   const ready = teamReady()
-  if (ready === null) {
-    lastState.set(cwd, { at: Date.now(), skipped: "未登录" })
-    return { skipped: "未登录" }
-  }
+  if (ready === null) return { skipped: "未登录" }
   if (inflight.has(cwd)) return { skipped: "在飞" }
   inflight.add(cwd)
   try {
@@ -89,11 +84,10 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     // 只推未决四态会让「账上全是归档行」的项目静默同步 0 条——那正是「一条也没同步过去」的成因。
     // 成本可控：冲突按 updated_at 判，首轮之后团队侧恒不旧于本机 ⇒ 后续周期只发列表请求。
     const result = await runSync(ready.server, ready.token, derived.root, { includeArchived: true })
-    lastState.set(cwd, { at: Date.now(), result })
+    lastLogged.delete(cwd) // 这一轮成功 ⇒ 下一次失败要重新出声
     return result
   } catch (e) {
     const error = String(e?.message ?? e)
-    lastState.set(cwd, { at: Date.now(), error })
     // 失败要有出口：只在「这条错误与上次不同」时印一行（60s 周期的网络故障不会刷屏），
     // 走 stderr——与 CLI 既有的 `[mcp]` 告警同一种可见性。静默失败正是「一条也没同步过去却没人知道」的成因。
     if (lastLogged.get(cwd) !== error) {
@@ -143,31 +137,26 @@ export function startAutoSync(cwd, { intervalMs = AUTO_SYNC_INTERVAL_MS, boundar
   return true
 }
 
-/** 停掉某项目的自动同步（退出登录 / 关闭项目时用；幂等）。 */
-export function stopAutoSync(cwd) {
-  const handle = timers.get(cwd)
-  if (handle !== undefined) { clearInterval(handle); timers.delete(cwd) }
-  const pending = debounces.get(cwd)
-  if (pending !== undefined) { clearTimeout(pending); debounces.delete(cwd) }
-}
-
-/** 最近一轮读数（诊断——`team_ledger` 的 `sync` 回执之外不消费；测试用它断言触发是否真的落地）。 */
-export function lastSyncState(cwd) {
-  return lastState.get(cwd) ?? null
-}
-
 /** 测试开闸（生产路径只有 `startAutoSync` 能打开它）。 */
 export function _setAutoSyncEnabledForTest(v) {
   enabled = v === true
 }
 
-/** 测试复位（清定时器 / 去抖 / 读数——不碰 inflight，避免与在飞测试相互干扰）。 */
+/** 测试冲一次去抖（把「等墙钟」换成「显式触发」——慢机器上等计时的断言会变成假绿）。 */
+export function _flushDebounceForTest(cwd) {
+  const pending = debounces.get(cwd)
+  if (pending === undefined) return false
+  clearTimeout(pending)
+  debounces.delete(cwd)
+  return true
+}
+
+/** 测试复位（清定时器 / 去抖 / 记录，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */
 export function _resetAutoSyncForTest() {
   for (const handle of timers.values()) clearInterval(handle)
   for (const handle of debounces.values()) clearTimeout(handle)
   timers.clear()
   debounces.clear()
-  lastState.clear()
   lastLogged.clear()
   enabled = false
 }

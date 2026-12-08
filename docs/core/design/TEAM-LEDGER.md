@@ -20,9 +20,11 @@ team_ledger 支持 query/count/add/update/close/sync。query/count 可用 scope/
 - **定时对账**：会话装配时启动 `setInterval`（unref，不阻进程退出），周期 `AUTO_SYNC_INTERVAL_MS`（60s）跑一轮——这是「服务器端有新的台账也要拉到本地」的载体；
 - **显式**：`team_ledger({action:"sync"})` 仍在，与自动面共用同一个 `runSync`。
 
-四道纪律：**未登录零网络**（`teamStatus().loggedIn` 是唯一门，未登录时写后触发与定时器都直接返回，本机账独立运行）；**失败不阻塞但有出口**（网络 / 认证失败记入 `lastSyncState` 读数，并向 stderr 印一行 `[team-sync]` 告警——同一错误不重复刷屏；账写照常，下一轮或下一次写自动重试，幂等所以重跑无副作用）；**同项目单飞**（同一 `cwd` 同时只跑一轮）；**定时器按 `cwd` 登记**（`startAutoSync` 幂等）。
+四道纪律：**未登录零网络**（`teamStatus().loggedIn` 是唯一门，未登录时写后触发与定时器都直接返回，本机账独立运行）；**失败不阻塞但有出口**（网络 / 认证失败向 stderr 印一行 `[team-sync]` 告警，同一错误不重复刷屏、成功后清掉；账写照常，下一轮或下一次写自动重试，幂等所以重跑无副作用）；**同项目单飞**（同一 `cwd` 同时只跑一轮）；**定时器按 `cwd` 登记**（`startAutoSync` 幂等）。
 
-**运行面闸门（默认关）**：写后触发挂在核的写函数上（`ledger-cmd.mjs` / `ledger-write-ops.mjs` / `ledger-close.mjs` 三处写入面），但 `notifyLedgerWrite` 在运行面未开时直接返回——连登录态都不读。开门只有一条路：端壳装配时 `startAutoSync` 把闸打开（本仓 = CLI `make-agent.mjs`）。这条设计的理由是测试面：核的写函数被全部单元 / 集成测试共用，若默认开，任何带 `team.token` 的机器跑一遍测试就等于对着真实团队账写一遍。
+**运行面闸门（默认关）**：写后触发挂在核的写函数上（`ledger-cmd.mjs` / `ledger-write-ops.mjs` / `ledger-close.mjs` 三处写入面），但 `notifyLedgerWrite` 在运行面未开时直接返回——连登录态都不读。开门只有一条路：端壳装配时 `startAutoSync` 把闸打开。这条设计的理由是测试面：核的写函数被全部单元 / 集成测试共用，若默认开，任何带 `team.token` 的机器跑一遍测试就等于对着真实团队账写一遍。
+
+**当前只有 CLI 端壳接了线**（`thincoder-cli/src/cli/make-agent.mjs` 装配尾调 `startAutoSync`）。VSCode / 桌面自建装配、尚未调用它——在那两个端上，自动同步不生效，仍需显式 `team_ledger({action:"sync"})`。接线方法同 CLI：装配尾部调一次 `startAutoSync(cwd)` 即可。
 
 字段映射：本机 `title` → 团队 `title`、本机 `status` → 团队 `status`、本机 `uid` → 团队 `uid`、本机 `evidence` → 团队 `detail`。本机 `executor` 不投影——团队账 `owner` 缺省 = 同步执行者（见 §4）。本机 `evidence` 无写上限而团队 `detail` ≤4000：超长的本机行落 `failed` 并在回执点名长度原因。
 
@@ -38,7 +40,7 @@ teamStatus().loggedIn 是唯一登录门。未登录零网络并提示，本机�
 
 请求使用 team.server 当前 client ledger 端点、Bearer team.token 和当前超时。401 提示重新登录；不可达明确失败，无离线缓存或旧值回读。
 
-自动同步面对这两条失败走的是**同一条语义**，只是不把失败抛给用户：401 / 不可达记入 `lastSyncState` 读数（`{ error }`）并向 stderr 印一行 `[team-sync]` 告警（同一错误不重复刷屏），账写照常返回成功，下一轮或下一次写重试——不排队、不落盘缓存、不回读旧值。
+自动同步面对这两条失败走的是**同一条语义**，只是不把失败抛给用户：401 / 不可达向 stderr 印一行 `[team-sync]` 告警（同一错误不重复刷屏、成功后清掉），账写照常返回成功，下一轮或下一次写重试——不排队、不落盘缓存、不回读旧值。
 
 ## 4. 边界
 
