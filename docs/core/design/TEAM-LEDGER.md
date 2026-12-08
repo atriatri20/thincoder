@@ -14,6 +14,12 @@ team_ledger 支持 query/count/add/update/close/sync。query/count 可用 scope/
 
 `includeArchived` 管推的范围：**自动面恒推六态全量**（团队账是本机账的镜像，归档行也是账的一部分——只推未决四态会让「账上全是归档行」的项目静默同步 0 条）；**显式 `sync` 默认只推未决四态**，需要全量请传 `includeArchived:true`。拉恒不分状态（团队端把某行归档了，是本机必须跟随的真实状态变化）。
 
+**内容指纹（主判据）**：两侧各存一列 `content_hash`（md5），口径 = `status` ⧺ `title` ⧺ `detail`（本机侧 `evidence`）⧺ `closedAt`（本机侧 `closed_at`），NUL 分隔。**指纹相等即判定「无事可做」，直接跳过**，不再逐字段比对、也不发写请求。
+
+这是每 60 秒一轮里真正省下来的那一步（客户端多、行数大时，服务端不必反复复核内容不变的行）；指纹不同才轮到 `updated_at` 比新。它是变更检测指纹而非安全哈希：碰撞的代价只是「偶发跳过一次本该做的同步」，任一侧内容再变即被捞出。
+
+口径住 `thincoder-core/ledger-content-hash.mjs`，服务端有一份**字面同源**的实现（`thincoder-server/src/ledger/content-hash.mjs`）——这是跨仓协议，改口径必须同时改两边。旧行指纹为 NULL 时按逐字段比对处理，并在写面开库 / 拉取落行时补算。
+
 **同步是自动的**（2026-12-08 用户裁定），三个触发点，都住 `team-sync-auto.mjs`：
 
 - **写后触发**：本机账每次写成功后去抖 1.5s 跑一轮，**不阻塞**调用方（账写已提交，同步失败不该让用户的账写不下去）；

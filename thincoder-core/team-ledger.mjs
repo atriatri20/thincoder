@@ -18,6 +18,7 @@
  * 接线（`agent/family-tools.mjs` 动态 import——沿 `ledgerTool`/`ledgerReadTool` 同位；`W8 契约②` 同律）。
  */
 import { execFileSync } from "node:child_process"
+import { contentHashOf, contentHashOfItemRow } from "./ledger-content-hash.mjs"
 import { loadConfig } from "./config.mjs"
 import { teamStatus } from "./team.mjs"
 import { DESC } from "./tools/shared.mjs"
@@ -359,6 +360,12 @@ async function fetchTeamRows(server, token, repo) {
   return Array.isArray(payload?.items) ? payload.items : []
 }
 
+/** 本机行指纹（列有值用列值，旧行当场算——`ledger-content-hash.mjs` 为两侧同源口径的单源）。 */
+const localHashOf = (row) => (typeof row?.content_hash === "string" && row.content_hash !== "" ? row.content_hash : contentHashOfItemRow(row))
+
+/** 团队行指纹（服务端 `itemView` 出 `contentHash`；旧服务端没这一列时当场按同口径算）。 */
+const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.contentHash !== "" ? row.contentHash : contentHashOf({ status: row?.status, title: row?.title, detail: row?.detail, closedAt: row?.closedAt ?? row?.closed_at }))
+
 /** 同步动作本体（`sync` 与自动同步共用）——**双向对账**：
  *  ① 推：本机账较新（或团队端还没有这一 uid）的行，逐行上送（服务端按 uid upsert）；
  *  ② 拉：团队端较新（或本机还没有这一 uid）的行，落回本机账（`team-ledger-pull.mjs`）。
@@ -390,7 +397,11 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
   const pushed = []
   for (const row of pushable) {
     const team = teamByUid.get(row.uid)
-    if (team !== undefined && timeOf(team.updatedAt ?? team.updated_at) >= timeOf(row.updated_at)) continue // 团队不旧于本机 ⇒ 不推
+    if (team !== undefined) {
+      // 指纹相等 ⇒ 两侧内容一件不差，无事可推（每 60 秒一轮的主要省下来的一步）。
+      if (localHashOf(row) === teamHashOf(team)) continue
+      if (timeOf(team.updatedAt ?? team.updated_at) >= timeOf(row.updated_at)) continue // 团队不旧于本机 ⇒ 不推
+    }
     try {
       pushed.push(await pushRow(server, token, repo, row))
     } catch (e) {
@@ -405,13 +416,9 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
     if (uid === "") continue
     const local = localByUid.get(uid)
     if (local !== undefined) {
+      // 指纹相等 ⇒ 无需拉（这是「相等即跳过」的主判据，也是每 60 秒一轮真正省下来的那一步）。
+      if (localHashOf(local) === teamHashOf(team)) continue
       if (timeOf(local.updated_at) >= timeOf(team.updatedAt ?? team.updated_at)) continue // 本机不旧于团队 ⇒ 不拉
-      // 内容相同就不拉：刚推上去的行，服务端写入时间必然晚于本机 ⇒ 只看时间会把它原样拉回来一次，
-      // 白白本地重写一遍。拉取的本义是「团队侧有本机没有的事实」，标题/状态/正文三者一致即无事可拉。
-      const sameContent = String(local.title ?? "") === String(team.title ?? "")
-        && String(local.status ?? "") === String(team.status ?? "")
-        && String(local.evidence ?? "") === String(team.detail ?? "")
-      if (sameContent) continue
     }
     toPull.push(team)
   }

@@ -1,0 +1,61 @@
+# 2026-12-08 · team-ledger-content-hash
+> 六段，一段一作者：§1 讨论（主 agent）· §2 批次任务与设计（主 agent）· §3 设计评审（评审子代理）· §4 用户批准（主 agent）· §5 实施记录（实施者：主 agent ∥ coder）· §6 验证与收口（父代理）。
+> 每段只有一个作者：作者的段可 `append` 加内容、可就地改（`edit`）；非作者一概拒。
+> 编制：主 agent · 2026-12-08 · 来源 = 用户要求「服务器端和客户端都保留一个 md5 字段，二者相等就不用重新拉了，否则每次算 60 秒一次，客户端如果多的话，服务器复核也挺重的」。
+> 台账 = #193「team-ledger-content-hash」（core · 归批）。前情 = 无（独立批）。
+## §1 讨论（主 agent）
+**状态行**：进行中
+- **自动推进**：未授权 · 本批尚无批级授权
+批起 sha = f5befa2a7e20d18232e1b2cc98e0d71ac0d1aad1
+<§1 模板占位：本批条目 / 关键判据 / 授权口径>
+## §2 批次任务与设计（主 agent）
+**状态行**：设计完成
+
+<§2 模板占位：目的与代价链（解决谁的什么问题 / 不做会怎样 / 为什么不选更便宜的做法）>
+
+<§2 模板占位：本批条目（覆盖） / 设计档落点 / 机制设计 / 受影响文件与测试覆盖 / 验收对照 / 关键决策 / 上抛项>
+
+<§2 模板占位：机读清单 = 标题行「**受影响文件（机读清单）**」+ 围栏内两列表（表头 | 档 | 分拆方案 |、分隔行 |---|---|、一行一档，只列代码档（源 ∥ 单测））；示例行 = | thincoder-core/agent-tools/batch-tier-gate.mjs | — |>
+
+<§2 模板占位：第二列两件事——越设计时线的档写处置（分拆方案，或写明不拆的理由）；越过收口线的档写正向形方案（点名带目录段的档 + 本批落步 `实施轮` ∥ `§5`）；两条线都不越写 —。>
+
+## 交付范围
+
+两侧各存一列内容指纹（`content_hash`，md5 hex），相等即判定「无事可做」直接跳过，不再逐字段比对、也不发写请求。
+
+**指纹输入（两侧必须逐字同源）**：`status` ⧺ `title` ⧺ `detail`（本机侧 = `evidence`）⧺ `closedAt`（本机侧 = `closed_at`），以 `\u0000` 分隔。选这四列的理由：它们正是拉取会写的全部内容列；任何一列变了，指纹必变。
+
+**为什么用 md5**：这是变更检测指纹，不是安全哈希——冲突代价是「跳过一次本该做的同步」，下一轮仍会被更严谨的判据捞回；用户点名要 md5，按其口径实现。
+
+**列面**：本机账 `items.content_hash`（本机 schema v5，走既有 `ensureColumn` 幂等补列，零重建）；团队账 `team_ledger_items.content_hash`（服务端迁移 v29，`ALTER TABLE ... ADD COLUMN`，零重建）。旧行指纹为 NULL ⇒ 首次写面开库/首次同步时补算。
+
+## 受影响文件（机读清单）
+
+| 档 | 分拆方案 |
+|---|---|
+| `thincoder-core/ledger-content-hash.mjs` | 新建：指纹函数单源（四列拼接口径） |
+| `thincoder-core/ledger-db.mjs` | DDL 增列 + `ensureColumn` 补列 + 版本升 5 + 旧行回填 |
+| `thincoder-core/ledger-write-ops.mjs` | 两处内容 UPDATE 同笔写 `content_hash` |
+| `thincoder-core/ledger-close.mjs` | 收口重锚的改挂 UPDATE 同笔写 |
+| `thincoder-core/ledger-cmd.mjs` | 建行 INSERT 写 `content_hash` |
+| `thincoder-core/team-ledger-pull.mjs` | 落行同笔写 `content_hash`；无列时按算值写 |
+| `thincoder-core/team-ledger.mjs` | 推/拉判据改用指纹（两侧都有值时），缺值时回落逐字段比对 |
+| `thincoder-server/src/store/migrations/ddl-v29.mjs` | 新建：`team_ledger_items.content_hash` 增列 |
+| `thincoder-server/src/store/migrations.mjs` | 注册 v29 段 |
+| `thincoder-server/src/ledger/items.mjs` | 三条写路径写指纹；`itemView` 出 `contentHash` |
+| `docs/core/design/TEAM-LEDGER.md` | §1 补指纹判据与成本口径 |
+| `docs/server/design/ledger/LEDGER.md` | §3 补列面 |
+| `docs/batches/2026-12-08-team-ledger-content-hash.test.mjs` | 新建单元测试 |
+
+## 验收判据
+
+1. **指纹相同 ⇒ 零写请求**：两侧内容一致时，一轮同步只发列表请求，不发 POST/PATCH。
+2. **指纹不同 ⇒ 正常同步**：内容任一列变化，指纹必变，该行照常推/拉。
+3. **指纹方向正确**：团队侧指纹不同且较新 ⇒ 拉；本机侧指纹不同且较新 ⇒ 推。
+4. **旧行无指纹不影响**：`content_hash` 为 NULL 的行按逐字段比对处理，并在写面补算出指纹。
+5. **两侧算值同源**：同一组四列在客户端与服务端算出同一 md5（用例钉住字面）。
+
+## §3 设计评审（评审子代理）
+## §4 用户批准（主 agent）
+## §5 实施记录（实施者：主 agent ∥ coder）
+## §6 验证与收口（父代理）

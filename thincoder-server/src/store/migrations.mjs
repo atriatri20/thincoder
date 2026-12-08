@@ -26,6 +26,7 @@ import {
 import { DDL_V21, DDL_V22, DDL_V23, DDL_V24, DDL_V25, DDL_V26 } from "./migrations/ddl-v21-v26.mjs"
 import { DDL_V27 } from "./migrations/ddl-v27.mjs"
 import { migrateTeamLedgerToUid } from "./migrations/ddl-v28.mjs"
+import { DDL_V29 } from "./migrations/ddl-v29.mjs"
 
 /** v18 回填移交（存量 `keep` ∧ 成功行 ⇒ 主机行七列 + run 行密列零化 + `'moved'`——`sandbox/SANDBOX.md` §3 主机凭据块）。
  *  同类两口径：**接收行** = 逐列值（同 runner 多行 ⇒ 后者胜——id 序）∥ **未接收行**（`keep` 未成功 ∥ 密文已零化 ∥ 余既有行）⇒ 新列 NULL/`'none'`（零伪造回填）。
@@ -73,6 +74,7 @@ export const MIGRATIONS = [
   { v: 26, up: (db) => db.exec(DDL_V26) }, // v26：审计 CHECK 重建（十八型：+ security_event——publicnet 批 · 台账 #1243；语义单源 = store/STORE.md §2 v26 段）
   { v: 27, up: (db) => db.exec(DDL_V27) }, // v27：`agent_chats.mode` 增列（会话工作档位——压缩线按档位封顶的有效窗口算；语义单源 = store/STORE.md §2 v27 段）
   { v: 28, up: migrateTeamLedgerToUid }, // v28：团队台账主键 `id` → `uid`（表重建 + 存量行铸 UUIDv7——语义单源 = store/STORE.md §2 v28 段）
+  { v: 29, up: (db) => db.exec(DDL_V29) }, // v29：`team_ledger_items.content_hash` 增列（内容指纹——两账同步「相等即跳过」；零回填）
 ]
 
 /** 当前结构版本（= 链尾段号——store/STORE.md §1）。 */

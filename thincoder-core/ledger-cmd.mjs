@@ -33,6 +33,7 @@ import { filePartOf, namesPointer } from "./ledger-close-proof.mjs"
 // 本地日界随收口重锚族搬进 `ledger-close.mjs`（`closeEvidenceText` 依赖它）——本档反向 import 取用，
 // 单向依赖、无环（本档对它是 consumer，本档再从文件末把该族逐名转出）。
 import { localDay } from "./ledger-close.mjs"
+import { contentHashOf } from "./ledger-content-hash.mjs"
 import { applyRowClose, applyRowUpdate, assertBatchArg, assertTaskBookGate, baseOf, resolveBatchRows } from "./ledger-write-ops.mjs"
 import { notifySync } from "./team-sync-notify.mjs"
 
@@ -161,8 +162,8 @@ export function ledgerAdd({ cwd, row, boundary }) {
       wroteBatchTrigger: row.trigger === "归批",
     }, boundary)
     const now = nowIso()
-    const r = db.prepare(`INSERT INTO items (uid, kind, status, title, board, req_doc, task_book, evidence, trigger, resume_when, created_at, updated_at) VALUES (?, ?, '待讨论', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(newUid(), row.kind, row.title, row.board ?? null, row.req_doc ?? null, row.task_book ?? null, row.evidence ?? null, row.trigger ?? null, row.resume_when ?? null, now, now)
+    const r = db.prepare(`INSERT INTO items (uid, kind, status, title, board, req_doc, task_book, evidence, trigger, resume_when, created_at, updated_at, content_hash) VALUES (?, ?, '待讨论', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(newUid(), row.kind, row.title, row.board ?? null, row.req_doc ?? null, row.task_book ?? null, row.evidence ?? null, row.trigger ?? null, row.resume_when ?? null, now, now, contentHashOf({ status: "待讨论", title: row.title, detail: row.evidence, closedAt: null }))
     notifySync(cwd, boundary)
     return Number(r.lastInsertRowid)
   } finally { db.close() }

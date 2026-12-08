@@ -13,6 +13,7 @@
  *
  * W8 契约②：本档静态 import `ledger-db.mjs`（达 `node:sqlite`）⇒ 消费侧一律**动态 import** 本档。
  */
+import { contentHashOf } from "./ledger-content-hash.mjs"
 import { openLedger, resolveLedgerRoot } from "./ledger-db.mjs"
 
 /** 需要 `task_book` 的两个本地态（DDL 咬合 —— `ledger-db.mjs` 的 `CHECK (status NOT IN ('在途','待核销') OR ...)`）。 */
@@ -65,22 +66,25 @@ export function applyPulledRows({ cwd, boundary, rows }) {
         if (missingPointer) notes.push(`团队态 ${teamStatus} 需 task_book，本机无指针 —— 落 待讨论`)
         if (existing === null) {
           notes.push(`新行 kind 取 ${DEFAULT_KIND}（团队账无 kind 列）`)
-          db.prepare(`INSERT INTO items (uid, kind, status, title, evidence, created_at, updated_at, closed_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-            .run(uid, DEFAULT_KIND, status, title, detail, createdAt ?? updatedAt, updatedAt, closedAt)
+          db.prepare(`INSERT INTO items (uid, kind, status, title, evidence, created_at, updated_at, closed_at, content_hash)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(uid, DEFAULT_KIND, status, title, detail, createdAt ?? updatedAt, updatedAt, closedAt,
+              contentHashOf({ status, title, detail, closedAt }))
           applied.push({ uid, action: "created", ...(notes.length ? { note: notes.join("；") } : {}) })
         } else {
           // 退回 `待讨论` 同笔解绑三件（需求档 §②.5「在途或待核销退回待讨论……并解绑
           // task_book、trigger、executor」）：留着的指针会让 `resolveBatchRows`（按 task_book 选行、
           // 不看状态）把这条已退回的行继续算作原批成员，下一轮收口重锚会去改挂它、追加证据。
+          // `content_hash` 同笔写：落完这次若不算新指纹，本机行仍留着旧指纹 ⇒ 下一轮同步会再拉一次。
           const unbind = status === "待讨论"
+          const nextHash = contentHashOf({ status, title, detail, closedAt: closedAt ?? null })
           if (unbind) {
-            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ?, task_book = NULL, trigger = NULL, executor = NULL WHERE uid = ?")
-              .run(status, title, detail, updatedAt, closedAt, uid)
+            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ?, content_hash = ?, task_book = NULL, trigger = NULL, executor = NULL WHERE uid = ?")
+              .run(status, title, detail, updatedAt, closedAt, nextHash, uid)
             if (taskBook != null) notes.push("退回 待讨论 ⇒ 同笔解绑 task_book / trigger / executor（需求档 §②.5）")
           } else {
-            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ? WHERE uid = ?")
-              .run(status, title, detail, updatedAt, closedAt, uid)
+            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
+              .run(status, title, detail, updatedAt, closedAt, nextHash, uid)
           }
           applied.push({ uid, action: "updated", ...(notes.length ? { note: notes.join("；") } : {}) })
         }

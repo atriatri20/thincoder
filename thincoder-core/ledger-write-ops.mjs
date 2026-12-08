@@ -22,6 +22,7 @@ import { basename, isAbsolute, relative, resolve } from "node:path"
 import { ALLOWED_MIGRATIONS, newUid, nowIso, openLedger, PENDING_STATUSES, resolveLedgerRoot } from "./ledger-db.mjs"
 import { declaredPublicRoots, resolveDeclaredRef } from "./declaration.mjs"
 import { batchDirs, isBatchFace } from "./doc-check/existence.mjs" // 批档根集与前缀包含判据单源（§6.4 第三支——不另造根枚举）
+import { contentHashOf } from "./ledger-content-hash.mjs"
 import { assertAnchorBatchSettleable, assertCloseOutProof, filePartOf, isReservedPointer, namesPointer, RESERVED_POINTER_MARKER } from "./ledger-close-proof.mjs"
 import { notifySync } from "./team-sync-notify.mjs"
 
@@ -171,8 +172,11 @@ export function applyRowUpdateTx(db, cwd, row, patch, executorSessionId, boundar
     wroteBatchTrigger: !returning && patch.trigger === "归批",
   }, boundary) // → 写门 → UPDATE
   const now = nowIso()
-  db.prepare(`UPDATE items SET status = ?, title = ?, board = ?, req_doc = ?, task_book = ?, evidence = ?, trigger = ?, resume_when = ?, executor = ?, updated_at = ? WHERE id = ?`)
-    .run(to, patch.title ?? row.title, patch.board ?? row.board, patch.req_doc ?? row.req_doc, nextTaskBook, nextEvidence, nextTrigger, patch.resume_when ?? row.resume_when, nextExecutor, now, row.id)
+  // 内容指纹随本笔同写（同步「相等即跳过」判据——见 `ledger-content-hash.mjs`）：写成后的四列值，
+  // 与本笔 UPDATE 同一行落盘，不另开一次写。`closed_at` 在本函数不变（归档走 `applyRowClose`）。
+  const nextHash = contentHashOf({ status: to, title: patch.title ?? row.title, detail: nextEvidence, closedAt: row.closed_at })
+  db.prepare(`UPDATE items SET status = ?, title = ?, board = ?, req_doc = ?, task_book = ?, evidence = ?, trigger = ?, resume_when = ?, executor = ?, updated_at = ?, content_hash = ? WHERE id = ?`)
+    .run(to, patch.title ?? row.title, patch.board ?? row.board, patch.req_doc ?? row.req_doc, nextTaskBook, nextEvidence, nextTrigger, patch.resume_when ?? row.resume_when, nextExecutor, now, nextHash, row.id)
   return { id: Number(row.id), status: to, ...(returning ? { reason: patch.evidence } : {}), ...(anchor ? { notices: [{ id: Number(row.id), ...anchor }] } : {}) }
 }
 
@@ -219,7 +223,8 @@ export function applyRowClose(db, row, status, evidence, evidenceReplace, proof 
     ? assertAnchorBatchSettleable("ledgerClose", { taskBook: row.task_book, base: proof.base, to: status, from: row.status })
     : null
   const now = nowIso()
-  db.prepare("UPDATE items SET status = ?, closed_at = ?, updated_at = ?, executor = ?, evidence = ? WHERE id = ?").run(status, now, now, status === "已废弃" ? null : row.executor, nextEvidence, row.id)
+  const nextHash = contentHashOf({ status, title: row.title, detail: nextEvidence, closedAt: now })
+  db.prepare("UPDATE items SET status = ?, closed_at = ?, updated_at = ?, executor = ?, evidence = ?, content_hash = ? WHERE id = ?").run(status, now, now, status === "已废弃" ? null : row.executor, nextEvidence, nextHash, row.id)
   return { id: Number(row.id), status, ...(anchor ? { notices: [{ id: Number(row.id), ...anchor }] } : {}) }
 }
 
@@ -482,7 +487,8 @@ export function ledgerReclaimBatch({ cwd, batch, boundary, executorSessionId = n
         const face = { id: Number(row.id), status: row.status, title: row.title }
         if (row.status === "已核销") { unreclaimable.push(face); continue }
         if (row.status !== "待核销") continue // 其余（条件 / 待讨论 / 待设计 / 已废弃 / 在途）不动、不点名
-        db.prepare("UPDATE items SET status = ?, executor = ?, updated_at = ? WHERE id = ?").run("在途", executorSessionId, nowIso(), row.id)
+        db.prepare("UPDATE items SET status = ?, executor = ?, updated_at = ?, content_hash = ? WHERE id = ?")
+          .run("在途", executorSessionId, nowIso(), contentHashOf({ status: "在途", title: row.title, detail: row.evidence, closedAt: row.closed_at }), row.id)
         reclaimed.push(face)
       }
       db.exec("COMMIT")

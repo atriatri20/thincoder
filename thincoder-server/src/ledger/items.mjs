@@ -13,6 +13,7 @@
  * 零 import 本机台账模块（KD-SV-145/D-TL2——上送 = agent 两步显式动作，零跨账代码路径）。
  */
 import { recordAudit } from "../accounts/audit.mjs"
+import { contentHashOf, contentHashOfTeamRow } from "./content-hash.mjs"
 import { capabilitiesOf, listVisibleProjects, normalizeAddress, normalizeUsername } from "../project/projects.mjs"
 import { HttpError } from "../gateway/errors.mjs"
 import { newUid } from "../store/uuid.mjs"
@@ -138,6 +139,8 @@ export function itemView(row, { canWrite, now = Date.now() }) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     closedAt: row.closed_at,
+    // 内容指纹（两账同步「相等即跳过」判据——`content-hash.mjs`）：列有值就出列值，旧行（NULL）当场算。
+    contentHash: row.content_hash ?? contentHashOfTeamRow(row),
     aged: agedOf(row.status, row.updated_at, row.created_at, now),
     canWrite: Boolean(canWrite),
   }
@@ -292,12 +295,12 @@ export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
       throw new HttpError("invalid_request_error", `非法状态迁移：${existing.status} → ${status}（不在允许迁移表）`)
     }
     closedAt = ARCHIVED_STATUSES.includes(status) ? existing.closed_at ?? at : existing.closed_at // 首次收口时刻不被重复上送重盖
-    db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ? WHERE uid = ?")
-      .run(status, title, detail, owner, at, closedAt, uid)
+    db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
+      .run(status, title, detail, owner, at, closedAt, contentHashOf({ status, title, detail, closedAt }), uid)
   } else {
-    db.prepare(`INSERT INTO team_ledger_items (uid, repo, status, title, detail, owner, created_by, created_at, updated_at, closed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(uid, repo, status, title, detail, owner, member.username, at, at, closedAt)
+    db.prepare(`INSERT INTO team_ledger_items (uid, repo, status, title, detail, owner, created_by, created_at, updated_at, closed_at, content_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(uid, repo, status, title, detail, owner, member.username, at, at, closedAt, contentHashOf({ status, title, detail, closedAt }))
   }
   const row = db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(uid)
   return { row, created }
@@ -334,13 +337,14 @@ export function updateItem(db, { member, uid, input = {}, now = Date.now() } = {
   const owner = Object.hasOwn(body, "owner") ? normalizeOwner(body.owner) : row.owner // 改面无「缺省 = 自己」（建面专属）——空 ⇒ 400 人话
   const at = new Date(now).toISOString()
   const closedAt = ARCHIVED_STATUSES.includes(nextStatus) ? row.closed_at ?? at : row.closed_at
-  db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ? WHERE uid = ?").run(
+  db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?").run(
     nextStatus,
     title,
     detail,
     owner,
     at,
     closedAt,
+    contentHashOf({ status: nextStatus, title, detail, closedAt }),
     row.uid,
   )
   return db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(row.uid)
@@ -366,7 +370,8 @@ export function closeItem(db, { member, uid, input = {}, now = Date.now() } = {}
     throw new HttpError("invalid_request_error", `核销仅限 待核销（现态 ${row.status}）：${closeExitSentence(row.status)}`)
   }
   const at = new Date(now).toISOString()
-  db.prepare("UPDATE team_ledger_items SET status = ?, updated_at = ?, closed_at = ? WHERE uid = ?").run(target, at, at, row.uid)
+  db.prepare("UPDATE team_ledger_items SET status = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
+    .run(target, at, at, contentHashOf({ status: target, title: row.title, detail: row.detail, closedAt: at }), row.uid)
   return db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(row.uid)
 }
 
