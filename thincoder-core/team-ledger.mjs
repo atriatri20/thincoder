@@ -98,7 +98,10 @@ async function request(server, token, method, path, body = null) {
   }
   if (!res.ok) {
     const message = payload?.error?.message
-    throw new Error(typeof message === "string" && message !== "" ? message : `团队账请求失败（HTTP ${res.status}）`)
+    const err = new Error(typeof message === "string" && message !== "" ? message : `团队账请求失败（HTTP ${res.status}）`)
+    // 状态码留给调用面判「整仓级 ∥ 行级」（`isRepoLevelError`）——文案会变，状态码不会。
+    err.status = res.status
+    throw err
   }
   if (payload === null || typeof payload !== "object") throw new Error("团队账响应形非法（非 JSON 对象）——服务不符合预期面")
   return payload
@@ -302,6 +305,17 @@ function queryOf(rest, cwd) {
 
 // ── 同步（2026-12-08 用户裁定——两账同步；TEAM-LEDGER.md §4）────────────────────
 
+/** 整仓级拒绝：对仓内每一行都成立，逐行重试没有信息价值。
+ *  `403` 恒为整仓级（服务端 `requireWrite`——无 `can.write`）；`400` 只有「该仓未登记」是整仓级，
+ *  其余 400（非法状态迁移、正文超长、uid 形非法）都是**行级**，必须继续试下一行。
+ *  判据优先用状态码；「未登记」这一支只能靠文案（服务端两类 400 同 `error.type`）——
+ *  文案若改，最坏退化成逐行试（即本条优化之前的行为），不会错判成中止。 */
+function isRepoLevelError(e) {
+  const status = e?.status
+  if (status === 403) return true
+  return status === 400 && String(e?.message ?? "").includes("该仓未登记")
+}
+
 /** 单行上送：**本机账为源**——团队账行是本机账行的投影，两账以 `uid` 关联（同形 UUIDv7）。
  *  携本机 `uid` 上送（服务端 `createItem` 接受客户端 `uid`——团队账主键 = 本机 uid，这正是行身份同形的用途）；
  *  服务端按 uid 走既有行的状态机（终态门 + 迁移表）——非法迁移 ⇒ 该行抛，由 `runSync` 收为 `failed`，其余行照推。
@@ -329,10 +343,11 @@ async function pushRow(server, token, repo, row) {
   } catch (e) {
     // 长度类失败（本机 evidence 无写上限、团队 detail ≤4000）就地点名原因，不埋进通用 400。
     const why = String(e?.message ?? e)
+    const repoLevel = isRepoLevelError(e)
     if (row.evidence != null && String(row.evidence).length > DETAIL_MAX_HINT) {
-      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）` }
+      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）`, repoLevel }
     }
-    return { uid, action: "failed", why }
+    return { uid, action: "failed", why, repoLevel }
   }
   return { uid, action: payload?.created === true ? "created" : "updated", serverUid: payload?.item?.uid ?? uid }
 }
@@ -374,7 +389,8 @@ const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.content
  *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（无根 ⇒ 显式失败）。`boundary` 缺省 = `cwd`：
  *  两个调用点（工具面 `case "sync"` 传会话锚、自动面传已折好的项目根）都满足「`cwd` 自身即根或界」，
  *  所以显式面在**会话锚不是项目根**（工作区根 / 更上层）时会明确报「未找到项目根」，而不是静默回空集。
- *  单行失败不中断整轮（该行记 `failed`，其余照走）；网络 / 认证类失败在首次请求即抛，由调用面处置。 */
+ *  单行失败不中断整轮（该行记 `failed`，其余照走）；**整仓级拒绝**（无写权 403 ∥ 该仓未登记 400）一旦确认
+ *  即中止本轮推送——仓内其余行结论相同，逐行重试没有信息价值（`isRepoLevelError`）。网络 / 认证类失败在首次请求即抛，由调用面处置。 */
 export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd } = {}) {
   const repo = deriveRepoOrFail(cwd)
   const { resolveLedgerRoot } = await import("./ledger-db.mjs")
@@ -392,18 +408,22 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
   // ① 推
   const pushable = includeArchived ? localAll : localAll.filter((r) => LIVE_STATUSES.includes(r.status))
   const pushed = []
+  let abortWhy = null
   for (const row of pushable) {
+    if (abortWhy !== null) {
+      // 已确认整仓级拒绝 ⇒ 仓内其余行结论相同，不再发请求（省掉每轮的 N−1 个必然失败的往返）。
+      pushed.push({ uid: row.uid, action: "failed", why: abortWhy, repoLevel: true })
+      continue
+    }
     const team = teamByUid.get(row.uid)
     if (team !== undefined) {
       // 指纹相等 ⇒ 两侧内容一件不差，无事可推（每 60 秒一轮的主要省下来的一步）。
       if (localHashOf(row) === teamHashOf(team)) continue
       if (timeOf(team.updatedAt ?? team.updated_at) >= timeOf(row.updated_at)) continue // 团队不旧于本机 ⇒ 不推
     }
-    try {
-      pushed.push(await pushRow(server, token, repo, row))
-    } catch (e) {
-      pushed.push({ uid: row.uid, action: "failed", why: String(e?.message ?? e) })
-    }
+    const out = await pushRow(server, token, repo, row)
+    pushed.push(out)
+    if (out.action === "failed" && out.repoLevel === true) abortWhy = `本轮中止：${out.why}`
   }
 
   // ② 拉
