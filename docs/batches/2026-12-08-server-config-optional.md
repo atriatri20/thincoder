@@ -1,0 +1,71 @@
+# 2026-12-08 · server-config-optional
+> 六段，一段一作者：§1 讨论（主 agent）· §2 批次任务与设计（主 agent）· §3 设计评审（评审子代理）· §4 用户批准（主 agent）· §5 实施记录（实施者：主 agent ∥ coder）· §6 验证与收口（父代理）。
+> 每段只有一个作者：作者的段可 `append` 加内容、可就地改（`edit`）；非作者一概拒。
+> 编制：主 agent · 2026-12-08 · 来源 = 用户 2026-12-08 21:11 裁定：不指定 --config 也能启动；缺省一律用内置值（不找文件）、host = 0.0.0.0（打警告）、控制台保存时在默认路径生成 config.json。
+> 台账 = #199「server-config-optional」（core · 归批）。前情 = 无（独立批）。
+## §1 讨论（主 agent）
+**状态行**：进行中
+- **自动推进**：未授权 · 本批尚无批级授权
+批起 sha = 35df6ceebc42fcd1e65a483775827293cbf606c3
+<§1 模板占位：本批条目 / 关键判据 / 授权口径>
+## §2 批次任务与设计（主 agent）
+**状态行**：设计完成
+
+<§2 模板占位：目的与代价链（解决谁的什么问题 / 不做会怎样 / 为什么不选更便宜的做法）>
+
+<§2 模板占位：本批条目（覆盖） / 设计档落点 / 机制设计 / 受影响文件与测试覆盖 / 验收对照 / 关键决策 / 上抛项>
+
+<§2 模板占位：机读清单 = 标题行「**受影响文件（机读清单）**」+ 围栏内两列表（表头 | 档 | 分拆方案 |、分隔行 |---|---|、一行一档，只列代码档（源 ∥ 单测））；示例行 = | thincoder-core/agent-tools/batch-tier-gate.mjs | — |>
+
+<§2 模板占位：第二列两件事——越设计时线的档写处置（分拆方案，或写明不拆的理由）；越过收口线的档写正向形方案（点名带目录段的档 + 本批落步 `实施轮` ∥ `§5`）；两条线都不越写 —。>
+
+## 目标
+
+`--config` 从必填改为可选。不指定时用**内置缺省**启动，不搜索任何文件；控制台保存配置时在默认路径生成 `config.json`。
+
+## 用户裁定（三条，逐字）
+
+1. 不指定 `--config` ⇒ **一律用内置缺省，完全不找文件**
+2. 内置缺省里 `host` = **`0.0.0.0`**（局域网可访问，**打警告**）
+3. 没有配置文件时，控制台「保存配置」**保持可用：保存时在默认路径生成 `config.json`**
+
+## 内置缺省取值
+
+| 键 | 值 | 理由 |
+|---|---|---|
+| `host` | `0.0.0.0` | 用户裁定；启动打警告（既有 `config.mjs` 已有该警告文案） |
+| `port` | `8787` | 既有 `DEFAULT_PORT` |
+| `db` | `data/gateway.db` | 既有 `DEFAULT_DB`；相对**当前工作目录**（无配置档目录可依） |
+| `autoUpdate` | `"notify"` | 既有 `DEFAULT_AUTO_UPDATE` |
+| `trustProxy` | `false` | 既有缺省（反代未配时取直连 IP 正确） |
+| `usageRetentionDays` | `90` | 既有 `DEFAULT_USAGE_RETENTION_DAYS` |
+| `proxy` / `tls` / `embedding` / `bootstrap` | `null` | 既有「缺位 = 禁用/未配」语义，各带既有警告 |
+| `rateLimits` | 既有 `DEFAULT_RATE_LIMITS` | 缺省开（KD-PN-9） |
+| `providers` | `[]` | 既有「零 provider 允许态」 |
+
+**默认配置档路径**（供控制台保存用）= `<当前工作目录>/config.json`。仅在该路径**已有文件**时读取；启动时**不**读它。
+
+## 受影响文件（机读清单）
+
+| 档 | 分拆方案 |
+|---|---|
+| `thincoder-server/src/ops/config.mjs` | 加 `DEFAULT_HOST` 与 `DEFAULT_CONFIG_PATH_NAME`；`loadConfig` 接受空路径 ⇒ 内置缺省分支（`baseDir` = cwd、`configPath` = cwd/config.json、`configFileExists: false`）；非空路径行为逐字不变 |
+| `thincoder-server/bin/thincoder-server.mjs` | `parseArgs` 的 `--config` 改可选（缺省 `null`）；`USAGE` 补「可省略」；入口按 `configFileExists` 打一条 `config_defaults` 日志 |
+| `thincoder-server/src/gateway/config-admin.mjs` | `readConfigFile` 文件不存在（ENOENT）⇒ 回落内置缺省而非 500；其余读错仍 500 |
+| `docs/server/design/ops/OPS.md` | §1 补「无配置档启动」一行与默认路径口径 |
+| `thincoder-server/README.md` | §2 配置段补「可省略 `--config`」与缺省值表 |
+| `docs/batches/2026-12-08-server-config-optional.test.mjs` | 新建单元测试 |
+
+## 验收判据
+
+1. `thincoder-server`（无参数）能启动：监听 `0.0.0.0:8787`，库落 `<cwd>/data/gateway.db`，日志含 `host = 0.0.0.0` 警告
+2. 显式 `--config <档>` 行为**逐字不变**（既有测试全绿）
+3. 无配置档时控制台 `GET /api/admin/config` 返回内置缺省有效值（200，不是 500）
+4. 无配置档时控制台 `PATCH /api/admin/config` 成功并在 `<cwd>/config.json` 生成文件；生成的文件能被 `--config` 正常载入
+5. 非法 `--config`（文件不存在/非 JSON）仍**拒启**（fail-closed 不放松）
+6. 未知参数仍抛
+
+## §3 设计评审（评审子代理）
+## §4 用户批准（主 agent）
+## §5 实施记录（实施者：主 agent ∥ coder）
+## §6 验证与收口（父代理）

@@ -23,7 +23,7 @@ import { dirname, resolve } from "node:path"
 
 import { recordAudit } from "../accounts/audit.mjs"
 import { requireAdmin } from "../accounts/session.mjs"
-import { DEFAULT_AUTO_UPDATE, DEFAULT_DB, DEFAULT_PORT, DEFAULT_RATE_LIMITS, DEFAULT_TLS_PUBLIC_PORT, DEFAULT_USAGE_RETENTION_DAYS, RATE_LIMIT_KEYS, TLS_KEYS, resolveEnvRefs, validateConfig } from "../ops/config.mjs"
+import { DEFAULT_AUTO_UPDATE, DEFAULT_DB, DEFAULT_PORT, DEFAULT_RATE_LIMITS, DEFAULT_TLS_PUBLIC_PORT, DEFAULT_USAGE_RETENTION_DAYS, RATE_LIMIT_KEYS, TLS_KEYS, defaultConfigObject, resolveEnvRefs, validateConfig } from "../ops/config.mjs"
 import { HttpError, sendJson } from "./errors.mjs"
 import { maskApiKey } from "./provider-admin.mjs"
 import { loadTlsMaterial, readJsonBody } from "./server.mjs"
@@ -50,12 +50,15 @@ export function isMaskEcho(value) {
   return typeof value === "string" && value.startsWith("…") && value.length <= 5
 }
 
-/** 读配置档（GET ∥ PATCH 前置——每次请求实读；读档失败 ⇒ 500：不盲写）。 */
+/** 读配置档（GET ∥ PATCH 前置——每次请求实读；读档失败 ⇒ 500：不盲写）。
+ *  **文件不存在（ENOENT）⇒ 回落内置缺省对象**——无配置档启动时控制台仍可读可写；
+ *  读出的对象带 `host`，故保存生成的文件可被 `--config` 正常载入。其余读错仍 500。 */
 export function readConfigFile(configPath, { fs: fsImpl = FS } = {}) {
   let text
   try {
     text = fsImpl.readFileSync(configPath, "utf8")
   } catch (e) {
+    if (e?.code === "ENOENT") return defaultConfigObject()
     throw new HttpError("internal_error", `配置档不可读：${configPath}（${e.message}）`)
   }
   try {

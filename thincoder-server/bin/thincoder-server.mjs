@@ -53,9 +53,9 @@ import { registerMeteringRoutes } from "../src/metering/routes.mjs"
 import { USAGE_PRUNE_INTERVAL_MS, pruneUsage } from "../src/metering/usage.mjs"
 import { createStaticSite } from "../src/webui/static.mjs"
 
-export const USAGE = "用法：thincoder-server --config <配置档>"
+export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 用内置缺省启动（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
 
-/** argv 解析：`--config <档>` 必填（并列形式 `--config=<档>`）；未知参数 ⇒ 抛。 */
+/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；省略 ⇒ `null`（内置缺省态）；未知参数 ⇒ 抛。 */
 export function parseArgs(argv) {
   let configPath = null
   for (let i = 0; i < argv.length; i++) {
@@ -64,8 +64,7 @@ export function parseArgs(argv) {
     else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
     else throw new Error(`未知参数：${arg}\n${USAGE}`)
   }
-  if (!configPath) throw new Error(`缺少 --config\n${USAGE}`)
-  return { configPath }
+  return { configPath: configPath === null || configPath.trim() === "" ? null : configPath }
 }
 
 /** 优雅停机：停收新连（空闲连接即断）⇒ 在途请求完成后关库；`graceMs` 超时 ⇒ 强制断连（防流式长连无限拖停）。 */
@@ -203,7 +202,11 @@ export async function run(argv = process.argv.slice(2), log = createLogger(), { 
   }
   try {
     const { configPath } = parseArgs(argv)
-    const { config, warnings, configPath: configFile } = loadConfig(configPath)
+    const { config, warnings, configPath: configFile, configSource } = loadConfig(configPath)
+    if (configSource === "defaults") {
+      // 无配置档态（2026-12-08 用户裁定）：显式记录实际生效值与将来保存路径——不让「默认」成为看不见的状态
+      log.warn("config_defaults", { message: `无 --config：用内置缺省启动（host = ${config.host}、port = ${config.port}、db = ${config.db}）；控制台保存将写入 ${configFile}` })
+    }
     for (const warning of warnings) log.warn("config_warning", { message: warning })
     // 内置 TLS（gateway/PUBLICNET.md §2）：启用 ⇒ 启动期读证书 + `createSecureContext` 校验——
     // 读不到 ∥ 非 PEM ∥ 两件不成对 ⇒ 抛 ⇒ catch ⇒ `startup_failed` + 非零退出（fail-closed，不半起）

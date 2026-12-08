@@ -10,6 +10,10 @@ config.json 持 host/port/db、autoUpdate、trustProxy、保留窗、TLS、限�
 
 启动统一 resolve/validate，非法拒启；provider 常态存库，文件仅首启种子。控制台白名单合并原档、保未知键、预检并原子写，秘密掩码，重启生效项明确标注。
 
+`--config` 可省略：无配置档时用**内置缺省**启动，不搜索任何文件。缺省取值为 host `0.0.0.0`（启动打警告）、port `8787`、db `<当前工作目录>/data/gateway.db`，其余键取各既有缺省。无配置档不写盘。
+
+控制台的默认写回路径 = `<当前工作目录>/config.json`：该文件不存在时 `GET` 返回内置缺省有效值、`PATCH` 在该路径生成文件，且生成的文件含 `host`、可被 `--config` 直接载入。显式给的路径若不存在或非合法 JSON 仍拒启——宽松只作用于「省略」这一态，不放松既有 fail-closed。
+
 ## 2. 首启与 CLI
 
 零 admin 时 bootstrap 幂等建首个管理员，已有 admin 不改密。无配置可起服务并提示本机 CLI 补建。
