@@ -53,9 +53,10 @@ import { registerMeteringRoutes } from "../src/metering/routes.mjs"
 import { USAGE_PRUNE_INTERVAL_MS, pruneUsage } from "../src/metering/usage.mjs"
 import { createStaticSite } from "../src/webui/static.mjs"
 
-export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 用内置缺省启动（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
+export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 先读 <当前目录>/config.json（在场即用它），不在场才用内置缺省（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
 
-/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；**省略该参数** ⇒ `null`（内置缺省态）。
+/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；**省略该参数** ⇒ `null`
+ *  （启动侧先读 `<cwd>/config.json`，不在场才用内置缺省）。
  *  其余一律抛：未知参数 ∥ `--config` 带缺值（末尾裸旗）∥ 空值（`--config=` ∥ `--config ""`）。
  *  理由：这些都是笔误，静默落到内置缺省会以 `0.0.0.0` 起服务，而用户以为自己指定了配置档；
  *  空值尤其容易由未设的 shell 变量产生。「省略」只保留「不带该参数」一形。 */
@@ -65,7 +66,7 @@ export function parseArgs(argv) {
     const arg = argv[i]
     if (arg === "--config") {
       const value = argv[i + 1]
-      if (value === undefined) throw new Error(`参数缺值：--config（省略该参数即用内置缺省；要给值请写 --config <配置档>）\n${USAGE}`)
+      if (value === undefined) throw new Error(`参数缺值：--config（省略该参数 ⇒ 先读 <当前目录>/config.json，不在场才用内置缺省；要给值请写 --config <配置档>）\n${USAGE}`)
       configPath = value
       i += 1
     } else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)

@@ -63,6 +63,23 @@
 6. 既有测试全绿（server 21 档 + #199 的 17 条）
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔴 | New | `thincoder-server/README.md` §2「保存后如何生效」：「因此生成的文件**只有以 `--config <该档>` 重启才生效**——不带 `--config` 重启会回到内置缺省。」——与同节三态表「**默认路径态** … 读它并生效」及 `docs/server/design/ops/OPS.md` §1「保存 → 重启即生效」相反 |
+| 2 | 🟡 | New | `docs/server/design/ops/OPS.md` §1：「若以 `--config <别档>` 启动，控制台写的仍是默认路径那份」——实为 `loadConfig` 出参 `configPath: configPathAbs`（显式档绝对路径）→ 入口 `configPath: d.configPath` → `writeConfigAtomic(configPath, merged.config, …)` |
+| 3 | 🟡 | New | `thincoder-server/bin/thincoder-server.mjs` `USAGE`：「省略 --config ⇒ 用内置缺省启动（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）」；`parseArgs` 两条报错：「省略该参数即用内置缺省」 |
+| 4 | 🟡 | New | `thincoder-server/src/ops/config.mjs` 头注：「`（显式给了 `--config`）`」——同档 `loadConfig` docstring 已写「在场就读它、不在场用内置缺省」；该字段驱动 `allowDefaults: d.configSource === "defaults"` |
+| 5 | 🔵 | New | `docs/batches/2026-12-08-server-config-optional.test.mjs`「loadConfig(缺省)：内置缺省值 + 当前工作目录为基」：`assert.equal(out.configSource, "defaults", "来源标注为 defaults")` 以 `process.cwd()` 为基 |
+
+计数：🔴 1 · 🟡 3 · 🔵 1。must fix before approval：#1 #2 #3 #4。
+
+通过面（本轮读数）：`loadConfig` 的 absent 分支 `useDefaults = absent && !existsSync(configPathAbs)` 与 §2 生效顺序三条一致；在场坏档经 `readConfigFileAt` 抛（判据 3）；显式路径不受默认路径影响（判据 4）；`defaultConfigObject` 与 `config-admin.readConfigFile` 的 `allowDefaults` 回落同源（判据 5 机制）；本批测试 6 例覆盖判据 1–5。用户原话「你还是要用缺省 config 启动才行」在批档 §2 有逐字引文，交付形态（省略 `--config` 可启动、且默认路径在场即读）与之相符——需求契合无缺口。
+
+VERDICT: changes-required
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成

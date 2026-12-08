@@ -46,13 +46,23 @@ test("parseArgs：`--config` 带缺值（末尾裸旗）⇒ 抛，不静默当�
 })
 
 test("loadConfig(缺省)：内置缺省值 + 当前工作目录为基", () => {
-  const out = loadConfig(null, { env: {} })
+  // 必须换到「默认路径不在场」的目录：2026-12-08 #200 起，省略 --config 会先读 <cwd>/config.json，
+  // 而 thincoder-server/ 下确有该档——不隔离则本断言依赖运行目录。
+  const emptyDir = mkdtempSync(join(tmpRoot, "defaults-only-"))
+  const prev = process.cwd()
+  process.chdir(emptyDir)
+  let out
+  try {
+    out = loadConfig(null, { env: {} })
+  } finally {
+    process.chdir(prev)
+  }
   assert.equal(out.configSource, "defaults", "来源标注为 defaults")
   assert.equal(out.config.host, DEFAULT_HOST, "host = 0.0.0.0（用户裁定）")
   assert.equal(out.config.port, 8787)
-  assert.equal(out.config.db, resolve(process.cwd(), "data/gateway.db"), "db 相对当前工作目录")
-  assert.equal(out.baseDir, process.cwd())
-  assert.equal(out.configPath, resolve(process.cwd(), DEFAULT_CONFIG_NAME), "默认保存路径 = <cwd>/config.json")
+  assert.equal(out.config.db, resolve(emptyDir, "data/gateway.db"), "db 相对当前工作目录")
+  assert.equal(out.baseDir, emptyDir)
+  assert.equal(out.configPath, resolve(emptyDir, DEFAULT_CONFIG_NAME), "默认保存路径 = <cwd>/config.json")
   assert.equal(out.config.autoUpdate, "notify")
   assert.equal(out.config.trustProxy, false)
   assert.equal(out.config.usageRetentionDays, 90)
@@ -63,7 +73,15 @@ test("loadConfig(缺省)：内置缺省值 + 当前工作目录为基", () => {
 })
 
 test("loadConfig(缺省)：0.0.0.0 与 embedding 未配各带一条警告", () => {
-  const { warnings } = loadConfig(null, { env: {} })
+  const emptyDir = mkdtempSync(join(tmpRoot, "warn-only-"))
+  const prev = process.cwd()
+  process.chdir(emptyDir)
+  let warnings
+  try {
+    warnings = loadConfig(null, { env: {} }).warnings
+  } finally {
+    process.chdir(prev)
+  }
   assert.ok(warnings.some((w) => w.includes("0.0.0.0")), "须有 0.0.0.0 警告")
   assert.ok(warnings.some((w) => w.includes("embedding")), "须有 embedding 未配置警告")
 })
