@@ -118,7 +118,7 @@
 
 ## 4. 启动 ∥ 停机 ∥ 日志
 
-- 启动：`thincoder-server --config <配置档>`（npm 路）∥ compose（容器路——先跑壳收敛，日志出 `converge:` 行）；
+- 启动：`thincoder-server [--config <配置档>]`（npm 路——`--config` 可省略，行为见 §2）∥ compose（容器路——先跑壳收敛，日志出 `converge:` 行）；
   就绪后 stdout 一行 JSON（`ready` 行含 `version` = 实际安装版本——升级核对 = 重起读该行）。
 - 停机：SIGINT/SIGTERM ⇒ 优雅收尾（停收新连 ∥ 清周期定时器（更新循环 ∥ 保留清理同法）∥ 关库）。
 - 日志：单行 JSON 到 stdout（逐请求一行 + 启动/引导/错误事件）；

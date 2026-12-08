@@ -131,8 +131,10 @@ test("运维 CLI：缺 --config ⇒ 退出 1（不套用服务端缺省态）", 
   }
 })
 
-/** 真路由链路：`registerConfigAdminRoutes` → 端点闭包 → `readConfigFile`。判据 3、4 必须走这条路，
- *  否则「装配面有没有把 `allowDefaults` 传下去」这件事没有机检（第一轮评审即由此漏过）。 */
+/** 真路由链路：`registerConfigAdminRoutes` → 端点闭包 → `readConfigFile`。
+ *  **覆盖范围 = 注册函数到端点**；它**不**覆盖「入口 `familyDeps` 有没有把 `configSource` 传下来」
+ *  那一跳（此处由用例自己传 `allowDefaults`）。那一跳的覆盖目前只有真实启动 + HTTP 读数（见载入路径批 §5），
+ *  尚无机检——`#199` 二轮评审漏掉的正是这一跳，改它之前请先跑一遍真实启动。 */
 async function routeHarness({ allowDefaults }) {
   const { openDatabase } = await import(new URL("src/store/db.mjs", SERVER).href)
   const { createMember } = await import(new URL("src/accounts/members.mjs", SERVER).href)

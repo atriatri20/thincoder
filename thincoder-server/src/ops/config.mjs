@@ -14,7 +14,7 @@
  * 模型别名（`models` 条目两形——KD-SV-59）：形判归 `normalizeModelEntry`（别名非空 ∥ 不含斜杠 ∥ 无首尾空白——
  * 缺省/`null`/`""` ⇒ 归一无别名）；**别名全服唯一** = `assertAliasesUnique`（单条内 ∥ 全量批量 ∥ 保存径对既有集三面同助手）。
  */
-import { existsSync, readFileSync } from "node:fs"
+import { lstatSync, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { expandProviderEntry } from "./presets.mjs"
 
@@ -81,6 +81,20 @@ function readConfigFileAt(configPathAbs) {
   }
 }
 
+/** 默认配置档「是否在场」的三分判：在场 ⇒ `true`；`ENOENT` ⇒ `false`；
+ *  其它 stat 失败（权限、悬空链接等）⇒ **抛**——不静默当「不在场」。
+ *  用 `existsSync` 会把「条目在场但 stat 失败」也当成不在场，于是以 `0.0.0.0` + 新建空库静默起服务，
+ *  正是本批要避免的「以为配置生效了而实际没有」。 */
+function defaultConfigPathPresent(configPathAbs) {
+  try {
+    lstatSync(configPathAbs)
+    return true
+  } catch (e) {
+    if (e?.code === "ENOENT") return false
+    throw new Error(`默认配置档无法访问：${configPathAbs}（${e?.code ?? e.message}）——请修好该条目，或显式给 --config <配置档>`)
+  }
+}
+
 /** 读配置档 → env 解析 → 校验 → 返回归一出参（任何一步不过 ⇒ 抛）。
  *  **`configPath` 缺省 ⇒ 只认 `<cwd>/config.json`**（2026-12-08 用户裁定：在场就读它、不在场用内置缺省；
  *  不搜索其它任何位置）。控制台保存也写这个路径，故「保存 → 重启」即生效。
@@ -90,7 +104,7 @@ export function loadConfig(configPath, { env = process.env } = {}) {
   const absent = configPath === undefined || configPath === null || String(configPath).trim() === ""
   const configPathAbs = absent ? resolve(process.cwd(), DEFAULT_CONFIG_NAME) : resolve(configPath)
   const baseDir = dirname(configPathAbs)
-  const useDefaults = absent && !existsSync(configPathAbs)
+  const useDefaults = absent && !defaultConfigPathPresent(configPathAbs)
   const raw = useDefaults ? defaultConfigObject() : readConfigFileAt(configPathAbs)
   const config = validateConfig(resolveEnvRefs(raw, env))
   config.db = resolveDatabasePath(config.db, baseDir)

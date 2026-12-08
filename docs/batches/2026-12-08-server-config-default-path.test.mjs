@@ -6,7 +6,7 @@
  * 跑法：node --test docs/batches/2026-12-08-server-config-default-path.test.mjs
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
@@ -70,6 +70,23 @@ test("判据 3 附带：该路径在场且非法值（缺 host）⇒ 拒启", ()
   const dir = mkdtempSync(join(tmpRoot, "invalid-"))
   writeFileSync(join(dir, DEFAULT_CONFIG_NAME), JSON.stringify({ port: 9000 }), "utf8")
   assert.throws(() => withCwd(dir, () => loadConfig(null, { env: {} })), /host/, "缺 host 拒启")
+})
+
+test("判据 3 附带：该路径在场但读不出（悬空链接）⇒ 拒启，不静默用缺省", () => {
+  const dir = mkdtempSync(join(tmpRoot, "dangling-"))
+  const link = join(dir, DEFAULT_CONFIG_NAME)
+  try {
+    symlinkSync(join(dir, "missing-target.json"), link)
+  } catch (e) {
+    // 无符号链接权限的环境（Windows 非管理员）跳过——该判据在 POSIX 上仍被本用例覆盖
+    if (e?.code === "EPERM") return
+    throw e
+  }
+  assert.throws(
+    () => withCwd(dir, () => loadConfig(null, { env: {} })),
+    /配置档不可读|无法访问/,
+    "条目在场却读不出 ⇒ 拒启（existsSync 会判成不在场而静默用缺省，那是静默失败）",
+  )
 })
 
 test("判据 4：显式 --config 优先，不受 <cwd>/config.json 影响", () => {

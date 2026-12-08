@@ -63,6 +63,9 @@
 6. 既有测试全绿（server 21 档 + #199 的 17 条）
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -79,6 +82,23 @@
 通过面（本轮读数）：`loadConfig` 的 absent 分支 `useDefaults = absent && !existsSync(configPathAbs)` 与 §2 生效顺序三条一致；在场坏档经 `readConfigFileAt` 抛（判据 3）；显式路径不受默认路径影响（判据 4）；`defaultConfigObject` 与 `config-admin.readConfigFile` 的 `allowDefaults` 回落同源（判据 5 机制）；本批测试 6 例覆盖判据 1–5。用户原话「你还是要用缺省 config 启动才行」在批档 §2 有逐字引文，交付形态（省略 `--config` 可启动、且默认路径在场即读）与之相符——需求契合无缺口。
 
 VERDICT: changes-required
+
+### 轮次 2（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔴 | Fixed | `thincoder-server/README.md` §2「因此**保存 → 重启即生效**（与界面「重启服务后生效」的提示一致）」 |
+| 2 | 🟡 | Fixed | `docs/server/design/ops/OPS.md` §1「显式给了 `--config` 时是该档本身」 |
+| 3 | 🟡 | Fixed | `thincoder-server/bin/thincoder-server.mjs` `USAGE`「省略 --config ⇒ 先读 <当前目录>/config.json（在场即用它）」；`parseArgs`「省略该参数 ⇒ 先读 <当前目录>/config.json，不在场才用内置缺省」 |
+| 4 | 🟡 | Fixed | `thincoder-server/src/ops/config.mjs` 头注「`configSource` = `"file"`（显式档 ∥ 省略且默认路径在场）∥ `"defaults"`（省略且默认路径不在场）」 |
+| 5 | 🔵 | Fixed | `docs/batches/2026-12-08-server-config-optional.test.mjs`「loadConfig(缺省)：内置缺省值 + 当前工作目录为基」：`const emptyDir = mkdtempSync(join(tmpRoot, "defaults-only-"))` |
+| 6 | 🟡 | New | `config.mjs` `loadConfig`「const useDefaults = absent && !existsSync(configPathAbs)」对 `OPS.md` §1「该默认路径的档**在场但不可读 / 非合法 JSON ⇒ 拒启**（报错点名该路径）」——「在场」谓词（stat 是否成功）不等于「可读」谓词（读档是否成功） |
+| 7 | 🟡 | New | `bin/thincoder-server.mjs` `familyDeps` 行「configSource」→ ConfigAdmin 族「allowDefaults: d.configSource === "defaults"」这一跳零机检（`grep onAssembled\|ROUTE_FAMILIES\|familyDeps` 在 `thincoder-server/test/` 零命中，全仓仅 bin 自身命中；两份本批用例均直接传 `allowDefaults`） |
+| 8 | 🔵 | New | `thincoder-server/README.md` §4「启动：`thincoder-server --config <配置档>`（npm 路）」未随 §2「启动时 `--config` **可省略**。三种态：」同步 |
+
+计数：🔴 0 · 🟡 2 · 🔵 1。must fix before approval：无（#6 #7 #8 为可选）。
+
+VERDICT: pass
 
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
