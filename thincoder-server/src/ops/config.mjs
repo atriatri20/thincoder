@@ -3,7 +3,9 @@
  * （`autoUpdate` 档位 §5.4(b) ∥ `trustProxy` ∥ `usageRetentionDays` ∥ `tls` 段六键 ∥ `rateLimits` 段三键） ∥ 启动校验（fail-closed）。
  *
  * 校验不过 ⇒ 抛（入口转非零退出 + 明确报错）；告警（如 host = 0.0.0.0 ∥ 代理两条 ∥ 嵌入未配置）逐条返回，入口打印。
- * 归一出参：`{ config, warnings, baseDir, configPath }`——`config.db` 已按配置档所在目录解析为绝对路径。
+ * 归一出参：`{ config, warnings, baseDir, configPath, configSource }`——`config.db` 已按配置档所在目录解析为绝对路径；
+ * `configSource` = `"file"`（显式给了 `--config`）∥ `"defaults"`（省略 ⇒ 内置缺省态，`baseDir` = 当前工作目录，
+ * `configPath` 指向 `<cwd>/config.json` 供控制台保存用）。
  * provider 条目校验单源 = `validateProviderEntry`/`validateProviderEntries`（三径：配置载入 ∥ 启动构建/种子 ∥
  * 控制台保存——gateway/API.md §2.2）；模型设置同源 = `validateProviderSettings`（v4 `settings`——未知子字段 ∥
  * 非法值 ⇒ 拒／400）；上游代理同源 = `validateProxyConfig`（顶层 `proxy` 段——KD-SV-55：非对象 ∥ uri 非法 ∥

@@ -5,7 +5,7 @@
 > 台账 = #199「server-config-optional」（core · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
 **状态行**：进行中
-- **自动推进**：未授权 · 本批尚无批级授权
+- **授权口径**：用户 2026-12-08 21:11 会话裁定三条（详见 §4）——本批据此开批；范围仅限「服务入口 `--config` 可选化」，不含运维 CLI
 批起 sha = 35df6ceebc42fcd1e65a483775827293cbf606c3
 <§1 模板占位：本批条目 / 关键判据 / 授权口径>
 ## §2 批次任务与设计（主 agent）
@@ -100,6 +100,24 @@ VERDICT: changes-required
 VERDICT: changes-required
 计数：🔴 1 · 🟡 5 · 🔵 0 · 合计 6（另 4 条轮次 1 项已 Fixed）
 
+### 轮次 3（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔴 | Fixed | 轮 2 #1：`bin/thincoder-server.mjs` familyDeps 行现含 `configSource,`，ConfigAdmin 族行 `allowDefaults: d.configSource === "defaults"` 可得真值 |
+| 2 | 🟡 | Fixed | 轮 2 #2：`docs/batches/2026-12-08-server-config-optional.test.mjs` `routeHarness`「registerConfigAdminRoutes(routes, { db, configPath, allowDefaults })」+「判据 3：缺省态下 GET /api/admin/config 返回内置缺省有效值」/「判据 4：缺省态下 PATCH 在目标路径生成 config.json」 |
+| 3 | 🟡 | Fixed | 轮 2 #3：`src/ops/cli.mjs`「if (parsed.configPath === null \|\| parsed.configPath.trim() === "") {」 |
+| 4 | 🟡 | Fixed | 轮 2 #4：`bin/thincoder-server.mjs`「if (configPath !== null && configPath.trim() === "") {」 |
+| 5 | 🟡 | Fixed | 轮 2 #5：批档 §4 现载用户原话与三条裁定，并有「**授权范围**：仅上述三条。」 |
+| 6 | 🟡 | New | 缺省态「重启生效」不成立且无处交代：`docs/server/design/ops/OPS.md` §1「生成的文件含 `host`、可被 `--config` 直接载入」只说可载入，`src/ops/config.mjs`「let raw = defaultConfigObject()」（缺省分支不读该文件），而 `docs/server/design/webui/SYSTEM.md`「服务配置读 config 有效值，拓扑项只读，可写项按白名单 PATCH，非法零写，统一标重启生效。」与控制台 `system.cfgSaved`「已保存——重启服务后生效」仍按「重启即生效」下发 |
+| 7 | 🟡 | New | `docs/batches/2026-12-08-server-config-optional.test.mjs` `routeHarness`「registerConfigAdminRoutes(routes, { db, configPath, allowDefaults })」直接传参，绕过 `ROUTE_FAMILIES` 与 `familyDeps`——轮 2 #1 那类装配接线缺陷复发时用例仍全绿 |
+| 8 | 🔵 | New | `src/ops/config.mjs` 头注「归一出参：`{ config, warnings, baseDir, configPath }`」未含新增的 `configSource` |
+| 9 | 🔵 | New | 批档 §5「本批单元测试 \| **10 pass / 0 fail**」与当前测试档 17 个 `test(` 声明不同步（本轮未实跑：本实例无执行工具） |
+| 10 | 🔵 | New | 批档 §1「**自动推进**：未授权 · 本批尚无批级授权」与 §4「用户批准」并存，两处对批级授权现状读法不同——父侧裁定以哪处为准 |
+
+VERDICT: changes-required
+计数：🔴 0 · 🟡 2 · 🔵 3 · 合计 5（新发现）；另 5 条轮 2 主张已核 Fixed
+
 ## §4 用户批准（主 agent）
 
 ## 用户批准
@@ -137,7 +155,7 @@ VERDICT: changes-required
 
 | 判据 | 读数 |
 |---|---|
-本批单元测试 | **10 pass / 0 fail**（`node --test docs/batches/2026-12-08-server-config-optional.test.mjs`）
+本批单元测试 | **17 pass / 0 fail**（`node --test docs/batches/2026-12-08-server-config-optional.test.mjs`；含四条走 `registerConfigAdminRoutes` 的路由级用例）
 server 既有测试 | **21 pass / 0 fail**（带 `--import ./test/rc-resolve.mjs`）
 真实启动（临时目录、无参数） | `healthz` 200 `{"status":"ok","db":"ok"}`；`ready` 行 `host=0.0.0.0 port=8787 routes=142`；库落 `<cwd>/data/gateway.db`
 启动不写盘 | 目录内只有 `data/gateway.db`（+`-shm`/`-wal`），**无 `config.json`**
