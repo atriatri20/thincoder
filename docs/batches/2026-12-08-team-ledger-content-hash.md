@@ -44,7 +44,8 @@
 | `thincoder-server/src/store/migrations.mjs` | 注册 v29 段 |
 | `thincoder-server/src/ledger/items.mjs` | 三条写路径写指纹；`itemView` 出 `contentHash` |
 | `docs/core/design/TEAM-LEDGER.md` | §1 补指纹判据与成本口径 |
-| `docs/server/design/ledger/LEDGER.md` | §3 补列面 |
+| `docs/server/design/ledger/LEDGER.md` | §3 补列面与指纹判据 |
+| `docs/server/design/store/STORE.md` | §2 补 v29 段（增列 + 存量回填）；本档此前漏列于机读清单 |
 | `docs/batches/2026-12-08-team-ledger-content-hash.test.mjs` | 新建单元测试 |
 
 ## 验收判据
@@ -56,6 +57,69 @@
 5. **两侧算值同源**：同一组四列在客户端与服务端算出同一 md5（用例钉住字面）。
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🔴 | New | `docs/server/design/store/STORE.md` §2「v29 段（团队台账 `content_hash` 增列）」的「零回填——存量行值为 NULL 是合法中间态」 vs `ddl-v29.mjs` 头注释「为什么必须回填」与 `migrations.mjs` 的 `{ v: 29, up: migrateTeamLedgerAddContentHash }` |
+| 2 | 🟡 | New | `docs/core/design/TEAM-LEDGER.md` §1「旧行指纹为 NULL 时按逐字段比对处理」 vs `team-ledger.mjs` 的 `localHashOf` / `teamHashOf` |
+| 3 | 🟡 | New | `2026-12-08-team-ledger-content-hash.test.mjs` 用例「旧行无指纹（NULL）⇒ 回落逐字段比对，且拉取落行时补写指纹」正文 |
+| 4 | 🟡 | New | 批档 §2「受影响文件（机读清单）」与 F36 均无 `docs/server/design/store/STORE.md` |
+| 5 | 🔵 | New | `docs/server/design/ledger/LEDGER.md` §3「旧行为 NULL 时当场按同口径算」 |
+| 6 | 🔵 | New | `docs/core/design/TEAM-LEDGER.md` §5「验证」全节无指纹条目 |
+| 7 | 🔵 | New | `team-ledger.mjs` 的 `fetchTeamRows` ∥ 服务端 `listItems` 的全表读 |
+
+VERDICT: changes-required
+计数：🔴 1 · 🟡 3 · 🔵 3（共 7）；必修行 = #1 #2 #3。
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
+**状态行**：实施完成
+
+
+
+## 实施记录
+
+### 1. 结构
+
+| 档 | 角色 |
+|---|---|
+| `thincoder-core/ledger-content-hash.mjs` | 新建：指纹函数单源（四列 NUL 拼接，md5） |
+| `thincoder-core/ledger-db.mjs` | DDL 增列 + `ensureColumn` 补列 + schema 升 5 + 旧行回填 |
+| `thincoder-core/ledger-write-ops.mjs` | 三处内容 UPDATE（改行 / 收口 / 回收）同笔写指纹 |
+| `thincoder-core/ledger-cmd.mjs` | 建行 INSERT 写指纹 |
+| `thincoder-core/ledger-close.mjs` | 收口重锚改挂 UPDATE 写指纹 |
+| `thincoder-core/team-ledger-pull.mjs` | 拉取落行同笔写指纹 |
+| `thincoder-core/team-ledger.mjs` | 推/拉主判据改为指纹相等即跳过 |
+| `thincoder-server/src/ledger/content-hash.mjs` | 新建：跨仓协议的服务端字面副本 |
+| `thincoder-server/src/store/migrations/ddl-v29.mjs` | 新建：增列 + 存量回填（同段） |
+| `thincoder-server/src/store/migrations.mjs` | 注册 v29 段 |
+| `thincoder-server/src/ledger/items.mjs` | 三条写路径写指纹；`itemView` 出 `contentHash` |
+
+### 2. 单元测试读数
+
+`docs/batches/2026-12-08-team-ledger-content-hash.test.mjs`：**7 pass / 0 fail**（跨仓算值逐字相等、指纹相等零写请求、指纹不同照常推拉、本机写路径落指纹、旧行 NULL 补算、相等即跳过不依赖时间戳、缺值归一两侧同口径）。
+
+前批 `2026-12-08-team-ledger-bidirectional-auto.test.mjs`：**12 pass / 0 fail**。台账集成 6 档 **23 pass / 0 fail**（`ledger-read-cross-project` 的 `schemaVersion` 断言由 4 更新为 5——schema 升版是本批有意变更）。
+
+### 3. 真实环境读数（测试环境 `10.0.0.5`）
+
+| 判据 | 读数 |
+|---|---|
+| 服务端 `PRAGMA user_version` | **29** |
+| `team_ledger_items.content_hash` 列 | 存在 |
+| 存量回填 | 43 行全部补齐，仍为 NULL 者 0 |
+| `v2-accounting`（27 行）一轮 | push 0 · pull 0 · **请求 {GET:1}** |
+| `thin4` / `v2-booking` 首轮 | pull 3（本机 `closed_at` 与服务端写入时刻不同 ⇒ 首次收敛） |
+| 三者第二轮 | **push 0 · pull 0 · 请求 {GET:1}** |
+| 同步前后本机状态分布 | `已废弃 1 / 已核销 2` 不变，内容零改写 |
+
+**省下的正是要省的那一步**：一轮对账现在只发一个列表请求，不再对每行做逐字段比对；内容没变的行在指纹这一步就被跳过。
+
+### 4. 实施中改掉的两处自身缺陷
+
+1. **迁移只加列不回填**：初版让 `content_hash` 留 NULL、由 `itemView` 当场算——那等于每次列表都把所有行哈希一遍，正好抵消本批的目的。改为迁移段内回填（同 v18「结构变 + 回填同段」先例）。
+2. **相对路径错一级**：`src/store/migrations/ddl-v29.mjs` 里写成 `../ledger/content-hash.mjs`（解析成 `src/store/ledger/…`），导致容器 `ERR_MODULE_NOT_FOUND` 崩溃循环。改为 `../../ledger/content-hash.mjs`，并在本地先用内存库验证回填函数可跑再重新部署。
+
 ## §6 验证与收口（父代理）

@@ -19,7 +19,7 @@ const SERVER = new URL("../../thincoder-server/src/", import.meta.url)
 const { contentHashOf, contentHashOfItemRow } = await import(new URL("ledger-content-hash.mjs", CORE).href)
 const serverHash = await import(new URL("ledger/content-hash.mjs", SERVER).href)
 const { _setLedgerDirForTest, _resetLedgerDirForTest } = await import(new URL("ledger-db.mjs", CORE).href)
-const { ledgerAdd, ledgerClose, ledgerQuery, ledgerUpdate } = await import(new URL("ledger.mjs", CORE).href)
+const { ledgerAdd, ledgerBindBatch, ledgerClose, ledgerQuery, ledgerReclaimBatch, ledgerUpdate } = await import(new URL("ledger.mjs", CORE).href)
 const { runSync, _setGitRunnerForTest } = await import(new URL("team-ledger.mjs", CORE).href)
 const { applyPulledRows } = await import(new URL("team-ledger-pull.mjs", CORE).href)
 
@@ -155,16 +155,53 @@ test("本机写路径落指纹：建行 / 改行 / 收口都写 content_hash", (
   assert.notEqual(afterClose.content_hash, afterUpdate.content_hash, "收口 ⇒ 指纹再变")
 })
 
-test("旧行无指纹（NULL）⇒ 回落逐字段比对，且拉取落行时补写指纹", () => {
+test("旧行指纹为 NULL ⇒ 按内容当场算后仍判相等（不误拉）", async () => {
   const dir = makeProject()
   _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
   _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
-  const uid = "0190a000-0000-7000-8000-0000000000aa"
-  const out = applyPulledRows({ cwd: dir, boundary: dir, rows: [{ uid, status: "待讨论", title: "旧行", detail: "正文", createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:01.000Z" }] })
-  assert.equal(out.applied.length, 1)
-  const local = ledgerQuery({ cwd: dir, boundary: dir }).find((r) => r.uid === uid)
-  assert.match(String(local.content_hash ?? ""), /^[0-9a-f]{32}$/, "拉取落行必须同笔写指纹（否则下一轮会再拉一次）")
-  assert.equal(local.content_hash, contentHashOfItemRow(local), "落库指纹与行内容一致")
+  const id = ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: "旧行无指纹" } })
+  const local = ledgerQuery({ cwd: dir, boundary: dir }).find((r) => r.id === id)
+  // 把本机行的指纹显式清成 NULL（模拟 v5 之前的旧库行）
+  const { openLedger } = await import(new URL("ledger-db.mjs", CORE).href)
+  const db = openLedger(dir, { create: true, boundary: dir })
+  try { db.prepare("UPDATE items SET content_hash = NULL WHERE id = ?").run(id) } finally { db.close() }
+  assert.equal(ledgerQuery({ cwd: dir, boundary: dir }).find((r) => r.id === id).content_hash, null, "夹具：指纹确为 NULL")
+
+  // 团队侧同内容、时间戳更新——只有「NULL 当场算」这条路能让它被跳过
+  const server = makeFakeServer([{
+    uid: local.uid, repo: REPO_KEY, status: local.status, title: local.title, detail: local.evidence,
+    owner: "tester", createdAt: local.created_at, updatedAt: "2999-01-01T00:00:00.000Z", closedAt: null,
+    contentHash: serverHash.contentHashOf({ status: local.status, title: local.title, detail: local.evidence, closedAt: null }),
+  }])
+  const realFetch = globalThis.fetch
+  globalThis.fetch = server.fetchImpl
+  try {
+    const out = await runSync("http://team", "tok", dir, { includeArchived: true })
+    assert.equal(out.pull.total, 0, "本机 NULL 指纹按内容当场算 ⇒ 判相等 ⇒ 不拉")
+    assert.equal(server.writes().length, 0)
+  } finally { globalThis.fetch = realFetch }
+})
+
+test("回收与收口重锚落笔后指纹仍与行内容一致", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const { mkdirSync } = await import("node:fs")
+  mkdirSync(join(dir, "docs", "batches"), { recursive: true })
+  const batchRel = "docs/batches/b.md"
+  writeFileSync(join(dir, batchRel), "# b\n\n**状态行**：进行中\n")
+  const { contentHashOfItemRow: hashOf } = await import(new URL("ledger-content-hash.mjs", CORE).href)
+  const res = await ledgerBindBatch({
+    cwd: dir, boundary: dir, ledgerNo: null, newDebt: "指纹用例", targetAbs: join(dir, batchRel),
+    taskBook: batchRel, title: "回收指纹行", kind: "tech_todo", board: null,
+  }, () => {})
+  // 走到 待核销 再回收：回收是一笔裸 UPDATE（不经 applyRowUpdateTx），最易漏写指纹
+  ledgerUpdate({ cwd: dir, boundary: dir, id: res.id, patch: { status: "待核销" } })
+  const reclaimed = ledgerReclaimBatch({ cwd: dir, batch: batchRel, boundary: dir })
+  assert.equal(reclaimed.failed, null)
+  const afterReclaim = ledgerQuery({ cwd: dir, boundary: dir }).find((r) => r.id === res.id)
+  assert.equal(afterReclaim.status, "在途")
+  assert.equal(afterReclaim.content_hash, hashOf(afterReclaim), "回收落笔后指纹必须与行内容一致（否则「相等即跳过」会永久误判）")
 })
 
 test("指纹是主判据：相等即跳过（哪怕对方时间戳更新）", async () => {

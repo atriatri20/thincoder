@@ -18,7 +18,7 @@ team_ledger 支持 query/count/add/update/close/sync。query/count 可用 scope/
 
 这是每 60 秒一轮里真正省下来的那一步（客户端多、行数大时，服务端不必反复复核内容不变的行）；指纹不同才轮到 `updated_at` 比新。它是变更检测指纹而非安全哈希：碰撞的代价只是「偶发跳过一次本该做的同步」，任一侧内容再变即被捞出。
 
-口径住 `thincoder-core/ledger-content-hash.mjs`，服务端有一份**字面同源**的实现（`thincoder-server/src/ledger/content-hash.mjs`）——这是跨仓协议，改口径必须同时改两边。旧行指纹为 NULL 时按逐字段比对处理，并在写面开库 / 拉取落行时补算。
+口径住 `thincoder-core/ledger-content-hash.mjs`，服务端有一份**字面同源**的实现（`thincoder-server/src/ledger/content-hash.mjs`）——这是跨仓协议，改口径必须同时改两边。旧行 `content_hash` 为 NULL 时，按该行内容**当场算指纹再比**（与列值比对等价，不是另一条逐字段比对臂），并在写面开库 / 拉取落行时把列值补写。
 
 **同步是自动的**（2026-12-08 用户裁定），三个触发点，都住 `team-sync-auto.mjs`：
 
@@ -69,3 +69,5 @@ teamStatus().loggedIn 是唯一登录门。未登录零网络并提示，本机�
 验证六动作、只读变体、repo 派生、无 origin、未登录零请求、401、网络失败无缓存和两账以 uid 关联（推：上送与 upsert 幂等、别仓拒；拉：团队新行落本机、团队较新覆盖本机、本机较新不反拉；冲突相等则两侧不动）。
 
 自动同步面另验：未登录时写后触发与定时器都零请求；同一项目同时只跑一轮；服务端不可达时本机写操作照常成功；拉到的团队 `在途` / `待核销` 行在本机无指针时落 `待讨论` 并点名（不伪造 `task_book`）。
+
+内容指纹面：两侧对同一组四列算出**逐字相同**的值（跨仓协议）；指纹相等 ⇒ 一轮只发列表请求、零写；指纹不同才轮到 `updated_at` 比新；本机每条写路径（建 / 改 / 收口 / 回收 / 收口重锚）落笔后 `content_hash` 恒等于按该行内容算出的值；旧行 `content_hash` 为 NULL 时按内容当场算后仍能判相等。

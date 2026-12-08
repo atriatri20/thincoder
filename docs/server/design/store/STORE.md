@@ -20,7 +20,9 @@ accounts 拥有 members/api_keys/sessions/audit，gateway 拥有 providers，met
 
 **v28 段（团队台账主键 `id` → `uid`）**：`team_ledger_items` 的主键从本地自增 `id` 换成 UUIDv7 文本 `uid`——本地自增号只在那一台服务器的库里成立，跨机引用无从对上。SQLite 改不了既有表的主键，故走表重建：建新表 → 逐行搬（每行铸 uid）→ 删旧表 → 改名 → 重建两索引，整段在单事务里。旧整数 `id` 不保留（用户裁定是「主键改成 GUID」，不是「加一列」）。
 
-**v29 段（团队台账 `content_hash` 增列）**：两账同步按内容指纹判「是否要动」。每轮都逐字段比对全部行的话，客户端一多、行数一大，服务端就白背一次全量复核；两侧各存一列指纹，相等即跳过。可空列 + `ALTER TABLE ADD COLUMN`，零重建、零回填——存量行值为 NULL 是合法中间态，首次写 / 首次同步时补算。指纹口径是**跨仓协议**（端侧 `thincoder-core/ledger-content-hash.mjs` 与本仓 `ledger/content-hash.mjs` 两份字面同源实现），改口径必须同时改两边。
+**v29 段（团队台账 `content_hash` 增列 + 存量回填）**：两账同步按内容指纹判「是否要动」。每轮都逐字段比对全部行的话，客户端一多、行数一大，服务端就白背一次全量复核；两侧各存一列指纹，相等即跳过。可空列 + `ALTER TABLE ADD COLUMN`，零重建。
+
+**必须回填**（同 v18「结构变 + 回填同段」先例）：列留 NULL 看似无害（`itemView` 会当场算），但那样每次列表都要对每一行算一遍 md5——要省的正是这一步，不回填等于没做。指纹口径是**跨仓协议**（端侧 `thincoder-core/ledger-content-hash.mjs` 与本仓 `ledger/content-hash.mjs` 两份字面同源实现），改口径必须同时改两边。
 
 ## 3. 验证
 

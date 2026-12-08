@@ -45,7 +45,7 @@ aged 的当前来源是 items.mjs 的 `AGING_DAYS=30`：仅待讨论/待设计/�
 
 **`content_hash`（内容指纹 · 迁移 v29）**：每行存一列 md5，口径 = `status` ⧺ `title` ⧺ `detail` ⧺ `closed_at`（NUL 分隔；端侧把 `detail` 叫 `evidence`）。端侧同步拿它与本机账的同一指纹比对，**相等即跳过**——省掉每轮对全部行的逐字段复核。
 
-三条写路径（建 / 改 / 收口）同笔写入；`itemView` 出 `contentHash`（旧行为 NULL 时当场按同口径算）。实现在 `ledger/content-hash.mjs`，与 `thincoder-core/ledger-content-hash.mjs` 是**字面同源的跨仓协议**，改口径必须同时改两边。
+三条写路径（建 / 改 / 收口）同笔写入；`itemView` 出 `contentHash`（旧行 `content_hash` 为 NULL 时当场按同口径算）。实现在 `ledger/content-hash.mjs`，与 `thincoder-core/ledger-content-hash.mjs` 是**字面同源的跨仓协议**，改口径必须同时改两边。
 
 **拉（团队 → 本机）走服务端既有端点，本档零新增**：端侧用 `GET /api/client/ledger?repo=<归一仓>` 读该仓的行集（`listItems` 三筛之一），与本机账按 `uid` 比对，团队侧较新或本机没有的行落回本机。服务端因此只需要「列表 + upsert」两面，没有第三个同步端点；权限面不变（读仍要 `can.view`，看不到的仓在列表里零出现——拉取也就拉不到）。
 
