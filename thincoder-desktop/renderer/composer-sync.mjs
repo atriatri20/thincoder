@@ -21,13 +21,12 @@ import { degradedCode, degradedNotice } from "./attach.mjs"
 import { reasonOf } from "./composer-wire.mjs"
 import { modeOfFlags } from "./events-flags.mjs"
 import { build, clear } from "./dom.mjs"
+// 候选行投影：纯函数已抬到 `model-rows.mjs`（零依赖 ⇒ Node 可直接测；见本批 §2）。
+import { REASONING_NONE, modelRowOf } from "./model-rows.mjs"
 import { t } from "./i18n.mjs"
 import { setModelCandidates } from "./store.mjs"
 import { busyOf, suspActiveOf } from "./views/chrome.mjs"
 import { paintPendingOverflow, pendingGroupNode } from "./views/chat-pending.mjs"
-
-/** 核件「关思考」档字面（`reasoning.none` —— 两向映射的锚值）。 */
-const REASONING_NONE = "none"
 
 /** 重探链轮数上限 ∕ 步进（ms）—— 对位 VSC `PROBE_RETRY_MAX` ∕ `PROBE_RETRY_DELAY_MS`
  *  （`provider-probe-window.mjs`）；**宿主忙证据（S3 · #673）住主进程采样器** `src/main/loop-sampler.mjs`
@@ -131,20 +130,7 @@ export function createComposerSync({ store, activeKey, call, push, pushSubs, wir
     return { tag: "div", props: { class: "composer-notice", "data-notice": "provider-fallback" }, children: [word, choose] }
   }
 
-  /** 候选行投影（全渠扇出行 `{ provider, id, effortEnum, thinkOff }` ⇒ 核件面形 —— VSC `provider-probe-window.mjs`
-   *  同形）：`reasoning` 值域 = 端两判据（§2.2 A9）—— `thinkOff` 真 ⇒ 首项 `none`（核件「关闭」档），余项 =
-   *  `effortEnum` 去空去重；`effortDefault` 端无读数 ⇒ 键缺席（核件中性档显示「—」，禁假造）；`id` 缺 ⇒ `null`（弃项）。 */
-  function modelRowOf(row, provider) {
-    const levels = []
-    if (row?.thinkOff === true) levels.push(REASONING_NONE)
-    for (const member of Array.isArray(row?.effortEnum) ? row.effortEnum : []) {
-      if (typeof member !== "string" || member === "" || levels.includes(member)) continue
-      levels.push(member)
-    }
-    const id = typeof row?.id === "string" ? row.id : ""
-    if (id === "") return null
-    return { id, label: id, provider, group: provider, reasoning: levels }
-  }
+  // 候选行投影（`modelRowOf`）已迁 `model-rows.mjs`（零依赖纯函数，可在 Node 里直接测）。
 
   /** 现值供给（核件 `models` 推送的 `prefs` 件）：端会话元 `{ provider, model, effort }` ⇒ 核件形 `{ model, provider,
    *  reasoning }`（缺 ⇒ 空串 —— 核件按空面处理）。 */

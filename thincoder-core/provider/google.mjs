@@ -246,7 +246,98 @@ export function convertMessages(messages) {
       contents.push({ role, parts })
     }
   }
-  return contents
+  // 合并只保证角色交替；wire 侧还有三条回合顺序判据（`repairTurnOrder`）——出口即最终形。
+  const { contents: ordered, repaired } = repairTurnOrder(contents)
+  if (repaired.prependedUser || repaired.addedResponses || repaired.droppedResponses || repaired.reorderedResponses) {
+    logEvent("google:turn-repair", repaired)
+  }
+  return ordered
+}
+
+/** 回合顺序修复的三条占位文本（发送副本专用；与 `normalize.mjs` 缺结果占位同一条纪律）。 */
+const MISSING_RESULT_NOTE = "[tool result missing: the call was interrupted or its result was dropped before this request]"
+/** 首条不是 user 时的前置回合：与 `anthropic.mjs` 的 `CONTINUED_HISTORY_TEXT` 同义（同一条 wire 判据）。 */
+const HEAD_CONTINUE_NOTE = "[conversation continued from the history below]"
+/** 会话中途补的回合：那里不是请求开头，不能说「本请求从中途开始」。 */
+const GAP_CONTINUE_NOTE = "[continuing after omitted history]"
+
+/**
+ * Gemini wire 回合顺序修复（设计 = `PROVIDER.md` §10「回合顺序」）：上游判的是**回放出来的回合序列**，
+ * 不是工具声明、也不是签名。一手现场 = `google-gemini/gemini-cli` #11814「对话历史以一次 function call
+ * 开头」即以 400 拒（`Please ensure that function call turn comes immediately after a user turn or after
+ * a function response turn.`）；同仓 #26956 是「多个 function response 连着发、孤儿响应」。
+ * 上一步的合并保证角色交替，但保证不了这三条 wire 判据：
+ *  ① 首条必须是 user 回合**无条件**——开头若是 model 回合（含调用 ∥ 纯文本）都前置一条标签 user 回合；
+ *  ② 含 `functionCall` 的 model 回合之后必须跟一个 user 回合，且调用与响应**条数相等、按序对应**
+ *     （Gemini 另有一条 `number of function response parts is equal to …` 的拒收）；
+ *  ③ 无 owner 的 `functionResponse` 不能上街（队头孤儿、重复结果、内置工具 `web_search_call_*` 无声明面）。
+ * 缺的结果补占位、多余的响应退出、只重排也计数——三类改写都记 `google:turn-repair`，与
+ * `google:unmatched-tool-result` 同一条纪律（丢一条结果 ∥ 整轮 400，取前者）。
+ * 只读入参：未改的 part 按引用带入，合法历史的内容逐条不变。
+ */
+function repairTurnOrder(contents) {
+  const repaired = { prependedUser: 0, addedResponses: 0, droppedResponses: 0, reorderedResponses: 0 }
+  const out = []
+  // 非响应 part 原样保留（用户文本、图像，以及被夹在工具结果之间的注入文本）
+  const textPartsOf = (turn) => (turn.parts ?? []).filter((p) => !p.functionResponse)
+  for (let i = 0; i < contents.length; i++) {
+    const turn = contents[i]
+    if (turn.role !== "model") {
+      // 走到这里的 user 回合前面没有「含调用的 model 回合」⇒ 它的 functionResponse 全部无 owner
+      const kept = textPartsOf(turn)
+      repaired.droppedResponses += (turn.parts ?? []).length - kept.length
+      if (kept.length === 0) continue
+      out.push({ role: "user", parts: kept })
+      continue
+    }
+    const calls = (turn.parts ?? []).filter((p) => p.functionCall).map((p) => p.functionCall)
+    const next = contents[i + 1]
+    const nextIsUser = next?.role === "user"
+    if (calls.length === 0) {
+      // 相邻 model 回合（只可能由上面那支 `continue` 造出）⇒ 并进上一条，保持交替
+      const prev = out[out.length - 1]
+      if (prev?.role === "model") prev.parts.push(...turn.parts)
+      else out.push(turn)
+      continue
+    }
+    // ① 含调用的 model 回合必须紧跟 user 回合；没有就补一条标签回合（首条由循环后的无条件判据管）
+    if (out[out.length - 1]?.role !== "user") {
+      out.push({ role: "user", parts: [{ text: out.length === 0 ? HEAD_CONTINUE_NOTE : GAP_CONTINUE_NOTE }] })
+      repaired.prependedUser++
+    }
+    out.push(turn)
+    // ② 按调用序取同名响应：缺的补占位，多余的退出
+    const pool = new Map()
+    for (const part of nextIsUser ? next.parts ?? [] : []) {
+      if (!part.functionResponse) continue
+      const name = String(part.functionResponse.name ?? "")
+      const bucket = pool.get(name) ?? []
+      bucket.push(part)
+      pool.set(name, bucket)
+    }
+    const threaded = []
+    for (const call of calls) {
+      const name = String(call.name ?? "")
+      const bucket = pool.get(name)
+      if (bucket?.length) { threaded.push(bucket.shift()); continue }
+      threaded.push({ functionResponse: { name, response: { result: MISSING_RESULT_NOTE } } })
+      repaired.addedResponses++
+    }
+    for (const bucket of pool.values()) repaired.droppedResponses += bucket.length
+    const rebuilt = [...threaded, ...(nextIsUser ? textPartsOf(next) : [])]
+    // 只重排、不改条数也要留痕（设计档 §10 说的是「全部改写经 google:turn-repair」）
+    if (nextIsUser && rebuilt.length === (next.parts ?? []).length && rebuilt.some((p, idx) => p !== next.parts[idx])) {
+      repaired.reorderedResponses++
+    }
+    out.push({ role: "user", parts: rebuilt })
+    if (nextIsUser) i++   // 那条 user 回合已按调用序重建，不再单独发
+  }
+  // ① 首条无条件为 user：与「含调用的 model 回合」无关——纯文本 model 开头同样违约
+  if (out.length > 0 && out[0].role !== "user") {
+    out.unshift({ role: "user", parts: [{ text: HEAD_CONTINUE_NOTE }] })
+    repaired.prependedUser++
+  }
+  return { contents: out, repaired }
 }
 
 /**

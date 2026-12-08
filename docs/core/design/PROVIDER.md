@@ -172,7 +172,7 @@ finishReason 同样四处独立：`mapAnthropicStopReason` ∥ `mapGeminiFinishR
 - 窗口与输出预算**四面同源**：`requestBudget` 只认 `provider` 与本次调用的覆盖值，传进去的 `spec` 形参不参与任何取值。
 - 温度夹取：OpenAI 形 ∥ Anthropic ∥ Responses 三面按 `spec.tempRange` 夹取并取两位；**Google 面按原值发出，不夹取、不取整**。
 
-工具配对是一处已知缺口：`normalizeToolPairing` 在 anthropic ∥ responses ∥ 默认（OpenAI 形）三支各调一次，**Google 分支不在其中** —— Google 的配对与相邻同 role 合并住在 `convertMessages` 里自成一路（§10）。
+工具配对是一处已知缺口：`normalizeToolPairing` 在 anthropic ∥ responses ∥ 默认（OpenAI 形）三支各调一次，**Google 分支不在其中** —— Google 的配对与相邻同 role 合并住在 `convertMessages` 里自成一路，wire 侧的回合顺序不变量也由那一处保证（§10）。
 
 ## 5. 规格
 
@@ -294,6 +294,18 @@ stripImagesForTextModel 与 capHistoryImages 只处理请求副本。**尺寸面
 Google `convertMessages` 在保留文本和图像投影的同时，将 assistant `tool_calls` 转为 `functionCall`，将 tool 消息转为 `functionResponse`。工具结果不再经过普通文本 part；`functionResponse.response` 使用 `{ result: <工具文本> }`。结果名按三面依次取：消息 `name` ∥ 声明面 `tool_calls.id → 工具名` 表（同一份消息序里 assistant 声明过的 id 才是权威——旧会话与异 provider 历史的 id 不是 `<name>_<N>` 形）∥ 从调用 id 移除序号后缀。三面都取不到 ⇒ 该条结果退出本次请求副本并记 `google:unmatched-tool-result`，不整轮报错（`functionResponse.name` 是必填字段，Gemini 无法表达这条结果；丢掉一条结果 ∥ 整轮 400 失败，取前者）。连续同角色内容仍由同一出口合并。
 
 `parseGeminiStream` 把响应 part 的 `thoughtSignature` 保存到 `extra_content.google.thought_signature`；`convertMessages` 在对应调用 part 逐字回带。历史里的真签名不是随手就有的：换 provider 续跑、压缩截断、或整个会话由别的模型写成时，`functionCall` 手里没有签名——而 Gemini 3 起**当前回合内每一步的首个 `functionCall`**必须带签名，缺则 400 `Function call … is missing a thought_signature`。所以本步首个 `functionCall` 缺签名时发官方哨兵 `skip_thought_signature_validator`（文档原文：哨兵用于跳过校验；它不伪造推理），同一步后续并行调用按官方示例保持不带字段（并行调用本来就只有首个 part 带签名）。校验只覆盖当前回合，历史旧轮不校验——哨兵只补在需要它的那一处。
+
+**回合顺序**：Gemini 判的是回放出来的回合序列，不是工具声明也不是签名。上游一手：`google-gemini/gemini-cli` #11814 的现场是「when the sent conversation history starts with a function call」即以 400 拒；同仓 #26956 是「多个 function response 连着发、孤儿响应」。本仓 2026-12-08 实测（10 种历史形态跑真 `convertMessages`）5 条违规：首条即 `model(functionCall)`、首条即 `functionResponse`、调用 1 响应 2、调用 1 响应 0、内置工具结果 `web_search_call_*` 无声明面。
+
+因此 `convertMessages` 的出口是一道修复（`repairTurnOrder`），产物即 wire 形。首条**无条件**是 `user` 回合——开头是任何形态的 model 回合都前插一条标签回合，判据与「有没有 `functionCall`」无关。
+
+含 `functionCall` 的 model 回合之后重建一个 `user` 回合：按调用序逐条取同名响应，缺的补一条占位 `functionResponse`，多余响应退出；无 owner 的 `functionResponse` 整条退出。前置 ∥ 补占位 ∥ 只重排 ∥ 丢弃四类改写都经 `google:turn-repair` 留痕。
+
+两条标签文本按位置分：首条用 `[conversation continued from the history below]`（与 `anthropic.mjs` 的 `CONTINUED_HISTORY_TEXT` 同义），会话中途补的那条用 `[continuing after omitted history]`——那里不是请求开头，文案不能说「本请求从中途开始」。
+
+为什么补而不整轮失败：与 `google:unmatched-tool-result` 同一条纪律（2026-12-01 现场：整轮 400 把会话卡死在重试提示上），且只改发送副本。为什么不去 `core.mjs` 给 Google 支补 `normalizeToolPairing`：那个函数答的是 OpenAI 语义的配对（tool 消息挪回 owner），答不了「首条必须是 user」，两套并存即判据增殖；§4.2 已把 Google 的配对定在 `convertMessages`。
+
+合法历史的内容逐条不变：正常往返（响应回合只含响应）的产物与原实现同形，既有会话零行为变化；把响应排到文本之前属重排，计 `reorderedResponses` 并留痕。
 
 ### 10.1 搜索接地（Google Search grounding）
 

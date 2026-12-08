@@ -49,6 +49,10 @@ Anthropic 等原生适配保持 tool_use/tool_result 配对，重开会话后能
 
 Google 原生回放将 assistant `tool_calls` 转为 model 角色的 `functionCall`，将 tool 消息转为 user 角色的 `functionResponse`；结果名按消息 `name`、声明面 id 表、调用 id 序号后缀三面依次恢复，三面都取不到时该条结果退出本次请求并留痕，不整轮失败。每个调用的 `extra_content.google.thought_signature` 回带为对应 part 的 `thoughtSignature`；本步首个 `functionCall` 无可回带的签名时用官方哨兵 `skip_thought_signature_validator` 保请求合法（换 provider 续跑与会话截断后的历史靠这一手继续可用），连续同角色内容沿用既有合并规则。
 
+回放产物必须是一个合法的 Gemini 回合序列：第一条非 system 内容是 user 回合；每个含 `functionCall` 的 model 回合紧跟着一个带对应 `functionResponse` 的 user 回合，调用与响应按序一一对应。
+
+历史本身可能不满足它——历史以一次 function call 开头、工具结果在队头失去 owner、同一调用带重复结果、工具执行期中断留下无结果的调用、内置工具结果没有声明面。这类缺口在发送副本上修好并留痕，不整轮失败；人读历史不改。
+
 Google 原生发送面的工具参数声明按该渠道可接受的字段投影：JSON Schema 的扩展关键字（如 `additionalProperties`、`$ref`、`$schema`）、数组形 `type` 与布尔属性 schema 不得原样发出。工具声明来自本机工具与外部 MCP 服务器，其 schema 形态差异不能让整轮请求被 400 拒绝。
 
 Google 渠道可按渠道开启搜索接地（`providers[].grounding`）：开启后模型可在回答前自行发起 Google 搜索，响应带回查询、来源与支持段落；未开启时不发内置搜索工具，也不产生搜索费用。开关按渠道存、缺省关闭，三端设置界面同键同判据，只有 Google 格式渠道提供该控件。接地元数据缺席为 null——没有搜索就不出伪来源。

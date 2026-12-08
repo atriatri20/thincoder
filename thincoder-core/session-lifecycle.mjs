@@ -266,13 +266,26 @@ export function applySession(agent, data, opts = {}) {
     // 三端共用本施加面）：`"off"` 记号 ⇒ 该模型有 off 路径才设关思考形（effort 族该形为 `null`
     // ⇒ 另置 `reasoningEffort: "none"`——§16.4 载荷门，单源 = `think-off.mjs`）；枚举字面 ⇒ 直置；
     // `null` / 缺键 / 表外串 ⇒ 不动（边界表第 1–3 行：老槽零行为变更，表外不静默改写）。
-    if (data.effort != null) {
+    // 键在即施加（2026-12-08 · 台账 #184）：原判 `data.effort != null` 把「显式选中性档（＝开）」与
+    // 「老槽无此键」并成一件事——前者本该清掉上一个会话／模型残留的关思考形，却什么都不做，
+    // 于是「先选关闭、再选开」的用户仍被残留关着。键缺失仍不动（老槽零回归）。
+    if (Object.hasOwn(data, "effort")) {
       // 非串 model（外端脏载 / 手工档）按未登记归一——本块不因类型脏载抛（同 `resolveEffortPatch` 口径）
       const spec = specForModel(typeof agent.provider.model === "string" ? agent.provider.model : "")
       // 2026-12-03 批（台账 #133）：槽的 effort 恢复写**设置层会话视图**（`agent.modelParams`）——
       // 不再是 `agent.provider` 上的字段（用户裁定「不应该有任何 provider 级别的模型参数」）。
-      agent.modelParams ??= {}
-      if (data.effort === "off") {
+      // 先断开与 `config.modelParams` 的别名（`createAgent` 已拷贝；其它裸建面/端壳仍可能共享）。
+      // 本支会删旧档位与关形，不能就地删到配置层对象上（#184 评审）。
+      agent.modelParams = { ...(agent.modelParams ?? {}) }
+      if (data.effort == null) {
+        // 显式「未设」＝ 用户选了中性档（交给服务端默认）——必须清掉残留的关形与旧档位，
+        // 否则上个会话的 `thinking:null`／旧 `reasoningEffort` 会跟着过来继续关（#184）。
+        // 只清**关形**：别的 thinking 形由别的写面（如 `/think on`）设，不在本支处置范围。
+        delete agent.modelParams.reasoningEffort
+        if (agent.modelParams.thinking === null || agent.modelParams.thinking?.type === "disabled") {
+          delete agent.modelParams.thinking
+        }
+      } else if (data.effort === "off") {
         if (thinkOffPath(spec)) {
           const shape = thinkOffShape(spec)
           agent.modelParams.thinking = shape

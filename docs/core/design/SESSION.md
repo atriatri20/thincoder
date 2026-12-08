@@ -137,7 +137,7 @@ session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS
 
 isRealUserMsg 统一标题源。generateTitle 统一请求，ensureSessionTitle 在回合尾保存前调用，失败下回合可重试。
 
-setSlotPrefs 写 provider/model/effort；resolveEffortPatch 按模型枚举归一。applySession 在模型恢复后施加 effort。保存必须携带 effort，避免整对象抹除。
+setSlotPrefs 写 provider/model/effort；resolveEffortPatch 按模型枚举归一。applySession 在模型恢复后施加 effort：键缺失不动；键在且值为 null 时清掉会话视图里的关形与旧档位（显式中性档），但先拷贝 `agent.modelParams`，不得就地删改 `config.modelParams`。保存必须携带 effort，避免整对象抹除。
 
 mode 是会话级 tiny/normal/engineering 权威值。恢复会话时从会话历史取：优先槽内合法 mode（旧字面 minimal 归一为 tiny，见 CONFIG §5.4），旧槽没有 mode 键才读槽里的 engineering 布尔迁移值。启动时没有可恢复的会话（无槽）⇒ normal；配置 agent.mode 不作为新会话起点。`/new` 从当前会话的槽取模式，不取配置默认。模式命令或宿主控件更新当前 agent 与槽；取得后同步派生 config.agent.engineering，下一轮 prepareRun 使用同一 mode。
 

@@ -27,12 +27,16 @@ async function fakeGemini() {
     let raw = ""
     req.on("data", (chunk) => { raw += chunk })
     req.on("end", () => {
-      // 启动期的模型目录刷新走 `GET {baseURL}/models`（无 body，见 `provider/list-models.mjs` 的 google 行）。
-      // 夹具原先只认 POST，遇到这次合法的 GET 就在 `JSON.parse("")` 上崩；它不是被测对象，回一份空列表即可。
+      // 启动期的模型目录刷新走 `GET {baseURL}/models?key=…&pageSize=1000`（见 `provider/list-models.mjs` 的
+      // `listGoogle`：读 `models[]`、每项剥 `models/` 前缀）。夹具原先只认 POST，遇到这次合法的 GET 就在
+      // `JSON.parse("")` 上崩——它不是被测对象。
+      // 回一份**含本夹具自己声明的那个模型**（`gemini-fake-1`）的清单：回空列表等于「配置声明了它、清单里
+      // 却没有」，自相矛盾，也会让「模型不在清单里」的分支被无意覆盖。
       // 这条 GET 不入 `requests`——下方 `requests.length === 1` 判的是「第一轮对话请求」。
-      if (req.method !== "POST" || raw.trim() === "") {
+      // 条件**不放宽到空 body 的 POST**：那种请求是异常，要让它继续走到 `JSON.parse` 上炸出来。
+      if (req.method !== "POST") {
         res.writeHead(200, { "Content-Type": "application/json" })
-        res.end(JSON.stringify({ models: [] }))
+        res.end(JSON.stringify({ models: [{ name: "models/gemini-fake-1", displayName: "Fake Gemini" }] }))
         return
       }
       const body = JSON.parse(raw)

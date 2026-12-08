@@ -18,7 +18,7 @@
 }
 
 .message {
-  margin-top: 14px;
+  margin-top: 16px;
   max-width: 90%;
 }
 
@@ -28,9 +28,10 @@
 }
 
 .message.user .bubble {
-  background: transparent;
-  border-radius: 0;
-  padding: 0;
+  background: var(--msg-user-bg);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
   white-space: pre-wrap;
   line-height: 1.55;
   word-break: break-word;
@@ -42,9 +43,10 @@
 }
 
 .message.assistant .bubble {
-  background: transparent;
-  border-radius: 0;
-  padding: 8px 0;
+  background: var(--msg-assistant-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
 }
 
 .bubble {
@@ -80,7 +82,7 @@
 .content .code-block {
   margin: 8px 0;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   background: var(--vscode-textCodeBlock-background, var(--overlay));
   border: 1px solid var(--border);
@@ -192,12 +194,12 @@
 /* ─── Tool Calls ────────────────────────────── */
 
 .tool-call {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   font-size: 12px;
-  background: var(--tool-bg);
+  background: var(--surface-2);
   max-width: 100%;
 }
 
@@ -290,9 +292,9 @@
 /* ─── Reasoning (thinking) block ─────────────── */
 
 .reasoning-block {
-  margin: 4px 0;
+  margin: 8px 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   font-size: 12px;
   background: var(--tool-bg);
@@ -311,9 +313,9 @@
 /* ─── Advisor review block (in-conversation, reasoning-style) ── */
 
 .advisor-block {
-  margin: 4px 0;
+  margin: 8px 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow: hidden;
   font-size: 12px;
   background: var(--tool-bg);
@@ -451,20 +453,20 @@
 
 .welcome {
   text-align: center;
-  padding: 60px 20px 30px;
+  padding: 72px 20px 36px;
   color: var(--fg);
-  opacity: 0.45;
+  opacity: 0.8;
 }
 
 .welcome h2 {
-  font-size: 15px;
+  font-size: 22px;
   margin-bottom: 8px;
   opacity: 0.75;
   font-weight: 600;
 }
 
 .welcome p {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
   max-width: 280px;
   margin: 0 auto;

@@ -271,7 +271,8 @@ export function resolveEffortPatch(level, model) {
  * 发生）；槽不可读 ⇒ `false`。`provider` / `model` 键入参映射既有槽字段 `activeProvider` /
  * `activeModel`（不新增字段；`null` = 缺键语义——`provider` / `model` 无「未设」态）；`effort` 经
  * `resolveEffortPatch` 归一（`model` 取 `patch.model ?? 槽现值 activeModel`），归一 `null` = 未设
- * （回落配置面 / 渠道默认）——**值置 `null` 不删键**（与 `newSlotData` 规范结构同源）。
+ * （会话恢复时清掉会话视图的旧关形/旧档位，服务端默认生效；不回写 `config.modelParams`）——
+ * **值置 `null` 不删键**（与 `newSlotData` 规范结构同源）。
  * 只写盘：不碰当前内存态（施加面唯一 = `applySession`——§6.21 判据句 4 / 边界表「写非活动槽」行）。
  *
  * **值域面（#441② 明文——核侧有意不校）**：本出口只校**键闭集**，**不校值域**——`provider` /

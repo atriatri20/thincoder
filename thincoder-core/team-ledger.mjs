@@ -2,14 +2,19 @@
  * team-ledger.mjs — 团队台账核工具 `team_ledger`（端侧面单源；`docs/core/design/TEAM-LEDGER.md` §2——三端同 import，
  * 2026-10-13 team-ledger 批）。
  *
- * 面：① 工具声明（五 action——depth-0 全量 ∥ 子代理只读变体；两变体同名单对象、schema 窄化；写三 action 于
- * 只读变体 schema 级不可达——D-TL5）；② 仓标记派生（会话项目根 ⇒ `git rev-parse --show-toplevel` ⇒
+ * 面：① 工具声明（六 action——depth-0 全量 ∥ 子代理只读变体；两变体同名单对象、schema 窄化；写三 action 与
+ * `sync` 于只读变体 schema 级不可达——D-TL5）；② 仓标记派生（会话项目根 ⇒ `git rev-parse --show-toplevel` ⇒
  * `git config --get remote.origin.url` ⇒ **原文**上送 ⇒ 服务端归一——KD-SV-144/D-TL3；端侧零归一实现）；
  * ③ 登录态门（`teamStatus().loggedIn` 判据单源——D-TL4；未登录 ⇒ 明示 + **零网络调用**）；④ 传输（直接
  * `fetch` + Bearer `team.token` + 超时——沿 `team.mjs` 现形；零第三方 ∥ 零持久化 ∥ 零缓存回读——需求 ③④）。
  *
+ * **`sync` action（2026-12-08 用户裁定——两账同步）**：登录后把本机账当前项目的行**上送**团队账
+ * （本机账为源、团队账为同步目标）。`uid` = 两账行关联键（同形 UUIDv7）；团队账无此 uid ⇒ create，
+ * 有 ⇒ update。为此**本档新增对上一条对本机台账链的动态 import**（`ledger.mjs` / `ledger-read.mjs`）——
+ * 该 import 只经 `runSync`（同步动作）抵达，`query`/`count`/写三动作的路径零跨账代码。KD-SV-145 的口径
+ * 收窄为「日常两账操作零跨账代码路径；同步是唯一显式的跨账动作」。
+ *
  * 接线（`agent/family-tools.mjs` 动态 import——沿 `ledgerTool`/`ledgerReadTool` 同位；`W8 契约②` 同律）。
- * 零 import 本机台账模块（KD-SV-145/D-TL2——上送 = 本工具 + 本机 ledger 两步显式动作，零跨账代码路径）。
  */
 import { execFileSync } from "node:child_process"
 import { loadConfig } from "./config.mjs"
@@ -20,7 +25,7 @@ import { DESC } from "./tools/shared.mjs"
 const TEAM_FETCH_TIMEOUT_MS = 15_000
 
 /** action 枚举（全量 / 只读两变体；顺序 = 文档与按钮序）。 */
-const FULL_ACTIONS = ["query", "count", "add", "update", "close"]
+const FULL_ACTIONS = ["query", "count", "add", "update", "close", "sync"]
 const READ_ACTIONS = ["query", "count"]
 
 /** 六态（服务端 CHECK 同集——ledger/LEDGER.md §3）。 */
@@ -189,9 +194,16 @@ const ACTION_SPECS = {
     },
     additionalProperties: false,
   },
+  sync: {
+    type: "object",
+    properties: {
+      includeArchived: { type: "boolean", description: "Also push archived rows (已核销 · 已废弃). Default false ⇒ the four live states only." },
+    },
+    additionalProperties: false,
+  },
 }
 
-/** 并集 schema（`action` 枚举 + 五 action 参数并集；per-action 必填 / 收窄由运行时守卫裁）。 */
+/** 并集 schema（`action` 枚举 + 各 action 参数并集；per-action 必填 / 收窄由运行时守卫裁）。 */
 const UNION_PARAMETERS = {
   type: "object",
   required: ["action"],
@@ -203,6 +215,7 @@ const UNION_PARAMETERS = {
     title: { type: "string", description: "Title: required on add, changeable on update — trimmed non-empty and at most 200 characters." },
     detail: { type: "string", description: "Body: on add and update, optional, at most 4000 characters." },
     uid: { type: "string", description: "Row identity: required on update and close; the identity is a UUIDv7, globally unique across machines." },
+    includeArchived: { type: "boolean", description: "sync only: also push archived rows (已核销 · 已废弃). Default false ⇒ the four live states only." },
   },
   additionalProperties: false,
 }
@@ -220,7 +233,7 @@ function makeTeamLedgerTool(actions, { readonly = false, writeFace = false } = {
         action: {
           ...UNION_PARAMETERS.properties.action,
           enum: actions,
-          description: writeFace ? "Which operation to run. The three write actions are assembled for the main agent only." : "Which operation to run — read-only: `query` or `count`.",
+          description: writeFace ? "Which operation to run. The four write actions are assembled for the main agent only." : "Which operation to run — read-only: `query` or `count`.",
         },
       }
   return {
@@ -263,6 +276,10 @@ function makeTeamLedgerTool(actions, { readonly = false, writeFace = false } = {
           const payload = await request(server, token, "POST", `/api/client/ledger/${encodeURIComponent(String(rest.uid))}/close`, { status: rest.status })
           return JSON.stringify(payload, null, 2)
         }
+        case "sync": {
+          const result = await runSync(server, token, cwd, { includeArchived: rest.includeArchived === true })
+          return JSON.stringify(result, null, 2)
+        }
         default:
           // 不可达（入口枚举守门已先拒）——fail-loud 兜底（防未来变体增量 drift）
           throw new Error(`team_ledger：action 非法：${argPreview(action)}（取值 ∈ ${enumText(actions)}）`)
@@ -279,6 +296,73 @@ function queryOf(rest, cwd) {
   if (rest.owner != null) params.set("owner", rest.owner)
   const text = params.toString()
   return text === "" ? "" : `?${text}`
+}
+
+// ── 同步（2026-12-08 用户裁定——两账同步；TEAM-LEDGER.md §4）────────────────────
+
+/** 本机账读取（**唯一**跨账 import 面：动态 import 本机台账链——`ledger.mjs` 静态达 `node:sqlite`，
+ *  `W8 契约②` 同律要求消费侧动态 import）。出 = 当前项目根的行集（核 `ledgerQuery` 逐行形）；
+ *  库不在 ∥ 无根 ⇒ 空集（「本机没账」与「零行」同判——同步面不抛）。 */
+async function readLocalRows(cwd, boundary, includeArchived) {
+  const { ledgerQuery } = await import("./ledger.mjs")
+  const status = includeArchived === true ? null : ["待讨论", "待设计", "在途", "待核销"]
+  return ledgerQuery({ cwd, boundary, status })
+}
+
+/** 单行上送：**本机账为源**——团队账行是本机账行的投影，两账以 `uid` 关联（同形 UUIDv7）。
+ *  携本机 `uid` 上送（服务端 `createItem` 接受客户端 `uid`——团队账主键 = 本机 uid，这正是行身份同形的用途）；
+ *  服务端按 uid 走既有行的状态机（终态门 + 迁移表）——非法迁移 ⇒ 该行抛，由 `runSync` 收为 `failed`，其余行照推。
+ *  字段映射：本机 `title`→团队 `title`、本机 `status`→团队 `status`、本机 `uid`→团队 `uid`、
+ *  本机 `evidence`→团队 `detail`（见 `docs/core/design/TEAM-LEDGER.md` §1）。
+ *  **`owner` 不上送**：本机 `executor`（会话/执行者）与团队 `owner`（统一用户名键）语义不同，不投影；
+ *  服务端既有行对省略的 `owner` 保留行现值、新建行取缺省（同步执行者）——故本档一律不传 `owner`。 */
+async function pushRow(server, token, repo, row) {
+  const uid = row.uid
+  if (typeof uid !== "string" || uid.trim() === "") {
+    // 老库写面未开过的行 uid 可为 NULL（读面零回填——`ledger-db.mjs` `openReadOnly`）；同步按 uid 关联，缺则拒。
+    return { uid: null, action: "failed", why: "本机行缺 uid（老库未经写面开库回填）——先对本机台账做一次写操作令其回填，再同步" }
+  }
+  const title = String(row.title ?? "").trim()
+  if (title === "") return { uid, action: "failed", why: "本机行标题为空——团队账标题必填" }
+  let payload
+  try {
+    payload = await request(server, token, "POST", "/api/client/ledger", {
+      uid,
+      repo,
+      title,
+      detail: row.evidence ?? null,
+      status: row.status,
+    })
+  } catch (e) {
+    // 长度类失败（本机 evidence 无写上限、团队 detail ≤4000）就地点名原因，不埋进通用 400。
+    const why = String(e?.message ?? e)
+    if (row.evidence != null && String(row.evidence).length > DETAIL_MAX_HINT) {
+      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）` }
+    }
+    return { uid, action: "failed", why }
+  }
+  return { uid, action: payload?.created === true ? "created" : "updated", serverUid: payload?.item?.uid ?? uid }
+}
+
+/** 团队账 `detail` 上限（只用于回执点名超长原因——服务端 `DETAIL_MAX` 是判据本体，此处仅提示）。 */
+const DETAIL_MAX_HINT = 4000
+
+/** 同步动作本体（`sync`）：读本机账当前项目行 → 逐行上送（服务端按 uid upsert）。 */
+async function runSync(server, token, cwd, { includeArchived = false } = {}) {
+  const repo = deriveRepoOrFail(cwd)
+  const rows = await readLocalRows(cwd, cwd, includeArchived)
+  const pushed = []
+  for (const row of rows) {
+    try {
+      pushed.push(await pushRow(server, token, repo, row))
+    } catch (e) {
+      pushed.push({ uid: row.uid, action: "failed", why: String(e?.message ?? e) })
+    }
+  }
+  const created = pushed.filter((p) => p.action === "created").length
+  const updated = pushed.filter((p) => p.action === "updated").length
+  const failed = pushed.filter((p) => p.action === "failed").length
+  return { repo, total: pushed.length, created, updated, failed, rows: pushed }
 }
 
 /** 统一入口两变体（同名 `team_ledger`——depth-0 装配全量 ∥ depth>0 各角色段装配只读）。 */

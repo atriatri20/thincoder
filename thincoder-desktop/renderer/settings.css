@@ -28,7 +28,7 @@
 /* 内容列：顶节点居中成可读列宽（容器自身满窗 —— 覆盖面不透底）。 */
 [data-slot="settings"] > * {
   width: 100%;
-  max-width: 48rem;
+  max-width: 56rem;
   margin: 0 auto;
 }
 /* 整层退场：两退场都清容器（`:empty`）+ 关态属性残留兜底（`[data-state="closed"]`）。 */
@@ -48,8 +48,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid transparent;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
   /* 头行粘顶（#1030 · 用户 2026-10-07：「上滚一下以后连关闭按钮都找不到」）：页／向导同容器滚
      （`[data-slot="settings"]` overflow:auto）⇒ 头行钉住；不透明底 = 页底同色防透底。弹窗面
      （`.settings-modal .settings-head`）已持同径专指规则（底 `--bg-raised`，专指度更高、不受本处影响）。 */
@@ -62,7 +62,7 @@
 .wizard-title {
   margin: 0;
   font-size: var(--fs);
-  font-weight: 400; /* 排版统一（D29）：`h2` 承 UA 粗体 ⇒ 显式归零（自有文字零粗体 — 颜色通道强调）。 */
+  font-weight: 650;
 }
 .settings-lang { margin-left: auto; }
 .wizard-dismiss { margin-left: auto; }
@@ -148,7 +148,8 @@
   margin: 0;
   color: var(--fg-muted);
   font-size: var(--fs);
-  font-weight: 400; /* 排版统一（D29）：`h3` 承 UA 粗体 ⇒ 显式归零（同族 = 标题行上一条注）。 */
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .settings-section-body {
@@ -165,9 +166,10 @@
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
+  background: var(--surface-1);
 }
 .settings-row[data-active],
 .settings-row[data-current] { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
@@ -186,7 +188,19 @@
   color: var(--fg-muted);
 }
 .settings-row [data-unavailable-reason] { color: var(--accent); white-space: normal; }
-.settings-row-action { margin-left: auto; font: inherit; } /* 排版统一（D29）：行内动作钮（真机扫描所得——原承 UA 控件字体 13.3px ∥ Arial）⇒ 归基线。 */
+.settings-row-action {
+  margin-left: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.settings-row-action:hover { border-color: var(--accent); background: var(--accent-soft); }
+.settings-row-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .settings-row-action ~ .settings-row-action { margin-left: 0; } /* D37 四则②：动作簇 = 行尾单簇（簇内续钮零化——修多钮各自 auto 散开）。 */
 /* MCP 展开面（D37 项 3）：工具行竖排三段 + 展开面缩进 24px（VSC `.mcp-tool-row` 同形）。 */
 .settings-mcp-detail { padding-left: 24px; }
@@ -214,9 +228,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--bg-raised);
+  background: var(--surface-2);
 }
 .settings-field-row {
   display: flex;
@@ -231,10 +245,11 @@
 .settings-field {
   padding: 4px 6px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
   color: var(--fg);
   font: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 input.settings-field:not([type="checkbox"]),
 textarea.settings-field {
@@ -310,7 +325,9 @@ input.settings-field[type="checkbox"]:checked::after { left: 16px; }
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: 0 4px 14px light-dark(rgba(28,39,64,0.04), rgba(0,0,0,0.12));
 }
 .wizard-route-title { margin: 0; font-size: var(--fs); font-weight: 400; } /* 排版统一（D29）：`h3` 承 UA 粗体 ⇒ 显式归零。 */
 .wizard-route-desc { margin: 0; color: var(--fg-muted); }
@@ -333,8 +350,8 @@ input.settings-field[type="checkbox"]:checked::after { left: 16px; }
   max-width: min(22rem, calc(100vw - 2 * var(--gap)));
   padding: 10px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
+  border-radius: 12px;
+  background: var(--surface-1);
   box-shadow: var(--shadow);
   color: var(--fg);
   font: var(--fs)/var(--lh) var(--font);

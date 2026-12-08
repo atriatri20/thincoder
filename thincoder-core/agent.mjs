@@ -64,11 +64,12 @@ export function createAgent({
   return {
     provider, tools, config, cwd, memory, _role: role,
     // 会话视图：模型语义参数（temperature ∥ thinking ∥ reasoningEffort）——**设置层** `config.modelParams`
-    // 的同一份引用（与 `agent.provider` 同层，2026-12-03 批、台账 #133）。
+    // 的初始拷贝（与 `agent.provider` 同层，2026-12-03 批、台账 #133）。不共享对象引用：会话槽恢复会
+    // 清掉上一个会话的关形/旧档位，若就地改同一个对象，会把配置层的用户值一并删掉（#184 评审）。
     // 模型参数不再是 provider 条目属性（用户裁定「不应该有任何 provider 级别的模型参数」）：
     // 每调用由调用方经 `chat(provider, { modelParams })` 下发；此处只是会话默认值的支点。
     // 缺 `config`（用例/子代理的裸建面）⇒ 空对象（三键都不设，不发任何字段）。
-    modelParams: (config && typeof config === "object" ? config.modelParams : null) ?? {},
+    modelParams: { ...((config && typeof config === "object" && config.modelParams && typeof config.modelParams === "object" && !Array.isArray(config.modelParams)) ? config.modelParams : {}) },
     overlay, tasks, history,
     planMode, autoApprove, goal,
     _mutatedThisRun: false, _verifiedThisRun: false, _verifyPassed: undefined, _calledAdvisorThisRun: false,

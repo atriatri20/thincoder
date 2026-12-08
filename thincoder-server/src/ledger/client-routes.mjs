@@ -30,13 +30,14 @@ export function registerClientLedgerRoutes(routes, { db } = {}) {
     sendJson(res, 200, { items, total })
   })
 
-  // 新建（`repo` = 端侧 origin 原文——服务端归一；三态：仓不存 ⇒ 400 人话 ∥ 存而无 `can.view` ⇒ 404 不辨 ∥ 可见无 `can.write` ⇒ 403——沿 `routes.mjs` 口径）
+  // 新建（`repo` = 端侧 origin 原文——服务端归一；端侧面可携 `uid`/`status` 作同步上送，缺省为控制台口径（自铸 uid / 待讨论）；
+  // 三态：仓不存 ⇒ 400 人话 ∥ 存而无 `can.view` ⇒ 404 不辨 ∥ 可见无 `can.write` ⇒ 403——沿 `routes.mjs` 口径）
   routes.add("POST", "/api/client/ledger", async (req, res) => {
     const { member } = requireApiKey(db, req)
     const body = await readJsonBody(req)
-    const row = createItem(db, { member, input: body })
+    const { row, created } = createItem(db, { member, input: body })
     recordLedgerEvent(db, { member, kind: "create", uid: row.uid, repo: row.repo, surface: "client" })
-    sendJson(res, 200, { item: itemViewOf(db, member, row) })
+    sendJson(res, 200, { item: itemViewOf(db, member, row), created })
   })
 
   // 编辑（title ∥ detail ∥ owner ∥ status——迁移表合法后继；仓不可改；归档行 ⇒ 400）

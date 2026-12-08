@@ -125,6 +125,7 @@
 | `composer/atmenu.mjs` `createAtMenu({post,inputEl}={})` | 出站函数、输入元素 | `{el,applyWords,showAtDropdown,closeAtDropdown,isOpen,handleAtInput}`；请求 `{query,cwd:"",seq}`，防抖 150ms。 |
 | `composer/controls.mjs` `createControlsRow({post,state,hooks,inputRow,inputEl}={})` | 出站、flags 读面、hooks、宿主元素 | `{el,modelBtn,reasoningBtn,modeBtn,applyWords,applyModeButtons,applyAutoApprove,applyAgentSettings,applyPlanMode,syncModeState,toggleAuto,togglePlan,toggleEng,setMode}`；AUTO 开启有确认，MODE 固定 tiny/normal/engineering，只有 engineering 时 PLAN 拒绝。 |
 | `composer/model-menu.mjs` `effortSelection(levels,current,registeredDefault)` | 档位枚举、已存值、注册默认 | 已存有效值 > 有效默认值 > `null`；`current="none"` 且枚举无 none 时直接为 null。 |
+| 同档 `reasoningActive(level)` | 当前档位字面 | 只有真实档位（非 `"none"`、非 `""`）返回 true；下拉点击、换模型与候选重推三处共用，避免同一选中态在三条路径上显示不一致。 |
 | 同档 `openModelMenu({anchorEl,models,value,onPick,footer=[],up=false})` | 锚、候选、现值、拾取与页脚回调 | 无返回值；`onPick({provider,model,row})`。null/非数组为 loading，空数组为 empty；provider 行只开合，模型条目 click 才拾取。 |
 | 同档 `closeModelMenu()` | — | 无返回值；摘 overlay 并移除监听，幂等。 |
 | 同档 `createModelMenu(deps)` | `{post,state,hooks,modelBtn,reasoningBtn,controlsRow,blocked?}` | `{open,applyWords,close,closeReasoning,applyModels,models,selection,modelDropdown,reasoningDropdown}`；blocked 或 rollback 时禁止自动写回。`open(anchorEl?,onPicked?)` 两参可选（缺 ⇒ 锚回退模型钮、拾取后零回调）。 |
@@ -136,6 +137,10 @@
 | 同档 `formatHelp(commands,t)` | 命令表、词函数 | `{kind:"label"|"group"|"cmd",text}[]`；组序 Agent/Session/Project/System，无组条目不显示。 |
 | `flow/queued-mark.mjs` `QUEUED_MAX_ITEMS` | — | 8。 |
 | 同档 `paintLabel(el)` / `markPending(el)` / `clearPending(el)` | 用户消息元素 | 无返回值；分别重建普通标签、标记 pending、清除并重建普通标签。 |
+
+**推理下拉的档位与中性档**：档位集来自端侧推来的 `model.reasoning`（桌面 = `renderer/model-rows.mjs` 的 `modelRowOf` 投影）。其中中性档 `""` 表示「未设 effort ＝ 服务端默认」，**不是「关闭」**——它只在模型「可关但除关闭外无档」时被补进值域（`qwen4-35b-a3b` 这类有 off 路径、无档位枚举的行），标签取 `reasoning.enabled`（「推理」），不能走 `reasoningLabel("")`——那会落到 `reasoning.none`（「关闭」）与 `"none"` 撞车。
+
+按钮文案按 `levels.includes("")` 分支：含中性档时按钮显「推理」（写后回读恒等：写入侧归 `null`，读回经端映射仍是 `""`）；不含时维持既有 `"—"` 中性显示。三处 active 判据共用 `reasoningActive(level)`：只有真实档位（非 `"none"`、非 `""`）置 active；中性档是「未设＝服务端默认」，不冒充已选档位。
 
 ### 4.2 附件公开面与预算
 

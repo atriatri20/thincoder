@@ -10,12 +10,18 @@
 @import url("../node_modules/@thincoder/render-core/composer/model-menu.css");
 @import url("../node_modules/@thincoder/render-core/search.css");
 
+/* 端侧覆盖必须住在 @import 之后：共享 composer.css 也声明 #toolbar；本档是最终级联面。 */
+#toolbar {
+  padding: 12px 16px 14px;
+  background: var(--surface-1);
+}
+
 /* ─── Status Line ─────────────────────────────── */
 
 #status-line {
   display: flex;
-  gap: 12px;
-  padding: 2px 14px 4px;
+  gap: 10px;
+  padding: 4px 16px 8px;
   font-size: 11px;
   color: var(--vscode-descriptionForeground, #888);
   font-family: var(--vscode-editor-font-family, monospace);
@@ -30,12 +36,13 @@
 
 #panels {
   border-top: 1px solid var(--border);
+  background: var(--surface-1);
 }
 
 #panels:empty { display: none; }
 
 #goal-panel, #task-panel {
-  padding: 4px 14px 6px;
+  padding: 6px 16px 8px;
   font-size: 12px;
   max-height: 200px;
   overflow-y: auto;

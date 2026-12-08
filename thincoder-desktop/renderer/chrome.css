@@ -5,14 +5,15 @@
 
 /* 两列栅格 + 窗口级状态栏底行：中（会话面板）· 右（活动池）——中列 `minmax(0, 1fr)` 防内容撑破栅格；
    第二行 = 状态栏底行（`auto` 高、跨两列——需求 §3.1 图：状态栏在两列框外）。 */
-/* 扁平化（2026-09-30）：块内相连 ∥ 去圆角 ∥ 去分割线。 */
+/* 现代表面：保留栅格与状态行结构，用令牌给主区、活动池和状态栏分层。 */
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(15rem, var(--pool-w), max(36rem, 100vw - 30rem));
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 0;
+  gap: 12px;
   height: 100%;
-  padding: 0;
+  padding: 12px;
+  background: var(--bg);
 }
 
 /* 容器三卡（D24 静息描边归零 · 保位：`border-color: transparent` —— 1px 占位留 ⇒ 零几何位移）——层次 = `--bg-raised` 底 + `--gap` 间距。 */
@@ -21,9 +22,10 @@
 .status {
   min-height: 0;
   overflow: hidden;
-  background: var(--bg-raised);
-  border: 1px solid transparent;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
   border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 
 .pool,
@@ -49,21 +51,24 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--gap);
+  padding: 18px 22px;
 }
 
 /* 对话流上距 = 14px（R12 收口修复轮 —— 首块上距 VSC 逐值：`#messages { padding: 0 12px 12px }`（`#messages`）
    + 首块 `.message { margin-top: 14px }`（`.message`）；桌面首块无块距（`.block + .block` 只管相邻块）
    ⇒ 上距由骨架承担；左右 ∕ 下沿用 `--gap`（12px —— 与 VSC 左右 ∕ 下 12px 同值）。 */
 .flow {
-  padding-top: 14px;
+  padding-top: 18px;
 }
 
 .status {
   grid-column: 1 / -1;
-  min-height: 32px;
-  padding: 6px 12px;
+  min-height: 34px;
+  padding: 6px 14px;
   color: var(--fg-muted);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 
 /* ─── 会话控制条（面板内顶部 —— VSC `#session-bar` 三件对位：项目钮 ∕ 下拉选择器 ∕ 新建钮；会话模型轮 R13：
@@ -72,9 +77,9 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-bottom: 1px solid transparent;
+  min-height: 56px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
 }
 /* 项目钮（📁 当前项目 —— 桌面单活动项目 ⇒ **恒在场**〔适配 a〕；字形住本档 `content`，视图档零字形字面）。 */
 .session-project {
@@ -82,9 +87,9 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   max-width: 200px;
   height: 28px;
   padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--fg);
   font: inherit;
   font-size: var(--fs);
@@ -92,7 +97,8 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.8;
+  opacity: 0.9;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 .session-project::before {
   content: "📁 ";
@@ -112,7 +118,7 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   user-select: none;
 }
@@ -127,7 +133,7 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   flex: 1;
   min-width: 0;
   font-size: var(--fs);
-  font-weight: 400;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -148,13 +154,13 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
-  background: transparent;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--fg);
   font: inherit;
   font-size: var(--fs);
   line-height: var(--lh);
-  opacity: 0.6;
+  opacity: 0.85;
 }
 .session-new::before {
   content: "+";
@@ -183,8 +189,8 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
   max-width: calc(100vw - 2 * var(--gap));
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-raised);
+  border-radius: 12px;
+  background: var(--surface-1);
   box-shadow: var(--shadow);
 }
 .auto-confirm-text {
@@ -279,3 +285,18 @@ body.pool-resizing .pool-resizer::before { background: var(--accent); }
 /* #617-CJ：错误面非模态（顶部横幅 —— 载原因而不覆盖交互：带高自动 ∕ 点击穿透 ∕ z 序居设置面（z 10）之下 ⇒ 设置面可进可出）。
    `ok` ∕ `loading` 两态零改（基规则全窗不动）；本规则只作用于 `[data-state="error"]`（写者 = `app.mjs` `settleBoot` 单点）。 */
 .boot-gate[data-state="error"] { position: fixed; inset: 0 0 auto; z-index: 9; display: block; padding: 8px var(--gap); pointer-events: none; background: var(--bg-raised); border-bottom: 1px solid var(--line); }
+
+/* 窄窗仍是两列，但右栏不得吃掉主区：用户拖宽值在窄窗受视口比例上限约束。 */
+@media (max-width: 1100px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr) clamp(15rem, min(var(--pool-w), 38vw), 28rem);
+    gap: 8px;
+    padding: 8px;
+  }
+  .flow { padding: 14px 16px; }
+  .session-bar { padding: 10px 12px; }
+}
+@media (max-width: 640px) {
+  .app { grid-template-columns: minmax(0, 1fr) clamp(12rem, min(var(--pool-w), 36vw), 18rem); }
+  .session-project { max-width: 120px; }
+}

@@ -352,13 +352,13 @@ A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格�
 
 相邻 `user` 由两处已实现的合并接手：`thincoder-core/provider/anthropic.mjs` 的 R10（同处注释原文「R10：转换后相邻同 role 合并，块按原序拼接（user 侧 tool_result 仍恒在前）」）与 `thincoder-core/provider/google.mjs` 的「Gemini doesn't allow consecutive same-role messages; merge」。
 
-这里不新立守护，依据两条。其一，核内唯一声明首条须 user 的一路已经补了——`thincoder-core/provider/anthropic.mjs` 的 `convertMessages` 的 R11 在首条不是 user 时前插一条 `role: "user"` 占位消息。
+这里不新立守护，依据两条。其一，发送面已有两路首条守护：`thincoder-core/provider/anthropic.mjs` 的 `convertMessages` 的 R11 在首条不是 user 时前插一条 `role: "user"` 占位消息；`thincoder-core/provider/google.mjs` 的 `repairTurnOrder` 同样无条件补首条 user 回合（判据单源 = `docs/core/design/PROVIDER.md` §10）。
 
 占位正文取常量 `CONTINUED_HISTORY_TEXT`（`"[conversation continued from the history below]"`），同处注释原文「R11：首条须 user（精简历史可 assistant 开头）；全空输入不造占位消息（I1）」。
 
-其二，其余三路（openai 族 ∥ google ∥ responses）核内已查无首条处理：`thincoder-core/provider/normalize.mjs` 的四个导出——`capHistoryImages` ∥ `stripRejectedImages` ∥ `stripImagesForTextModel` ∥ `normalizeToolPairing`——没有一处读首条角色；`thincoder-core/provider/core.mjs` 的 `chatImpl` 在格式分派前后也没有首条判定，既无修补也无断言。
+其二，其余两路（openai 族 ∥ responses）核内仍无首条处理：`thincoder-core/provider/normalize.mjs` 的四个导出——`capHistoryImages` ∥ `stripRejectedImages` ∥ `stripImagesForTextModel` ∥ `normalizeToolPairing`——没有一处读首条角色；`thincoder-core/provider/core.mjs` 的 `chatImpl` 在格式分派前后也没有首条判定，既无修补也无断言。
 
-新立守护要有可复现场景——哪条数据 ∥ 哪行日志 ∥ 哪次用户报告让它撞过墙；核内没有这样一条记录。同一句注释也写着「精简历史可 assistant 开头」——这个输入形态不是本设计造出来的；服务端是否接受首条非 user，核内没有可读依据（unverified），这里不替它立断言。
+新立守护要有可复现场景——哪条数据 ∥ 哪行日志 ∥ 哪次用户报告让它撞过墙。Gemini 那一路有：2026-12-08 同事报告的 400（历史以一次 function call 开头）与 `google-gemini/gemini-cli` #11814 的同形现场，所以 google 补了（`PROVIDER.md` §10）。openai 族与 responses 核内没有这样一条记录——它们的服务端是否接受首条非 user，核内没有可读依据（unverified），这里不替它们立断言。
 
 `COMPACTION_SUMMARY_TOKEN_ESTIMATE`（`thincoder-core/token-window.mjs`）只量摘要正文一项：占位那一项没有别的读者，留着就是给一条不存在的消息留预算；压缩摘要不带固定前缀（§6.1），前缀那一项同样没有读者。
 
@@ -1310,7 +1310,7 @@ SUMMARIZE_PROMPT 保留当前任务、决策、文件、未决和约束，约束
 
 `thincoder-core/provider/core.mjs` 的 anthropic ∥ responses ∥ 默认（OpenAI 兼容）三条分支各调一次 `messages = normalizeToolPairing(messages)`。
 
-`google` 分支不调它，Gemini 上游对悬空 `functionCall` 是否拒收未验证。
+`google` 分支不调它：Gemini 的配对与回合顺序由 `convertMessages` 的 `repairTurnOrder` 一处收（`docs/core/design/PROVIDER.md` §10）；上游对悬空 `functionCall` 的拒收已不是未验证项——2026-12-08 现场读到的正是这条 400。
 
 依据 `thincoder-core/provider/normalize.mjs`「History itself is left untouched.」——它改的是发送前的消息副本，机读线一条不动。
 

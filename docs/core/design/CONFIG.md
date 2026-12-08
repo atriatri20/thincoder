@@ -224,7 +224,9 @@ VSC 的 `agent.config` 由 `agent-state.mjs` 的 `applySlotSessionState` 整建�
 
 `modelParams` 是三个键的对象：`temperature` / `thinking` / `reasoningEffort`。**它住设置层顶层**（`config.modelParams`），**不住渠道条目**。理由 = 同一条目下的模型各不相同，不存在统一的模型语义设置（2026-12-03 用户裁定）；旧位置 `providers[].temperature` ∥ `providers[].thinking` ∥ `providers[].reasoningEffort` 只停读：不归一、不剥键、不告警。
 
-三处的关系：盘上 `config.modelParams` → 会话视图 `agent.modelParams`（与 `agent.provider` 同层，`agent/setup.mjs` 在 `agent.provider = provider` 同点写入）→ 逐调用 `chat(provider, { modelParams })` 下发（`agent/chat-call.mjs`、`auto-think.mjs`、`planning-step.mjs`、`agent-tools/consult.mjs`、`advisor/run.mjs` 等）。**任何一次性 provider 克隆上都不再挂这三个键**。
+三处的关系：盘上 `config.modelParams` → 会话视图 `agent.modelParams`（与 `agent.provider` 同层，`agent/setup.mjs` 在 `agent.provider = provider` 同点写入）→ 逐调用 `chat(provider, { modelParams })` 下发。
+
+下发消费点包括 `agent/chat-call.mjs`、`auto-think.mjs`、`planning-step.mjs`、`agent-tools/consult.mjs`、`advisor/run.mjs`。会话视图从设置层拷贝，不与 `config.modelParams` 共享对象：槽恢复清理会话残留时不得删掉配置对象里的值。**任何一次性 provider 克隆上都不再挂这三个键**。
 
 值域逐模型取规格表：`temperature` 取 `tempRange`、`thinking` 取族别 off 形（单源 `think-off.mjs`）、`reasoningEffort` 取 `reasoningEffortEnum`；发送前核按模型核对，越界即钳或拒。这与退役的 `providers[].maxTokens`（逐档逐字取用、无任何交叉核对）是同一把尺子下的两种待遇：**按模型核过的留下，没核过的退役**。
 
