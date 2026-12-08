@@ -10,7 +10,7 @@
  * md5——要省的正是这一步，不回填等于没做。回填放在迁移段内（同 v18 的「结构变 + 回填同段」先例），
  * 整段在 `migrations.mjs` 的单事务里，中途抛错整段回滚。
  */
-import { contentHashOfTeamRow } from "../ledger/content-hash.mjs"
+import { contentHashOfTeamRow } from "../../ledger/content-hash.mjs"
 
 /** 增列 DDL（可空——SQLite 对已有表加可空列零重建）。 */
 export const DDL_V29 = `
