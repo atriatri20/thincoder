@@ -49,6 +49,9 @@
 6. 显式 `sync` 行为不变（永不查熔断表）。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -76,6 +79,19 @@ VERDICT: changes-required
 
 VERDICT: changes-required
 计数：🔴 1 · 🟡 1（must fix before approval） · 🔵 4
+
+### 轮次 3（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🟡 | New | `docs/batches/2026-12-08-sync-cooldown-probe.test.mjs`「短档位没有独立探活点」的 `让 60 秒过去（probeAt 与 until 一起过去）` 与 `_expireCooldownForTest` 实际的 `if (entry !== undefined) entry.until = Date.now() - 1` 不符；该用例断言时的态是「`until` 已过、`probeAt` 在未来」，而 `bumpCooldown` 的 `probeAt: Math.min(now + REPO_PROBE_INTERVAL_MS, until)` 保证 `probeAt ≤ until` |
+| 2 | 🔵 | New | 摆位缝可造生产不可达态：`auto._setCooldownForTest(REPO, Date.now() - 1, Date.now() + 300_000)`（`probeAt > until`）；设计 §5「冷却已到期时到期优先，不被探活时刻挡住」因此只能靠该态复现 |
+| 3 | 🔵 | New | `team-sync-auto.mjs` `autoSyncOnce` 的 `const probeMs = Math.min(REPO_PROBE_INTERVAL_MS, nextMs)` 重算 `bumpCooldown` 已用过的同一条关系（`probeAt: Math.min(now + REPO_PROBE_INTERVAL_MS, until)`），改一处则报时文案漂 |
+| 4 | 🔵 | New | `team-sync-auto.mjs` 头注 `最坏恢复时间从 30 分钟压到 5 分钟。` 未计对账周期粒度（`AUTO_SYNC_INTERVAL_MS` = 60s；探活只在轮次里判），实际最坏约 6 分钟 |
+| 5 | 🔵 | New | `team-sync-auto.mjs` 头注 `（5 分钟）**放行一次探活**` 未带 `TEAM-LEDGER.md` §1 `探活只对**冷却时长超过探活间隔**的档位有独立探活点` 的档位限定（非矛盾：短冷却在首个探活点前即到期） |
+
+VERDICT: pass
+计数：🔴 0 · 🟡 1（可选，不阻断） · 🔵 4
 
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
@@ -137,3 +153,31 @@ VERDICT: changes-required
 | `doc_check`（report 整档） | PASS |
 
 ## §6 验证与收口（父代理）
+
+**本批做了什么**
+
+熔断冷却期内加了**探活**通道：每 `5 分钟`放行一次真实尝试，成功即清表。恢复时间上限从 30 分钟降到约 6 分钟（一个探活间隔 + 一个对账周期）。短冷却档（`60s` / `120s` / `300s`）`probeAt === until`，到期即尝试，没有独立探活点。
+
+**改动清单**
+
+- `thincoder-core/team-sync-auto.mjs`：熔断条目加 `probeAt`；判据改名 `admitRepoAttempt`（返回「放行」，且首句声明它会推后 `probeAt`）；`bumpCooldown` 用 `min(now + 探活间隔, until)` 并返回 `probeMs`；报时文案改「最长 N 秒后恢复尝试（其间每 5 分钟探活一次）」；三个测试摆位守住 `probeAt <= until` 不变量。
+- `thincoder-core/team-ledger.mjs`：`runSync` 的熔断缝由 `shouldSkip`（true=跳过）改名 `admit`（false=跳过）。
+- `docs/core/design/TEAM-LEDGER.md`：§1 熔断条改「熔断 + 退避 + 探活」并写明生效档位；§5 验收改列表补探活五条。
+- `docs/batches/2026-12-08-sync-cooldown-probe.test.mjs`：新建，10 条用例。
+
+**读数**
+
+| 判据 | 读数 |
+|---|---|
+| 单元（本批） | **10/10** |
+| 回归（#192 / #193 / #196 / #197） | **47/47** |
+| `doc_check`（report 整档） | PASS |
+| 独立评审 | 首轮 changes-required（5 条全修）→ 次轮 changes-required（6 条全修）→ 三轮 **pass**（5 条全修） |
+
+**本批最要紧的一条**
+
+实施中我引入了**会让自动同步整体失效**的缺陷：判据改名后返回值语义从「跳过」翻成「放行」，而 `runSync` 仍按旧语义判，导致**无熔断的仓也被直接跳过**。是**本批测试**抓出来的（新用例「探活只放行一次」失败），不是我或评审看出来的。修完做了变更探测：删掉「推后 `probeAt`」那行，该用例确实变红。
+
+**没做**
+
+探活间隔不可配置（常量 5 分钟）；探活没有独立退避策略（沿用主退避表）。
