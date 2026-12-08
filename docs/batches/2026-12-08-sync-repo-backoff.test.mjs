@@ -1,0 +1,160 @@
+// 单元测试（跟批档走：docs/batches/；`node --test <本档>` 直达，不进集成收集面）。
+// 覆盖 #197 验收：仓级熔断 + 指数退避，且只作用于自动面（显式 sync 不被挡）。
+import { test, afterEach } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+const CORE = new URL("../../thincoder-core/", import.meta.url)
+const db = await import(new URL("ledger-db.mjs", CORE).href)
+const ledger = await import(new URL("ledger.mjs", CORE).href)
+const teamMod = await import(new URL("team-ledger.mjs", CORE).href)
+const auto = await import(new URL("team-sync-auto.mjs", CORE).href)
+const cfg = await import(new URL("config-io.mjs", CORE).href)
+
+const REPO = "https://gitee.com/shanghai-xinbo/backoff-demo.git"
+const REPO_RAW = REPO // 客户端上送的是 origin 原文
+
+db._setLedgerDirForTest(mkdtempSync(join(tmpdir(), "backoff-ledger-")))
+teamMod._setGitRunnerForTest((cwd, args) => (args[0] === "rev-parse" ? cwd : REPO))
+
+/** 已登录的临时配置（`teamStatus().loggedIn` ⇔ `team.token` 在场）。 */
+const cfgDir = mkdtempSync(join(tmpdir(), "backoff-cfg-"))
+const cfgPath = join(cfgDir, "config.json")
+writeFileSync(cfgPath, JSON.stringify({ team: { server: "http://team.test", token: "tok", member: { username: "u" } } }))
+cfg._setConfigPathForTest(cfgPath)
+
+function makeProject() {
+  const dir = mkdtempSync(join(tmpdir(), "backoff-proj-"))
+  writeFileSync(join(dir, "PROJECT-MANIFEST.json"), JSON.stringify({ version: 1, phase: "initial-dev", docRoot: {}, codePaths: [], index: {} }))
+  return dir
+}
+
+function seed(dir, n) {
+  for (let i = 0; i < n; i += 1) {
+    ledger.ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: `退避行 ${i}`, status: "待讨论" } })
+  }
+}
+
+/** 假服务器：`postError` 决定 POST 表现；`calls` 记录每个请求。 */
+function fakeServer({ postError = null } = {}) {
+  const calls = []
+  return {
+    calls,
+    fetch: async (url, init = {}) => {
+      calls.push({ method: init.method ?? "GET", path: String(url).replace("http://team.test", "") })
+      if ((init.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { "content-type": "application/json" } })
+      }
+      if (postError !== null) {
+        return new Response(JSON.stringify({ error: { type: "x", message: postError.message } }), { status: postError.status, headers: { "content-type": "application/json" } })
+      }
+      return new Response(JSON.stringify({ item: { uid: "u" }, created: true }), { status: 200, headers: { "content-type": "application/json" } })
+    },
+  }
+}
+
+const withFetch = async (impl, fn) => {
+  const saved = globalThis.fetch
+  globalThis.fetch = impl
+  try {
+    return await fn()
+  } finally {
+    globalThis.fetch = saved
+  }
+}
+
+afterEach(() => {
+  auto._resetAutoSyncForTest()
+})
+
+test("仓级拒绝一轮后记熔断；冷却期内下一轮零请求（连 GET 都不发）", async () => {
+  const dir = makeProject()
+  seed(dir, 3)
+  auto._setAutoSyncEnabledForTest(true)
+  const s = fakeServer({ postError: { status: 400, message: "该仓未登记——请先在控制台登记项目：gitee.com/shanghai-xinbo/backoff-demo" } })
+
+  const first = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(first.aborted?.fatal, false, "仓级中止且非 fatal")
+  const cd = auto._cooldownOfForTest(REPO_RAW)
+  assert.ok(cd !== null, "已记入熔断表")
+  assert.equal(cd.fails, 1, "首次失败计数 1")
+  assert.ok(cd.until > Date.now(), "冷却到未来某刻")
+
+  const before = s.calls.length
+  const second = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(second.skipped, "冷却中", "第二轮直接跳过")
+  assert.equal(s.calls.length, before, "冷却期内零请求")
+})
+
+test("退避翻档：连续失败按 60→120→300 递增，封顶 1800 秒", async () => {
+  const dir = makeProject()
+  seed(dir, 1)
+  auto._setAutoSyncEnabledForTest(true)
+  const s = fakeServer({ postError: { status: 403, message: "写团队账需项目读写权限（can.write）" } })
+
+  const seen = []
+  for (let i = 0; i < 7; i += 1) {
+    if (i > 0) auto._expireCooldownForTest(REPO_RAW) // 让冷却到期但**保留**失败计数
+    await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+    const cd = auto._cooldownOfForTest(REPO_RAW)
+    seen.push(Math.round((cd.until - Date.now()) / 1000))
+  }
+  const expected = [60, 120, 300, 600, 1800, 1800, 1800]
+  for (let i = 0; i < expected.length; i += 1) {
+    const got = seen[i]
+    assert.ok(Math.abs(got - expected[i]) <= 2, `第 ${i + 1} 次冷却应约 ${expected[i]} 秒，实际 ${got} 秒`)
+  }
+})
+
+test("成功一轮 ⇒ 熔断计数清零，回到正常周期", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setAutoSyncEnabledForTest(true)
+  const bad = fakeServer({ postError: { status: 400, message: "该仓未登记" } })
+  await withFetch(bad.fetch, () => auto.autoSyncOnce(dir))
+  assert.ok(auto._cooldownOfForTest(REPO_RAW) !== null, "先被熔断")
+
+  // 冷却过期后恢复：直接用测试摆位把 until 拨到过去，再换成功服务器
+  auto._setCooldownForTest(REPO_RAW, Date.now() - 1)
+  const good = fakeServer({})
+  const out = await withFetch(good.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(out.skipped, undefined, "不再被跳过")
+  assert.equal(out.aborted, null, "本轮无中止")
+  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "计数已清零")
+})
+
+test("显式 sync 不受熔断影响：冷却期内仍真的发请求", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setCooldownForTest(REPO_RAW, Date.now() + 60_000) // 摆在冷却中
+  const s = fakeServer({})
+  const out = await withFetch(s.fetch, () => teamMod.runSync("http://team.test", "tok", dir, { includeArchived: true }))
+  assert.equal(out.skipped, undefined, "显式面不传 shouldSkip ⇒ 不被挡")
+  assert.ok(s.calls.length > 0, "真的发了请求")
+})
+
+test("行级 400 不触发熔断", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setAutoSyncEnabledForTest(true)
+  const s = fakeServer({ postError: { status: 400, message: "非法状态迁移：待讨论 → 已核销" } })
+  const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(out.aborted, null, "行级失败不算整仓级中止")
+  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "不熔断")
+  assert.equal(s.calls.filter((c) => c.method === "POST").length, 2, "两行都试过")
+})
+
+test("fatal（网络不可达）不熔断仓：那是本轮全局状态", async () => {
+  const dir = makeProject()
+  seed(dir, 3)
+  auto._setAutoSyncEnabledForTest(true)
+  const s = fakeServer()
+  s.fetch = async () => {
+    throw new Error("simulated network failure")
+  }
+  const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.ok(out.error, "抛错被收敛成 error 回执")
+  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "网络失败不记仓级熔断")
+})

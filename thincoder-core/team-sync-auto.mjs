@@ -8,7 +8,7 @@
  *     每个周期跑一轮对账，把团队端的新行 / 新改动拉回来（这是「服务器端有新的台账也要拉到本地」）。
  *  ③ **显式** `team_ledger({action:"sync"})` 仍在（`team-ledger.mjs`），共用同一个 `runSync`。
  *
- * 五道纪律（正文 = `docs/core/design/TEAM-LEDGER.md` §1；本处只列要点）：
+ * 六道纪律（正文 = `docs/core/design/TEAM-LEDGER.md` §1；本处只列要点）：
  *  - **未登录零网络**：`teamStatus().loggedIn` 是唯一门；未登录 ⇒ 写后触发与定时器都直接 return，
  *    一次 fetch 都不发（本机台账照常独立运行）。
  *  - **失败不阻塞、不静默**：网络 / 认证失败与逐行失败都走一条去重的 stderr 出口（`[team-sync]` 一行，
@@ -21,6 +21,9 @@
  *    同一 `cwd` 是空操作。**不同目录不会合并**——生产面没有注销口（只有测试用的 `_resetAutoSyncForTest`），
  *    长驻进程里开过的每个项目目录都会各留一个常驻 60 秒定时器直到进程退出。这是当前形态的已知边界，
  *    不是「零常驻无上限增长」。
+ *  - **仓级熔断与退避**：自动面按仓记连续失败次数（`repoCooldowns`），按 `REPO_BACKOFF_MS`
+ *    （60s → 120s → 300s → 600s → 1800s 封顶）退避；冷却期内该仓**连列表请求都不发**，成功一轮即清零。
+ *    只作用于自动面——显式 `sync` 不查这张表（用户刚改完配置就该立刻能同步）。状态只在内存，重启即重置。
  *
  * W8 契约②：本档**静态**只 import `team.mjs` / `config.mjs`（不达 `node:sqlite`）；本机账与拉取面
  * （`ledger.mjs` / `team-ledger-pull.mjs`）一律**动态** import。
@@ -42,6 +45,13 @@ const debounces = new Map()
 const inflight = new Set()
 /** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏；成功后清掉）。 */
 const lastLogged = new Map()
+/** 仓（`repo` 原文）→ 仓级熔断条目 `{ fails, until, reason }`。
+ *  **只对自动面生效**：`autoSyncOnce` 在跑之前查、跑之后记；显式 `sync` 不查不记（用户主动要求就该试）。
+ *  状态只在内存：进程重启后重置——重启往往意味着配置被改过（登记了仓 / 补了权限），值得立刻重试一次。 */
+const repoCooldowns = new Map()
+/** 仓级拒绝对应的退避表（毫秒）：1 分钟起翻档，封顶 30 分钟。仓不可用是**配置状态**，
+ *  不会在 60 秒内自己好转；按固定周期重试只是在刷噪声。 */
+export const REPO_BACKOFF_MS = Object.freeze([60_000, 120_000, 300_000, 600_000, 1_800_000])
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
  *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
  *  就会在 1.5s 后打出真实团队请求——测试跑一遍等于对着真账写一遍。默认关 = 「没人在用会话」就不发。 */
@@ -65,6 +75,26 @@ function teamReady() {
 function unref(handle) {
   if (handle !== null && typeof handle === "object" && typeof handle.unref === "function") handle.unref()
   return handle
+}
+
+/** 该仓是否还在冷却期（冷却中 ⇒ 自动面整轮不发请求）。 */
+function inCooldown(repo) {
+  const entry = repoCooldowns.get(repo)
+  return entry !== undefined && Date.now() < entry.until
+}
+
+/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长。 */
+function bumpCooldown(repo, reason) {
+  const prev = repoCooldowns.get(repo)
+  const fails = (prev?.fails ?? 0) + 1
+  const step = REPO_BACKOFF_MS[Math.min(fails - 1, REPO_BACKOFF_MS.length - 1)]
+  repoCooldowns.set(repo, { fails, until: Date.now() + step, reason })
+  return { fails, nextMs: step }
+}
+
+/** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期。 */
+function clearCooldown(repo) {
+  repoCooldowns.delete(repo)
 }
 
 /**
@@ -93,7 +123,16 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     // 自动面推**六态全量**（`includeArchived: true`）：团队账是本机账的镜像，归档行也是账的一部分。
     // 只推未决四态会让「账上全是归档行」的项目静默同步 0 条——那正是「一条也没同步过去」的成因。
     // 成本可控：冲突按 updated_at 判，首轮之后团队侧恒不旧于本机 ⇒ 后续周期只发列表请求。
-    const result = await runSync(ready.server, ready.token, key, { includeArchived: true })
+    // `shouldSkip` = 仓级熔断检查：冷却期内连列表请求都不发（显式 `sync` 不传这个缝，永不被熔断挡住）。
+    const result = await runSync(ready.server, ready.token, key, { includeArchived: true, shouldSkip: inCooldown })
+    if (result?.skipped === "冷却中") return result // 冷却期内：零请求
+    if (result?.aborted != null && result.aborted.fatal !== true) {
+      // 仓级拒绝 ⇒ 熔断该仓。`fatal`（网络不可达 / 401）**不**熔断：那是本轮全局状态，下一轮重试是合理的。
+      const { fails, nextMs } = bumpCooldown(result.repo, result.aborted.reason)
+      reportOnce(key, `仓 ${result.repo} 暂不可用（连续第 ${fails} 次），${Math.round(nextMs / 1000)} 秒内不再重试：${result.aborted.reason}`)
+      return result
+    }
+    if (result?.aborted == null) clearCooldown(result.repo) // 这一轮没被整仓级挡住 ⇒ 计数清零
     // 逐行失败也是失败：`runSync` 不抛，把这些行收在 `push.failed` / `pull.failed` 里。
     // 只印抛错会把「团队端 400 非法迁移 / uid 属别仓 / 证据超长」这类静默掉——与「一条也没同步过去
     // 却没人知道」是同一形态，所以走同一条去重出口。
@@ -174,12 +213,29 @@ export async function _flushDebounceForTest(cwd, boundary = cwd) {
   return autoSyncOnce(cwd, boundary)
 }
 
-/** 测试复位（清定时器 / 去抖 / 记录，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */
+/** 测试读数：某仓的熔断条目（无 ⇒ null）。 */
+export function _cooldownOfForTest(repo) {
+  return repoCooldowns.get(repo) ?? null
+}
+
+/** 测试摆位：直接把某仓推进冷却期（`until` 用毫秒时间戳）。 */
+export function _setCooldownForTest(repo, until) {
+  repoCooldowns.set(repo, { fails: 1, until, reason: "test" })
+}
+
+/** 测试摆位：让该仓的冷却**到期**但**保留失败计数**（验退避翻档用——不能清表，否则每次都从第 1 档重来）。 */
+export function _expireCooldownForTest(repo) {
+  const entry = repoCooldowns.get(repo)
+  if (entry !== undefined) entry.until = Date.now() - 1
+}
+
+/** 测试复位（清定时器 / 去抖 / 记录 / 熔断表，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */
 export function _resetAutoSyncForTest() {
   for (const handle of timers.values()) clearInterval(handle)
   for (const handle of debounces.values()) clearTimeout(handle)
   timers.clear()
   debounces.clear()
   lastLogged.clear()
+  repoCooldowns.clear()
   enabled = false
 }

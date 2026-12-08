@@ -355,10 +355,12 @@ async function pushRow(server, token, repo, row) {
     // 长度类失败（本机 evidence 无写上限、团队 detail ≤4000）就地点名原因，不埋进通用 400。
     const why = String(e?.message ?? e)
     const repoLevel = isRepoLevelError(e)
+    // `fatal` 与本轮网络/登录态相关（不是某个仓的问题）：调用面据此决定「熔断这个仓」还是「整轮不作数」。
+    const fatal = e?.fatal === true
     if (row.evidence != null && String(row.evidence).length > DETAIL_MAX_HINT) {
-      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）`, repoLevel }
+      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）`, repoLevel, fatal }
     }
-    return { uid, action: "failed", why, repoLevel }
+    return { uid, action: "failed", why, repoLevel, fatal }
   }
   return { uid, action: payload?.created === true ? "created" : "updated", serverUid: payload?.item?.uid ?? uid }
 }
@@ -403,8 +405,19 @@ const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.content
  *  单行失败不中断整轮（该行记 `failed`，其余照走）；**整仓级拒绝**（网络/401 这类 fatal ∥ 无写权 403 ∥
  *  仓不可见 404 ∥ 该仓未登记 400）一旦确认即中止本轮推送——仓内其余行结论相同，逐行重试没有信息价值
  *  （`isRepoLevelError`）。首个列表请求（`fetchTeamRows`）的失败仍直接抛给调用面。 */
-export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd } = {}) {
+export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd, shouldSkip = null } = {}) {
   const repo = deriveRepoOrFail(cwd)
+  // **熔断判断点（`runSync` 自身无状态）**：自动面在仓级冷却期内传 `shouldSkip` 返回 true ⇒ 连列表请求都不发。
+  // 显式 `sync` 不传 ⇒ 永不跳过——用户刚登记完仓就该立刻能同步。
+  if (typeof shouldSkip === "function" && shouldSkip(repo) === true) {
+    return {
+      repo,
+      skipped: "冷却中",
+      push: { total: 0, created: 0, updated: 0, failed: 0, rows: [] },
+      pull: { total: 0, created: 0, updated: 0, failed: 0, rows: [] },
+      aborted: null,
+    }
+  }
   const { resolveLedgerRoot } = await import("./ledger-db.mjs")
   const derived = resolveLedgerRoot(cwd, boundary)
   if (!derived) throw new Error(`同步：自 ${cwd} 未找到项目根（向上找到 ${boundary} 为止）——本机账按项目根记账`)
@@ -420,11 +433,11 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
   // ① 推
   const pushable = includeArchived ? localAll : localAll.filter((r) => LIVE_STATUSES.includes(r.status))
   const pushed = []
-  let abortWhy = null
+  let aborted = null
   for (const row of pushable) {
-    if (abortWhy !== null) {
+    if (aborted !== null) {
       // 已确认整仓级拒绝 ⇒ 仓内其余行结论相同，不再发请求（省掉每轮的 N−1 个必然失败的往返）。
-      pushed.push({ uid: row.uid, action: "failed", why: abortWhy, repoLevel: true })
+      pushed.push({ uid: row.uid, action: "failed", why: `本轮中止：${aborted.reason}`, repoLevel: true, fatal: aborted.fatal })
       continue
     }
     const team = teamByUid.get(row.uid)
@@ -435,7 +448,7 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
     }
     const out = await pushRow(server, token, repo, row)
     pushed.push(out)
-    if (out.action === "failed" && out.repoLevel === true) abortWhy = `本轮中止：${out.why}`
+    if (out.action === "failed" && out.repoLevel === true) aborted = { reason: out.why, fatal: out.fatal === true }
   }
 
   // ② 拉
@@ -466,6 +479,8 @@ export async function runSync(server, token, cwd, { includeArchived = false, bou
     repo,
     push: { total: pushed.length, created: countOf(pushed, "created"), updated: countOf(pushed, "updated"), failed: countOf(pushed, "failed"), rows: pushed },
     pull: { total: pullRows.length, created: countOf(pullApplied, "created"), updated: countOf(pullApplied, "updated"), failed: pullFailed.length, rows: pullRows },
+    // `aborted` 供自动面决定「熔断这个仓」还是「整轮不作数」（`fatal`）：`runSync` 本身不持状态。
+    aborted,
   }
 }
 
