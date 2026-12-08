@@ -138,16 +138,33 @@ test("显式 sync 行为不变：探活时刻未到也照常发请求", async ()
   assert.ok(s.calls.length > 0, "真的发了请求")
 })
 
-test("短档位不需要探活：冷却 60 秒 + 探活在 5 分钟后 ⇒ 到期即正常尝试", async () => {
+test("短档位没有独立探活点：probeAt === until，到期即正常尝试", async () => {
   const dir = makeProject()
   seed(dir, 2)
   auto._setAutoSyncEnabledForTest(true)
-  // 第 1 档 60 秒冷却；探活时刻按实现规则也在 5 分钟后（比 until 晚）⇒ until 先到。
-  auto._setCooldownForTest(REPO, Date.now() + 60_000, Date.now() + 300_000)
-  auto._expireCooldownForTest(REPO) // 让 60 秒过去
+  // 真实可达态：`bumpCooldown` 取 `min(now + 探活间隔, until)` ⇒ 60 秒档的 probeAt 恒等于 until。
+  const until = Date.now() + 60_000
+  auto._setCooldownForTest(REPO, until, until)
+  auto._expireCooldownForTest(REPO) // 让 60 秒过去（probeAt 与 until 一起过去）
   const s = fakeServer({})
   const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
-  assert.equal(out.skipped, undefined, "到期优先，不被更晚的探活时刻挡住")
+  assert.equal(out.skipped, undefined, "到期即可尝试")
+  assert.ok(s.calls.length > 0, "发了请求")
+})
+
+test("长档位有独立探活点：probeAt 早于 until，到期前放行一次", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setAutoSyncEnabledForTest(true)
+  // 真实可达态：600 秒档，probeAt = now + 300s（早于 until）。
+  const now = Date.now()
+  auto._setCooldownForTest(REPO, now + 600_000, now + 300_000)
+  const cd = auto._cooldownOfForTest(REPO)
+  assert.ok(cd.probeAt < cd.until, "长档的探活点确实早于冷却到期")
+  auto._makeProbeDueForTest(REPO)
+  const s = fakeServer({})
+  const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(out.skipped, undefined, "探活放行")
   assert.ok(s.calls.length > 0, "发了请求")
 })
 
@@ -173,6 +190,22 @@ test("探活只放行**一次**：放行后 probeAt 推后，下一轮回到冷�
   assert.equal(calls.length, afterFirst, "第二轮零请求")
 })
 
-test("探活间隔常量是 5 分钟", () => {
-  assert.equal(auto.REPO_PROBE_INTERVAL_MS, 300_000)
+test("探活间隔的行为面：长档放行一次后，下一次放行要等一个完整间隔", async () => {
+  const dir = makeProject()
+  seed(dir, 1)
+  auto._setAutoSyncEnabledForTest(true)
+  const s = fakeServer({ postError: { status: 403, message: "写团队账需项目读写权限（can.write）" } })
+  // 先把失败计数推到第 5 档（1800 秒），那一档才长于探活间隔、才有独立探活点。
+  auto._setCooldownForTest(REPO, Date.now() + 1, Date.now() + 1)
+  for (let i = 0; i < 6; i += 1) {
+    auto._expireCooldownForTest(REPO)
+    auto._makeProbeDueForTest(REPO)
+    await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  }
+  const cd = auto._cooldownOfForTest(REPO)
+  assert.ok(cd.fails >= 5, `应已进入封顶档（实际 fails=${cd.fails}）`)
+  assert.ok(cd.until - Date.now() > 300_000, "该档冷却时长应长于探活间隔")
+  const gap = cd.probeAt - Date.now()
+  // 行为判据：下一次探活点距现在约一个探活间隔，而不是「下一轮 60 秒就到」。
+  assert.ok(gap > 240_000 && gap <= 300_000, `下一次探活应在一个间隔之后（实际 ${Math.round(gap / 1000)} 秒）`)
 })

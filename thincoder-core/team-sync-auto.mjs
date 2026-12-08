@@ -113,7 +113,7 @@ function bumpCooldown(repo, reason) {
   const now = Date.now()
   const until = now + step
   repoCooldowns.set(repo, { fails, until, probeAt: Math.min(now + REPO_PROBE_INTERVAL_MS, until), reason })
-  return { fails, nextMs: step, probeMs: Math.min(REPO_PROBE_INTERVAL_MS, step) }
+  return { fails, nextMs: step }
 }
 
 /** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期。 */
@@ -162,7 +162,11 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     if (result?.aborted != null && result.aborted.fatal !== true) {
       // 仓级拒绝 ⇒ 熔断该仓。`fatal`（网络不可达 / 401）**不**熔断：那是本轮全局状态，下一轮重试是合理的。
       const { fails, nextMs } = bumpCooldown(result.repo, result.aborted.reason)
-      reportOnce(key, `仓 ${result.repo} 暂不可用（连续第 ${fails} 次），${Math.round(nextMs / 1000)} 秒内不再重试：${result.aborted.reason}`)
+      // 报时须与探活一致：冷却 `600s` / `1800s` 两档期间仍每 5 分钟再试一次，
+      // 说成「N 秒内不再重试」在这两档是假话，而那正是「用户改完了也干等」误解的可见来源。
+      const probeMs = Math.min(REPO_PROBE_INTERVAL_MS, nextMs)
+      const probeNote = probeMs < nextMs ? `（其间每 ${Math.round(probeMs / 1000)} 秒探活一次）` : ""
+      reportOnce(key, `仓 ${result.repo} 暂不可用（连续第 ${fails} 次），最长 ${Math.round(nextMs / 1000)} 秒后恢复尝试${probeNote}：${result.aborted.reason}`)
       return result
     }
     if (result?.aborted == null) clearCooldown(result.repo) // 这一轮没被整仓级挡住 ⇒ 计数清零

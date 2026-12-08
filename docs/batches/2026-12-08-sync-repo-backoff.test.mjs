@@ -149,7 +149,7 @@ test("显式 sync 不受熔断影响：冷却期内仍真的发请求", async ()
   auto._setCooldownForTest(REPO_RAW, Date.now() + 60_000) // 摆在冷却中
   const s = fakeServer({})
   const out = await withFetch(s.fetch, () => teamMod.runSync("http://team.test", "tok", dir, { includeArchived: true }))
-  assert.equal(out.skipped, undefined, "显式面不传 shouldSkip ⇒ 不被挡")
+  assert.equal(out.skipped, undefined, "显式面不传 admit 缝 ⇒ 不被挡")
   assert.ok(s.calls.length > 0, "真的发了请求")
 })
 
