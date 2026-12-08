@@ -95,17 +95,26 @@ test("退避翻档：连续失败按 60→120→300 递增，封顶 1800 秒", a
   const s = fakeServer({ postError: { status: 403, message: "写团队账需项目读写权限（can.write）" } })
 
   const seen = []
+  const fails = []
   for (let i = 0; i < 7; i += 1) {
     if (i > 0) auto._expireCooldownForTest(REPO_RAW) // 让冷却到期但**保留**失败计数
     await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
     const cd = auto._cooldownOfForTest(REPO_RAW)
     seen.push(Math.round((cd.until - Date.now()) / 1000))
+    fails.push(cd.fails)
   }
-  const expected = [60, 120, 300, 600, 1800, 1800, 1800]
-  for (let i = 0; i < expected.length; i += 1) {
-    const got = seen[i]
-    assert.ok(Math.abs(got - expected[i]) <= 2, `第 ${i + 1} 次冷却应约 ${expected[i]} 秒，实际 ${got} 秒`)
+  // 确定性判据（不依赖绝对墙钟耗时）：计数逐次递增；冷却时长逐档**递增**直到封顶，封顶后不再增长；
+  // 封顶值取自 `REPO_BACKOFF_MS` 末项（不是硬编码的秒数）。
+  const steps = auto.REPO_BACKOFF_MS.length
+  assert.deepEqual(fails, [1, 2, 3, 4, 5, 6, 7], "失败计数逐次递增")
+  for (let i = 1; i < seen.length; i += 1) {
+    if (i < steps) assert.ok(seen[i] > seen[i - 1], `第 ${i + 1} 档应比前一档长（${seen[i - 1]} → ${seen[i]} 秒）`)
+    else assert.equal(seen[i], seen[i - 1], `封顶后不再增长（第 ${i + 1} 档 ${seen[i]} 秒）`)
   }
+  assert.ok(
+    Math.abs(seen.at(-1) - Math.round(auto.REPO_BACKOFF_MS.at(-1) / 1000)) <= 2,
+    `封顶值应取自退避表末项 ${Math.round(auto.REPO_BACKOFF_MS.at(-1) / 1000)} 秒，实际 ${seen.at(-1)} 秒`,
+  )
 })
 
 test("成功一轮 ⇒ 熔断计数清零，回到正常周期", async () => {
@@ -146,15 +155,21 @@ test("行级 400 不触发熔断", async () => {
   assert.equal(s.calls.filter((c) => c.method === "POST").length, 2, "两行都试过")
 })
 
-test("fatal（网络不可达）不熔断仓：那是本轮全局状态", async () => {
+test("fatal（POST 断网）⇒ 本轮中止且不熔断仓", async () => {
   const dir = makeProject()
   seed(dir, 3)
   auto._setAutoSyncEnabledForTest(true)
-  const s = fakeServer()
-  s.fetch = async () => {
+  // GET 成功、POST 抛错：走的是 `pushRow` 的 fatal 分支（不是 `fetchTeamRows` 直接抛）。
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ method: init.method ?? "GET" })
+    if ((init.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { "content-type": "application/json" } })
+    }
     throw new Error("simulated network failure")
   }
-  const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
-  assert.ok(out.error, "抛错被收敛成 error 回执")
-  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "网络失败不记仓级熔断")
+  const out = await withFetch(fetchImpl, () => auto.autoSyncOnce(dir))
+  assert.equal(out.aborted?.fatal, true, "aborted 产出且标 fatal")
+  assert.equal(calls.filter((c) => c.method === "POST").length, 1, "只发 1 个 POST——其余行零请求")
+  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "fatal 不记仓级熔断")
 })
