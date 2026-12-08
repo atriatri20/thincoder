@@ -21,8 +21,10 @@
  *    同一 `cwd` 是空操作。**不同目录不会合并**——生产面没有注销口（只有测试用的 `_resetAutoSyncForTest`），
  *    长驻进程里开过的每个项目目录都会各留一个常驻 60 秒定时器直到进程退出。这是当前形态的已知边界，
  *    不是「零常驻无上限增长」。
- *  - **仓级熔断与退避**：自动面按仓记连续失败次数（`repoCooldowns`），按 `REPO_BACKOFF_MS`
- *    （60s → 120s → 300s → 600s → 1800s 封顶）退避；冷却期内该仓**连列表请求都不发**，成功一轮即清零。
+ *  - **仓级熔断 + 退避 + 探活**：自动面按仓记连续失败次数（`repoCooldowns`），按 `REPO_BACKOFF_MS`
+ *    （60s → 120s → 300s → 600s → 1800s 封顶）退避；冷却期内默认零请求，但每 `REPO_PROBE_INTERVAL_MS`
+ *    （5 分钟）**放行一次探活**——配置可能在另一个进程里被改好（控制台补登记 / 补权限），本进程不该干等。
+ *    清零两条路：自动面一轮无整仓级中止，或显式 `sync` 一轮跑通。
  *    只作用于自动面——显式 `sync` 不查这张表（用户刚改完配置就该立刻能同步）。状态只在内存，重启即重置。
  *
  * W8 契约②：本档**静态**只 import `team.mjs` / `config.mjs`（不达 `node:sqlite`）；本机账与拉取面
@@ -52,6 +54,10 @@ const repoCooldowns = new Map()
 /** 仓级拒绝对应的退避表（毫秒）：1 分钟起翻档，封顶 30 分钟。仓不可用是**配置状态**，
  *  不会在 60 秒内自己好转；按固定周期重试只是在刷噪声。 */
 export const REPO_BACKOFF_MS = Object.freeze([60_000, 120_000, 300_000, 600_000, 1_800_000])
+/** 冷却期内的**探活间隔**（毫秒）。冷却是「不重试」的优化，不该变成「用户改完配置也干等半小时」——
+ *  配置可能在**另一个进程**里被改好（控制台补登记 / 补权限），本进程不知道。每 `5 分钟`放行一次真实
+ *  尝试，最坏恢复时间从 30 分钟压到 5 分钟，代价是每 5 分钟 1 个请求。 */
+export const REPO_PROBE_INTERVAL_MS = 300_000
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
  *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
  *  就会在 1.5s 后打出真实团队请求——测试跑一遍等于对着真账写一遍。默认关 = 「没人在用会话」就不发。 */
@@ -77,18 +83,30 @@ function unref(handle) {
   return handle
 }
 
-/** 该仓是否还在冷却期（冷却中 ⇒ 自动面整轮不发请求）。 */
+/** 该仓本轮是否应跳过。三态：
+ *  - `now >= until` ⇒ 不冷却，正常尝试；
+ *  - 冷却中但 `now >= probeAt` ⇒ **放行这一次探活**，并把 `probeAt` 推后一个探活间隔；
+ *  - 其余 ⇒ 冷却中，跳过（零请求）。
+ *  探活的意义：配置可能在另一个进程里被改好，本进程不该干等整个冷却期。 */
 function inCooldown(repo) {
   const entry = repoCooldowns.get(repo)
-  return entry !== undefined && Date.now() < entry.until
+  if (entry === undefined) return false
+  const now = Date.now()
+  if (now >= entry.until) return false
+  if (now >= entry.probeAt) {
+    entry.probeAt = now + REPO_PROBE_INTERVAL_MS // 放行这一次；失败会在 bumpCooldown 里再推后
+    return false
+  }
+  return true
 }
 
-/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长。 */
+/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻。 */
 function bumpCooldown(repo, reason) {
   const prev = repoCooldowns.get(repo)
   const fails = (prev?.fails ?? 0) + 1
   const step = REPO_BACKOFF_MS[Math.min(fails - 1, REPO_BACKOFF_MS.length - 1)]
-  repoCooldowns.set(repo, { fails, until: Date.now() + step, reason })
+  const now = Date.now()
+  repoCooldowns.set(repo, { fails, until: now + step, probeAt: now + REPO_PROBE_INTERVAL_MS, reason })
   return { fails, nextMs: step }
 }
 
@@ -226,9 +244,15 @@ export function _cooldownOfForTest(repo) {
   return repoCooldowns.get(repo) ?? null
 }
 
-/** 测试摆位：直接把某仓推进冷却期（`until` 用毫秒时间戳）。 */
-export function _setCooldownForTest(repo, until) {
-  repoCooldowns.set(repo, { fails: 1, until, reason: "test" })
+/** 测试摆位：直接把某仓推进冷却期（`until` 用毫秒时间戳）。探活时刻缺省 = 冷却到期（即期内不探活）。 */
+export function _setCooldownForTest(repo, until, probeAt = until) {
+  repoCooldowns.set(repo, { fails: 1, until, probeAt, reason: "test" })
+}
+
+/** 测试摆位：把该仓的探活时刻拨到过去（模拟「探活时间到了」），保留其余字段。 */
+export function _makeProbeDueForTest(repo) {
+  const entry = repoCooldowns.get(repo)
+  if (entry !== undefined) entry.probeAt = Date.now() - 1
 }
 
 /** 测试摆位：让该仓的冷却**到期**但**保留失败计数**（验退避翻档用——不能清表，否则每次都从第 1 档重来）。 */
