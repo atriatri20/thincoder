@@ -347,22 +347,78 @@ async function pushRow(server, token, repo, row) {
 /** 团队账 `detail` 上限（只用于回执点名超长原因——服务端 `DETAIL_MAX` 是判据本体，此处仅提示）。 */
 const DETAIL_MAX_HINT = 4000
 
-/** 同步动作本体（`sync`）：读本机账当前项目行 → 逐行上送（服务端按 uid upsert）。 */
-async function runSync(server, token, cwd, { includeArchived = false } = {}) {
+/** 未决四态（本机与团队同集——归档行是否入同步由 `includeArchived` 决定）。 */
+const LIVE_STATUSES = ["待讨论", "待设计", "在途", "待核销"]
+
+/** 时间戳→毫秒（缺 / 不可解析 ⇒ 0：0 让「没有时间戳的一侧」永远算旧，不会凭空值抢胜）。 */
+const timeOf = (stamp) => {
+  const ms = Date.parse(String(stamp ?? ""))
+  return Number.isFinite(ms) ? ms : 0
+}
+
+/** 团队侧行集（按归一仓取——服务端 `listItems` 三筛之一；端侧只读这一面的 `items`）。 */
+async function fetchTeamRows(server, token, repo) {
+  const params = new URLSearchParams({ repo })
+  const payload = await request(server, token, "GET", `/api/client/ledger?${params.toString()}`)
+  return Array.isArray(payload?.items) ? payload.items : []
+}
+
+/** 同步动作本体（`sync` 与自动同步共用）——**双向对账**：
+ *  ① 推：本机账较新（或团队端还没有这一 uid）的行，逐行上送（服务端按 uid upsert）；
+ *  ② 拉：团队端较新（或本机还没有这一 uid）的行，落回本机账（`team-ledger-pull.mjs`）。
+ *  **冲突口径**：同 uid 两侧都在时比 `updated_at`，较新者胜、相等则两侧都不动（幂等）。两侧时间戳
+ *  同为 ISO 串（本机 `nowIso()`、服务端 `new Date(now).toISOString()`），可直比。
+ *  `includeArchived` 只作用于**推**：默认只推未决四态（归档行本机改了也不推）；**拉**恒不分状态——
+ *  团队端把某行归档了，那是本机必须跟随的真实状态变化。
+ *  单行失败不中断整轮（该行记 `failed`，其余照走）；网络 / 认证类失败在首次请求即抛，由调用面处置。 */
+export async function runSync(server, token, cwd, { includeArchived = false } = {}) {
   const repo = deriveRepoOrFail(cwd)
-  const rows = await readLocalRows(cwd, cwd, includeArchived)
+  const { ledgerQuery } = await import("./ledger.mjs")
+  const localAll = ledgerQuery({ cwd, boundary: cwd, status: null })
+  const teamRows = await fetchTeamRows(server, token, repo)
+  const teamByUid = new Map()
+  for (const t of teamRows) if (typeof t?.uid === "string" && t.uid !== "") teamByUid.set(t.uid, t)
+  const localByUid = new Map()
+  for (const r of localAll) if (typeof r?.uid === "string" && r.uid !== "") localByUid.set(r.uid, r)
+
+  // ① 推
+  const pushable = includeArchived ? localAll : localAll.filter((r) => LIVE_STATUSES.includes(r.status))
   const pushed = []
-  for (const row of rows) {
+  for (const row of pushable) {
+    const team = teamByUid.get(row.uid)
+    if (team !== undefined && timeOf(team.updatedAt ?? team.updated_at) >= timeOf(row.updated_at)) continue // 团队不旧于本机 ⇒ 不推
     try {
       pushed.push(await pushRow(server, token, repo, row))
     } catch (e) {
       pushed.push({ uid: row.uid, action: "failed", why: String(e?.message ?? e) })
     }
   }
-  const created = pushed.filter((p) => p.action === "created").length
-  const updated = pushed.filter((p) => p.action === "updated").length
-  const failed = pushed.filter((p) => p.action === "failed").length
-  return { repo, total: pushed.length, created, updated, failed, rows: pushed }
+
+  // ② 拉
+  const toPull = []
+  for (const team of teamRows) {
+    const uid = typeof team?.uid === "string" ? team.uid : ""
+    if (uid === "") continue
+    const local = localByUid.get(uid)
+    if (local !== undefined && timeOf(local.updated_at) >= timeOf(team.updatedAt ?? team.updated_at)) continue // 本机不旧于团队 ⇒ 不拉
+    toPull.push(team)
+  }
+  let pullApplied = []
+  let pullFailed = []
+  if (toPull.length > 0) {
+    const { applyPulledRows } = await import("./team-ledger-pull.mjs")
+    const out = applyPulledRows({ cwd, boundary: cwd, rows: toPull })
+    pullApplied = out.applied
+    pullFailed = out.failed
+  }
+
+  const countOf = (list, action) => list.filter((x) => x.action === action).length
+  const pullRows = [...pullApplied, ...pullFailed.map((f) => ({ ...f, action: "failed" }))]
+  return {
+    repo,
+    push: { total: pushed.length, created: countOf(pushed, "created"), updated: countOf(pushed, "updated"), failed: countOf(pushed, "failed"), rows: pushed },
+    pull: { total: pullRows.length, created: countOf(pullApplied, "created"), updated: countOf(pullApplied, "updated"), failed: pullFailed.length, rows: pullRows },
+  }
 }
 
 /** 统一入口两变体（同名 `team_ledger`——depth-0 装配全量 ∥ depth>0 各角色段装配只读）。 */

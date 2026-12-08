@@ -37,6 +37,15 @@ import { applyRowClose, applyRowUpdate, assertBatchArg, assertTaskBookGate, base
 
 export { ledgerBindBatch, ledgerReclaimBatch } from "./ledger-write-ops.mjs"
 
+/** 自动双向同步的写后触发（`team-sync-auto.mjs` 的 `notifyLedgerWrite`——fire-and-forget）。
+ *  动态 import：本档静态链已是 sqlite 侧，同步编排属另一面（且未登录时它立刻返回，零网络）。
+ *  失败一律吞：同步是账写的**后置动作**，它不可用不能反过来让一笔已提交的账写报错。 */
+function notifySync(cwd, boundary) {
+  void import("./team-sync-auto.mjs")
+    .then((m) => m.notifyLedgerWrite(cwd, boundary))
+    .catch(() => { /* 同步编排不可用 ⇒ 本机账照常；下一轮或显式 sync 接手 */ })
+}
+
 /** 逐行老化判真（LEDGER.md §13.4 · 2026-10-07 批 ledger-tool）：未决四态（`PENDING_STATUSES`）∧
  *  行龄 > `AGING_DAYS` 天；行龄源 = `updated_at ?? created_at`（§5 同源）；时间戳缺 / 不可解析
  *  ⇒ `false`（零假阳降级——与 `buildScan` 行龄口径同源）。 */
@@ -162,6 +171,7 @@ export function ledgerAdd({ cwd, row, boundary }) {
     const now = nowIso()
     const r = db.prepare(`INSERT INTO items (uid, kind, status, title, board, req_doc, task_book, evidence, trigger, resume_when, created_at, updated_at) VALUES (?, ?, '待讨论', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(newUid(), row.kind, row.title, row.board ?? null, row.req_doc ?? null, row.task_book ?? null, row.evidence ?? null, row.trigger ?? null, row.resume_when ?? null, now, now)
+    notifySync(cwd, boundary)
     return Number(r.lastInsertRowid)
   } finally { db.close() }
 }
@@ -178,6 +188,7 @@ export function ledgerUpdate({ cwd, id, patch, executorSessionId, boundary, agen
     const row = db.prepare("SELECT * FROM items WHERE id = ?").get(id)
     if (!row) throw new Error(`ledgerUpdate：行 ${id} 不存在`)
     const out = applyRowUpdate(db, cwd, row, patch, executorSessionId, boundary, { agent, base: baseOf(cwd, boundary) })
+    notifySync(cwd, boundary)
     return { id: out.id, ...(out.reason === undefined ? {} : { reason: out.reason }), ...(out.notices ? { notices: out.notices } : {}) }
   } finally { db.close() }
 }
@@ -195,6 +206,7 @@ export function ledgerClose({ cwd, id, status, evidence, evidenceReplace, bounda
       if (!row) throw new Error(`ledgerClose：行 ${id} 不存在`)
       const out = applyRowClose(db, row, status, evidence, evidenceReplace, { agent, base: baseOf(cwd, boundary) })
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return out
     } catch (e) { db.exec("ROLLBACK"); throw e }
   } finally { db.close() }
@@ -228,6 +240,7 @@ export function ledgerUpdateBatch({ cwd, batch, patch = {}, executorSessionId, b
         } catch (e) { skipped.push({ id: Number(row.id), from: row.status, why: String(e?.message ?? e) }) }
       }
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return { batch, status: patch.status ?? null, applied, skipped, ...(patch.status === "待讨论" && patch.evidence != null ? { reason: patch.evidence } : {}), ...(notices.length ? { notices } : {}) }
     } catch (e) { db.exec("ROLLBACK"); throw e }
   } finally { db.close() }
@@ -265,6 +278,7 @@ export function ledgerCloseBatch({ cwd, batch, evidence, evidenceReplace, bounda
         } catch (e) { skipped.push({ id: Number(row.id), from: row.status, why: String(e?.message ?? e) }) }
       }
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return { batch, status, applied, skipped, ...(notices.length ? { notices } : {}) }
     } catch (e) { db.exec("ROLLBACK"); throw e }
   } finally { db.close() }

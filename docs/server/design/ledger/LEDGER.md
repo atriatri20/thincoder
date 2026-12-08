@@ -39,7 +39,9 @@ aged 的当前来源是 items.mjs 的 `AGING_DAYS=30`：仅待讨论/待设计/�
 
 同步由端侧 `team_ledger` 的 `sync` 动作显式发起：读本机账当前项目的行，逐行上送团队账。**本机账为源、团队账为同步目标**——团队账行是本机账行的投影。`createItem` 接受客户端携的 `uid`：缺省自铸（控制台建面零变），携值则让团队账行与本机账行同身份——同 uid 重复上送改的是**同一行**；uid 已属别仓则拒绝（行身份跨仓唯一）。`createItem` 的 `status` 缺席取 `待讨论`（控制台建面零变），**在场非法则 400**（不静默兜默认）。
 
-日常两账操作零跨账代码路径；同步是唯一显式的跨账动作。create/edit/close/withdraw 写 ledger_event，含 repo/uid/surface。
+日常两账操作零跨账代码路径。create/edit/close/withdraw 写 ledger_event，含 repo/uid/surface。
+
+**拉（团队 → 本机）走服务端既有端点，本档零新增**：端侧用 `GET /api/client/ledger?repo=<归一仓>` 读该仓的行集（`listItems` 三筛之一），与本机账按 `uid` 比对，团队侧较新或本机没有的行落回本机。服务端因此只需要「列表 + upsert」两面，没有第三个同步端点；权限面不变（读仍要 `can.view`，看不到的仓在列表里零出现——拉取也就拉不到）。
 
 **同步撞上团队账既有行**（同 `uid`）：走团队账自己的状态机——终态门 + 迁移表判，非法 ⇒ 400。因此本机账已同步行的状态**不可逆**：团队账归档行不能被同步改回（`createItem` 的既有行分支与 `updateItem` 同判）。
 
