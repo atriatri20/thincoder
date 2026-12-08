@@ -4,10 +4,11 @@
 > 编制：主 agent · 2026-12-08 · 来源 = 用户 2026-12-08 21:11 裁定：不指定 --config 也能启动；缺省一律用内置值（不找文件）、host = 0.0.0.0（打警告）、控制台保存时在默认路径生成 config.json。
 > 台账 = #199「server-config-optional」（core · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-08
 - **授权口径**：用户 2026-12-08 21:11 会话裁定三条（详见 §4）——本批据此开批；范围仅限「服务入口 `--config` 可选化」，不含运维 CLI
 批起 sha = 35df6ceebc42fcd1e65a483775827293cbf606c3
 <§1 模板占位：本批条目 / 关键判据 / 授权口径>
+- **自动推进**：未授权 · 结束原因 = 该批收口 · 时间 = 2026-12-08
 ## §2 批次任务与设计（主 agent）
 **状态行**：设计完成
 
@@ -170,3 +171,38 @@ server 既有测试 | **21 pass / 0 fail**（带 `--import ./test/rc-resolve.mjs
 显式给路径时行为逐字不变：文件不存在 ⇒ 「配置档不可读」拒启；非合法 JSON ⇒ 拒启。宽松只作用于「省略 `--config`」这一态。用例 `loadConfig(显式路径)：文件不存在仍拒启` 与 `非 JSON 仍拒启` 各钉住一侧。
 
 ## §6 验证与收口（父代理）
+
+## 收口
+
+### 交付内容
+
+`--config` 可省略：省略时用内置缺省启动（`host = 0.0.0.0` 打警告、`port = 8787`、`db = <cwd>/data/gateway.db`），不搜索任何文件、启动不写盘。控制台默认写回 `<cwd>/config.json`，生成的文件含 `host`、可被 `--config` 载入。显式路径径行为逐字不变（文件不存在/非 JSON 仍拒启）。运维 CLI 保留 `--config` 必填。
+
+### 三轮评审
+
+| 轮 | 结论 | 关键发现 |
+|---|---|---|
+| 1 | changes-required | 🔴 ENOENT 回落不限缺省态（文件态丢档会静默改绑 0.0.0.0 + 新空库）；运维 CLI 会静默建空库；`--config` 裸旗静默当省略 |
+| 2 | changes-required | 🔴 `allowDefaults` 判据加了但 `familyDeps` 没带 `configSource`，缺省态控制台仍 500；空值与裸旗口径不一致；判据 3/4 无用例 |
+| 3 | changes-required | 🟡 缺省态保存后「重启生效」不成立且无交代；用例只到路由注册面 |
+
+三轮共 18 条，全部采纳修复，无用户否决项。
+
+### 验证读数
+
+| 判据 | 读数 |
+|---|---|
+本批单元测试 | **17 pass / 0 fail** |
+server 既有测试 | **21 pass / 0 fail**（带 `--import ./test/rc-resolve.mjs`） |
+真实启动（无参数） | `healthz` 200；`ready` 行 `host=0.0.0.0 port=8787 routes=142`；库落 `<cwd>/data/gateway.db`；启动后目录**无 config.json** |
+真实装配链路（HTTP） | `GET /api/admin/config` **200**，回显 `host = 0.0.0.0`；`PATCH` **200** `{ok:true}`；生成 `config.json` 含 `host` 与提交键；`config_defaults` 日志出现 |
+文档门 | `DOC-CHECK GATE: PASS` |
+
+### 已知残余
+
+控制台保存成功的提示文案（`system.cfgSaved`「已保存——重启服务后生效」）在缺省态下**不准确**：不带 `--config` 重启不会读到生成的档。修正需让 `GET /api/admin/config` 回吐配置来源（`configView` 目前不含 `configSource`），再由界面按来源分文案——属界面面改动，未纳入本批。
+
+### 未做
+
+- 控制台保存提示按来源区分（见「已知残余」）。
+- 「缺省态启动时读 `<cwd>/config.json`」——与用户裁定第 1 条「完全不找文件」冲突，未实现。

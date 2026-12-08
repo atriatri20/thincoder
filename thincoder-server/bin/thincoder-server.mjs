@@ -214,8 +214,11 @@ export async function run(argv = process.argv.slice(2), log = createLogger(), { 
     const { configPath } = parseArgs(argv)
     const { config, warnings, configPath: configFile, configSource } = loadConfig(configPath)
     if (configSource === "defaults") {
-      // 无配置档态（2026-12-08 用户裁定）：显式记录实际生效值与将来保存路径——不让「默认」成为看不见的状态
-      log.warn("config_defaults", { message: `无 --config：用内置缺省启动（host = ${config.host}、port = ${config.port}、db = ${config.db}）；控制台保存将写入 ${configFile}` })
+      // 真用内置缺省（<cwd>/config.json 不在场）：显式记录生效值与将来的保存路径——不让「默认」成为看不见的状态
+      log.warn("config_defaults", { message: `无 --config 且 ${configFile} 不在场：用内置缺省启动（host = ${config.host}、port = ${config.port}、db = ${config.db}）；控制台保存将写入该路径` })
+    } else if (configPath === null) {
+      // 无 --config 但默认路径在场：点名「读的是哪一份」——用户可能不记得自己存过
+      log.info("config_default_path", { message: `无 --config：读默认路径 ${configFile}（不想用它请显式给 --config，或删除该档）` })
     }
     for (const warning of warnings) log.warn("config_warning", { message: warning })
     // 内置 TLS（gateway/PUBLICNET.md §2）：启用 ⇒ 启动期读证书 + `createSecureContext` 校验——

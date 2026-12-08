@@ -13,7 +13,7 @@
  * 模型别名（`models` 条目两形——KD-SV-59）：形判归 `normalizeModelEntry`（别名非空 ∥ 不含斜杠 ∥ 无首尾空白——
  * 缺省/`null`/`""` ⇒ 归一无别名）；**别名全服唯一** = `assertAliasesUnique`（单条内 ∥ 全量批量 ∥ 保存径对既有集三面同助手）。
  */
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { expandProviderEntry } from "./presets.mjs"
 
@@ -65,27 +65,32 @@ function configWarnings(config) {
   return warnings
 }
 
+/** 读一个配置档并解析 JSON（两径共用：显式路径 ∥ 默认路径在场）。读不到/非合法 JSON 均抛。 */
+function readConfigFileAt(configPathAbs) {
+  let text
+  try {
+    text = readFileSync(configPathAbs, "utf8")
+  } catch (e) {
+    throw new Error(`配置档不可读：${configPathAbs}（${e.message}）`)
+  }
+  try {
+    return JSON.parse(text)
+  } catch (e) {
+    throw new Error(`配置档非合法 JSON：${configPathAbs}（${e.message}）`)
+  }
+}
+
 /** 读配置档 → env 解析 → 校验 → 返回归一出参（任何一步不过 ⇒ 抛）。
- *  **`configPath` 缺省 ⇒ 内置缺省态**（2026-12-08 用户裁定：不搜文件、`baseDir` = 当前工作目录、
- *  `configPath` 指向 `<cwd>/config.json` 供控制台保存用）。显式路径径行为逐字不变。 */
+ *  **`configPath` 缺省 ⇒ 只认 `<cwd>/config.json`**（2026-12-08 用户裁定：在场就读它、不在场用内置缺省；
+ *  不搜索其它任何位置）。控制台保存也写这个路径，故「保存 → 重启」即生效。
+ *  该档**在场但不可读/非合法 JSON ⇒ 拒启**——静默回落会让用户以为配置生效了而实际没有。
+ *  显式路径径行为逐字不变（优先级最高，不受 `<cwd>/config.json` 影响）。 */
 export function loadConfig(configPath, { env = process.env } = {}) {
   const absent = configPath === undefined || configPath === null || String(configPath).trim() === ""
-  const baseDir = absent ? process.cwd() : dirname(resolve(configPath))
-  const configPathAbs = absent ? resolve(baseDir, DEFAULT_CONFIG_NAME) : resolve(configPath)
-  let raw = defaultConfigObject()
-  if (!absent) {
-    let text
-    try {
-      text = readFileSync(configPathAbs, "utf8")
-    } catch (e) {
-      throw new Error(`配置档不可读：${configPathAbs}（${e.message}）`)
-    }
-    try {
-      raw = JSON.parse(text)
-    } catch (e) {
-      throw new Error(`配置档非合法 JSON：${configPathAbs}（${e.message}）`)
-    }
-  }
+  const configPathAbs = absent ? resolve(process.cwd(), DEFAULT_CONFIG_NAME) : resolve(configPath)
+  const baseDir = dirname(configPathAbs)
+  const useDefaults = absent && !existsSync(configPathAbs)
+  const raw = useDefaults ? defaultConfigObject() : readConfigFileAt(configPathAbs)
   const config = validateConfig(resolveEnvRefs(raw, env))
   config.db = resolveDatabasePath(config.db, baseDir)
   if (config.tls !== null) {
@@ -93,7 +98,7 @@ export function loadConfig(configPath, { env = process.env } = {}) {
     if (config.tls.certPath !== null) config.tls.certPath = resolve(baseDir, config.tls.certPath)
     if (config.tls.keyPath !== null) config.tls.keyPath = resolve(baseDir, config.tls.keyPath)
   }
-  return { config, warnings: configWarnings(config), baseDir, configPath: configPathAbs, configSource: absent ? "defaults" : "file" }
+  return { config, warnings: configWarnings(config), baseDir, configPath: configPathAbs, configSource: useDefaults ? "defaults" : "file" }
 }
 
 /** 字符串值支持 `env:变量名` 前缀（递归全树解析；变量缺位 ⇒ 抛——真实 key 可只住环境变量）。

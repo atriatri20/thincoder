@@ -1,0 +1,100 @@
+# 2026-12-08 · server-config-default-path
+> 六段，一段一作者：§1 讨论（主 agent）· §2 批次任务与设计（主 agent）· §3 设计评审（评审子代理）· §4 用户批准（主 agent）· §5 实施记录（实施者：主 agent ∥ coder）· §6 验证与收口（父代理）。
+> 每段只有一个作者：作者的段可 `append` 加内容、可就地改（`edit`）；非作者一概拒。
+> 编制：主 agent · 2026-12-08 · 来源 = 用户 2026-12-08 21:5x 裁定：「你还是要用缺省 config 启动才行」——反转 #199 裁定第 1 条「完全不找文件」。
+> 台账 = #200「server-config-default-path」（core · 归批）。前情 = 无（独立批）。
+## §1 讨论（主 agent）
+**状态行**：进行中
+- **自动推进**：未授权 · 本批尚无批级授权
+批起 sha = 24597e070fd80667fed308a843e34449ae963351
+<§1 模板占位：本批条目 / 关键判据 / 授权口径>
+## §2 批次任务与设计（主 agent）
+**状态行**：设计完成
+
+<§2 模板占位：目的与代价链（解决谁的什么问题 / 不做会怎样 / 为什么不选更便宜的做法）>
+
+<§2 模板占位：本批条目（覆盖） / 设计档落点 / 机制设计 / 受影响文件与测试覆盖 / 验收对照 / 关键决策 / 上抛项>
+
+<§2 模板占位：机读清单 = 标题行「**受影响文件（机读清单）**」+ 围栏内两列表（表头 | 档 | 分拆方案 |、分隔行 |---|---|、一行一档，只列代码档（源 ∥ 单测））；示例行 = | thincoder-core/agent-tools/batch-tier-gate.mjs | — |>
+
+<§2 模板占位：第二列两件事——越设计时线的档写处置（分拆方案，或写明不拆的理由）；越过收口线的档写正向形方案（点名带目录段的档 + 本批落步 `实施轮` ∥ `§5`）；两条线都不越写 —。>
+
+## 目标
+
+无 `--config` 时，**先看 `<当前工作目录>/config.json` 是否存在**：在场 ⇒ 读它并生效；不在场 ⇒ 用内置缺省。这替换 #199 裁定第 1 条「完全不找文件」。
+
+## 用户裁定（逐字）
+
+用户 2026-12-08 21:59 会话：「你还是要用缺省 config 启动才行。」
+
+承接 #199 的三条中另两条不变：`host` 缺省 `0.0.0.0`（打警告）、控制台保存写 `<cwd>/config.json`。
+
+## 生效顺序
+
+| 情形 | 行为 | `configSource` |
+|---|---|---|
+| 给了 `--config <档>` | 读该档；读不到 ∥ 非合法 JSON ⇒ 拒启 | `file` |
+| 未给，且 `<cwd>/config.json` 在场 | 读它 | `file` |
+| 未给，且 `<cwd>/config.json` 不在场 | 内置缺省 | `defaults` |
+
+**在场但不可读/非合法 JSON ⇒ 仍拒启**，不静默回落内置缺省——静默忽略一个在场配置档，等于让用户以为配置生效了而实际没有。
+
+## 为什么这解决了一个真问题
+
+#199 交付后，「控制台保存生成的 `config.json` 只有以 `--config <该档>` 重启才生效」——不带 `--config` 重启会回到内置缺省，保存形同白存。改为「在场即读」后，保存 → 重启即生效，与既有界面提示「重启服务后生效」一致，无需改界面文案。
+
+## 受影响文件（机读清单）
+
+| 档 | 分拆方案 |
+|---|---|
+| `thincoder-server/src/ops/config.mjs` | `loadConfig` 的 absent 分支先 `existsSync(<cwd>/config.json)`：在场走读档径、不在场走内置缺省；抽出共用的读档+解析，两径同口径报错 |
+| `thincoder-server/bin/thincoder-server.mjs` | `config_defaults` 日志只在真用内置缺省时打；走默认路径档时打一条 `config_default_path` 点名来源 |
+| `docs/server/design/ops/OPS.md` | §1 改「不搜索任何文件」为「只认 `<cwd>/config.json`」并改生效说明 |
+| `thincoder-server/README.md` | §2 同步 |
+| `docs/batches/2026-12-08-server-config-default-path.test.mjs` | 新建单元测试 |
+
+## 验收判据
+
+1. 未给 `--config`、`<cwd>/config.json` 在场 ⇒ 读它生效（`configSource = "file"`，`configPath` 指向它）
+2. 未给 `--config`、`<cwd>/config.json` 不在场 ⇒ 内置缺省（`configSource = "defaults"`）
+3. 未给 `--config`、`<cwd>/config.json` 在场但非合法 JSON ⇒ **拒启**，报错点名该路径
+4. 给 `--config <别档>` 时不受 `<cwd>/config.json` 影响（显式优先）
+5. 控制台保存后再以同目录无参数启动 ⇒ 保存的键生效（端到端）
+6. 既有测试全绿（server 21 档 + #199 的 17 条）
+
+## §3 设计评审（评审子代理）
+## §4 用户批准（主 agent）
+## §5 实施记录（实施者：主 agent ∥ coder）
+**状态行**：实施完成
+
+
+
+## 实施记录
+
+### 1. 落点
+
+| 档 | 改动 |
+|---|---|
+| `src/ops/config.mjs` | 抽出 `readConfigFileAt(configPathAbs)`（读档 + JSON 解析，两径共用同口径报错）；`loadConfig` 的 absent 分支改为 `useDefaults = absent && !existsSync(<cwd>/config.json)`，`configPathAbs`/`baseDir` 统一由 `configPathAbs` 派生（缺省态下即 `<cwd>/config.json` 与其目录）；新增 `existsSync` 导入 |
+| `bin/thincoder-server.mjs` | 日志按来源分流：真用内置缺省 ⇒ `config_defaults`（warn）；无 `--config` 但默认路径在场 ⇒ `config_default_path`（info，点名读的是哪一份） |
+| `docs/server/design/ops/OPS.md` | §1 改「不搜索任何文件」为「只认 `<cwd>/config.json`」；补在场坏档拒启；重写「保存后如何生效」为「保存 → 重启即生效」 |
+| `thincoder-server/README.md` | §2 两态表改三态表（显式档 / 默认路径 / 内置缺省）；同步拒启与日志口径 |
+
+### 2. 关键判据：在场坏档不静默回落
+
+默认路径的档在场但不可读/非合法 JSON ⇒ **拒启**。理由：静默忽略一个在场的配置档，用户会以为配置生效了而实际没有——这是「把失败打扮成成功」。绕开靠显式 `--config <别档>` 或删除该文件。
+
+### 3. 验证读数
+
+| 判据 | 读数 |
+|---|---|
+| 本批单元测试 | **6 pass / 0 fail** |
+| #199 批 17 条回归 | **17 pass / 0 fail**（行为改变未破坏已收口断言） |
+| server 既有测试 | **21 pass / 0 fail** |
+| 真实启动 A（默认路径在场） | `config_default_path` 出现、`config_defaults` 不出现；`ready` 行 `host=127.0.0.1 port=9911`；`healthz` **200** ⇒ **用文件值，非内置缺省** |
+| 真实启动 B（默认路径不在场） | `config_defaults` 出现；`ready` 行 `host=0.0.0.0 port=8787`；`healthz` **200** |
+| 文档门 | `DOC-CHECK GATE: PASS` |
+
+两次真实启动的端口/地址差异即为「读的是哪一份」的硬证据。
+
+## §6 验证与收口（父代理）
