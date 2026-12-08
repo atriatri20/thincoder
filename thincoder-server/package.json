@@ -15,8 +15,8 @@
     "test": "node --import ./test/rc-resolve.mjs --test test/*.test.mjs"
   },
   "dependencies": {
-    "@thincoder/core": "^0.10.7",
-    "@thincoder/render-core": "^0.1.0"
+    "@thincoder/core": "^0.12.2",
+    "@thincoder/render-core": "^0.12.2"
   },
   "engines": {
     "node": ">=24"
