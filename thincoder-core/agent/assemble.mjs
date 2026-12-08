@@ -113,9 +113,12 @@ export async function assembleAgent({ cwd, deps = {}, toolsFinalize = null }) {
   // 与 `deps.injectProxy` 同一形式（位次可机验 U79）。未登录时 `startAutoSync` 直接返回 false
   // （零网络、零定时器），本机账独立运行。定时器 unref（不阻进程退出）；失败不阻装配。
   const autoSync = D.autoSync ?? (await import("../team-sync-auto.mjs")).startAutoSync
-  // 同步 ∥ 异步注入都兜住：`void Promise.resolve().then(...)` 会把「被拒的 Promise」也引到这条
-  // catch 上——裸 `try { autoSync(cwd) }` 只挡同步抛错，async 注入的拒绝会变成 unhandledRejection
-  // （Node ≥22 默认终止进程），那样装配就不是「照常」了。
-  void Promise.resolve().then(() => autoSync(cwd)).catch(() => { /* 同步编排不可用 ⇒ 会话照常装配 */ })
+  // 位次 = `return agent` 之前**同步调用一次**（可机验）；只把返回值的拒绝收掉，不阻塞装配。
+  // 裸 `try { autoSync(cwd) }` 只挡同步抛错——async 注入的拒绝会变成 unhandledRejection
+  // （Node ≥22 默认终止进程），那样装配就不是「照常」了，所以 thenable 也挂一次 catch。
+  try {
+    const ret = autoSync(cwd)
+    if (ret && typeof ret.then === "function") ret.catch(() => { /* 同步编排不可用 ⇒ 会话照常装配 */ })
+  } catch { /* 同步编排不可用 ⇒ 会话照常装配 */ }
   return agent
 }

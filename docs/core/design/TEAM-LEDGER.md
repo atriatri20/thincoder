@@ -38,7 +38,9 @@ VSCode 自建装配面（`hydrateRun` 不走核装配），在 `thincoder-vscode
 
 **分发边界**：服务端沙盒里的成员 agent 也走核装配，但它的核来自**镜像内的包**（`core-run.mjs` 的 `loadCore()` 动态 import `/opt/thincoder/app/node_modules/@thincoder/core`），不是工作树。所以那一端要等 `@thincoder/core` 发版并重建镜像后才真正开始对账——代码层接线已就位。
 
-**装配时未登录、之后才登录**：装配那一次 `startAutoSync` 返回 `false`（不装定时器），但运行面闸已打开；用户在会话内登录后，**下一次本机账写**会补装定时器并立刻对账一次——不必重开会话。**完全没写过账**的会话则要到下一会话才有定时对账（写后触发是唯一的补装入口）。
+**装配时未登录、之后才登录**：装配那一次 `startAutoSync` 返回 `false`（不装定时器），但运行面闸已打开。补装入口按端不同——**核装配面**（CLI ∕ 桌面 ∥ 服务端成员 agent，一会话装配一次）以**下一次本机账写**为补装入口；**VSCode 每轮装配**（`hydrateRun` 每次 run 都走），下一轮即补装。两端都不必重开会话。
+
+VSCode 侧的注入缝 = `opts.autoSync`（与核 `deps.autoSync` 同形；缺省动态 import 核单源），测试面注入空实现即零网络。
 
 字段映射：本机 `title` → 团队 `title`、本机 `status` → 团队 `status`、本机 `uid` → 团队 `uid`、本机 `evidence` → 团队 `detail`。本机 `executor` 不投影——团队账 `owner` 缺省 = 同步执行者（见 §4）。本机 `evidence` 无写上限而团队 `detail` ≤4000：超长的本机行落 `failed` 并在回执点名长度原因。
 
