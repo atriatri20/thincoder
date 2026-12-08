@@ -55,13 +55,19 @@ import { createStaticSite } from "../src/webui/static.mjs"
 
 export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 用内置缺省启动（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
 
-/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；省略 ⇒ `null`（内置缺省态）；未知参数 ⇒ 抛。 */
+/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；省略 ⇒ `null`（内置缺省态）；未知参数 ⇒ 抛。
+ *  **`--config` 带缺值（末尾裸旗）⇒ 抛**——那是笔误，不是「省略」：静默落到内置缺省会以 `0.0.0.0` 起服务，
+ *  而用户以为自己指定了配置档。 */
 export function parseArgs(argv) {
   let configPath = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === "--config") configPath = argv[++i] ?? null
-    else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
+    if (arg === "--config") {
+      const value = argv[i + 1]
+      if (value === undefined) throw new Error(`参数缺值：--config（省略该参数即用内置缺省；要给值请写 --config <配置档>）\n${USAGE}`)
+      configPath = value
+      i += 1
+    } else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
     else throw new Error(`未知参数：${arg}\n${USAGE}`)
   }
   return { configPath: configPath === null || configPath.trim() === "" ? null : configPath }
@@ -115,7 +121,7 @@ export const ROUTE_FAMILIES = [
   { name: "EmbeddingAdmin", probe: { method: "GET", path: "/api/admin/embedding" },
     register: (routes, d) => registerEmbeddingAdminRoutes(routes, { db: d.db, config: d.config, log: d.log }) },
   { name: "ConfigAdmin", probe: { method: "GET", path: "/api/admin/config" },
-    register: (routes, d) => registerConfigAdminRoutes(routes, { db: d.db, configPath: d.configPath, log: d.log }) }, // 文件面读写；生效 = 重启——KD-SV-56
+    register: (routes, d) => registerConfigAdminRoutes(routes, { db: d.db, configPath: d.configPath, log: d.log, allowDefaults: d.configSource === "defaults" }) }, // 文件面读写；生效 = 重启——KD-SV-56（缺省态 ENOENT 回落内置缺省）
   { name: "ProxyAdmin", probe: { method: "POST", path: "/api/admin/proxy/test" },
     register: (routes, d) => registerProxyAdminRoutes(routes, { db: d.db, log: d.log }) }, // 真打 ∥ 自含形；零落库零计费——KD-SV-60
   // 沙盒面（§2.5/§2.6——控制台 ∥ 成员面 + runner 通道；无 runner ⇒ 仅沙盒功能面不可用——KD-SV-71）

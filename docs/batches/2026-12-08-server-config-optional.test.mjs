@@ -37,6 +37,10 @@ test("parseArgs：未知参数仍抛（fail-closed 不放松）", () => {
   assert.throws(() => parseArgs(["--port", "9000"]), /未知参数/)
 })
 
+test("parseArgs：`--config` 带缺值（末尾裸旗）⇒ 抛，不静默当省略", () => {
+  assert.throws(() => parseArgs(["--config"]), /参数缺值：--config/, "笔误不得落成 0.0.0.0 起服务")
+})
+
 test("loadConfig(缺省)：内置缺省值 + 当前工作目录为基", () => {
   const out = loadConfig(null, { env: {} })
   assert.equal(out.configSource, "defaults", "来源标注为 defaults")
@@ -81,10 +85,26 @@ test("loadConfig(显式路径)：非 JSON 仍拒启", () => {
   assert.throws(() => loadConfig(file, { env: {} }), /非合法 JSON/)
 })
 
-test("readConfigFile：文件不存在 ⇒ 回落内置缺省对象（不是 500）", () => {
-  const raw = readConfigFile(join(tmpRoot, "absent.json"))
+test("readConfigFile：缺省态下文件不存在 ⇒ 回落内置缺省对象（不是 500）", () => {
+  const raw = readConfigFile(join(tmpRoot, "absent.json"), { allowDefaults: true })
   assert.deepEqual(raw, defaultConfigObject(), "读出内置缺省")
   assert.equal(raw.host, DEFAULT_HOST, "含 host——生成的文件才可被 --config 载入")
+})
+
+test("readConfigFile：文件态下文件不存在 ⇒ 仍 500（fail-closed 不放松）", () => {
+  // 运行期档被删/改名时不得把 0.0.0.0 + 新空库当有效值回显，也不得让后续保存改绑
+  assert.throws(() => readConfigFile(join(tmpRoot, "absent-file-mode.json")), /配置档不可读/)
+})
+
+test("运维 CLI：缺 --config ⇒ 退出 1（不套用服务端缺省态）", async () => {
+  const { runCli } = await import(new URL("src/ops/cli.mjs", SERVER).href)
+  let err = ""
+  const code = await runCli(["member", "list"], {
+    stdout: { write: () => {} },
+    stderr: { write: (s) => { err += s } },
+  })
+  assert.equal(code, 1, "退出码 1")
+  assert.match(err, /缺少 --config/, "明确报错而非静默建库")
 })
 
 test("端到端：控制台写出的文件能被 --config 正常载入", async () => {
@@ -92,8 +112,8 @@ test("端到端：控制台写出的文件能被 --config 正常载入", async (
     new URL("src/gateway/config-admin.mjs", SERVER).href,
   )
   const target = join(tmpRoot, "generated.json")
-  // 模拟 PATCH：以「文件不存在」的读结果为基底，合并一个可写键
-  const base = readConfigFile(target)
+  // 模拟 PATCH：以「文件不存在」的读结果为基底，合并一个可写键（缺省态下 allowDefaults 为真）
+  const base = readConfigFile(target, { allowDefaults: true })
   const { config } = mergeConfigPatch(base, { autoUpdate: "auto" })
   writeConfigAtomic(target, config)
   assert.match(readFileSync(target, "utf8"), /"host": "0\.0\.0\.0"/, "生成的档须含 host")

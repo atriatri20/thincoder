@@ -66,6 +66,56 @@
 6. 未知参数仍抛
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔴 | New | `config-admin.mjs` `readConfigFile`「if (e?.code === "ENOENT") return defaultConfigObject()」无条件生效；与 `docs/server/design/ops/OPS.md` §1「显式给的路径若不存在或非合法 JSON 仍拒启——宽松只作用于「省略」这一态，不放松既有 fail-closed。」不符 |
+| 2 | 🟡 | New | `src/ops/cli.mjs`「const { config } = loadConfig(parsed.configPath)」+ 其 USAGE「用法：node src/ops/cli.mjs --config <配置档> <命令>」——`loadConfig` 新缺省态使省略 `--config` 时静默开 `<cwd>/data/gateway.db` |
+| 3 | 🟡 | New | `bin/thincoder-server.mjs`「if (arg === "--config") configPath = argv[++i] ?? null」——`--config` 作为末位参数（缺值）静默降为内置缺省态（0.0.0.0） |
+| 4 | 🔵 | New | `config-admin.mjs` 路由行注释「// 读档失败 ⇒ 500」与「// 前置：原档（读档失败 ⇒ 500——不盲写）」未随 ENOENT 回落更新 |
+| 5 | 🔵 | New | `OPS.md` §1「无配置档不写盘。」缺「启动时」限定，与同节「PATCH 在该路径生成文件」并读 |
+| 6 | 🟡 | New | 批档 §4 用户批准段为空而 §5 已「实施完成」；§1 记「自动推进：未授权 · 本批尚无批级授权」 |
+| 7 | 🔵 | New | `thincoder-server/README.md` §2 未记内置缺省态的「cwd 须可写」前提（db 与保存路径俱锚 cwd） |
+
+VERDICT: changes-required
+计数：🔴 1 · 🟡 3 · 🔵 3 · 合计 7
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
+**状态行**：实施完成
+
+
+
+## 实施记录
+
+### 1. 落点与形状
+
+| 档 | 改动 |
+|---|---|
+`src/ops/config.mjs` | 新增 `DEFAULT_HOST = "0.0.0.0"`、`DEFAULT_CONFIG_NAME = "config.json"`、`defaultConfigObject()`；抽出 `configWarnings(config)` 两径共用；`loadConfig` 空路径走内置缺省分支，返回多一个 `configSource`（`"defaults"` ∥ `"file"`）
+`bin/thincoder-server.mjs` | `parseArgs` 去掉「缺 --config 即抛」；`--config=` 空值与 `--config ""` 归一为 `null`；`USAGE` 补省略说明；入口在缺省态记 `config_defaults` 警告
+`src/gateway/config-admin.mjs` | `readConfigFile` 遇 `ENOENT` 回落到 `defaultConfigObject()`（其余读错仍 500，非合法 JSON 仍 500）
+
+`defaultConfigObject()` 含 `host`，这是控制台「首次保存」能生成可载入文件的前提。
+
+### 2. 验证读数
+
+| 判据 | 读数 |
+|---|---|
+本批单元测试 | **10 pass / 0 fail**（`node --test docs/batches/2026-12-08-server-config-optional.test.mjs`）
+server 既有测试 | **21 pass / 0 fail**（带 `--import ./test/rc-resolve.mjs`）
+真实启动（临时目录、无参数） | `healthz` 200 `{"status":"ok","db":"ok"}`；`ready` 行 `host=0.0.0.0 port=8787 routes=142`；库落 `<cwd>/data/gateway.db`
+启动不写盘 | 目录内只有 `data/gateway.db`（+`-shm`/`-wal`），**无 `config.json`**
+`config_defaults` 日志 | 真实出现，逐字为「无 --config：用内置缺省启动（host = 0.0.0.0、port = 8787、db = …）；控制台保存将写入 …/config.json」
+`0.0.0.0` 警告 | 真实出现（用户裁定第 2 条要求）
+文档门 | `DOC-CHECK GATE: PASS`（`mode=gate`，两档）
+
+日志中文在 PowerShell 控制台显示为乱码，用 node 按 UTF-8 解码确认**字节内容正确**——是控制台编码，不是写入面问题。
+
+### 3. fail-closed 未放松
+
+显式给路径时行为逐字不变：文件不存在 ⇒ 「配置档不可读」拒启；非合法 JSON ⇒ 拒启。宽松只作用于「省略 `--config`」这一态。用例 `loadConfig(显式路径)：文件不存在仍拒启` 与 `非 JSON 仍拒启` 各钉住一侧。
+
 ## §6 验证与收口（父代理）
