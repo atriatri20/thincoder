@@ -45,7 +45,9 @@
 | `thincoder-server/src/ledger/items.mjs` | 三条写路径写指纹；`itemView` 出 `contentHash` |
 | `docs/core/design/TEAM-LEDGER.md` | §1 补指纹判据与成本口径 |
 | `docs/server/design/ledger/LEDGER.md` | §3 补列面与指纹判据 |
-| `docs/server/design/store/STORE.md` | §2 补 v29 段（增列 + 存量回填）；本档此前漏列于机读清单 |
+| `thincoder-server/src/ledger/content-hash.mjs` | 新建：跨仓协议的服务端字面副本 |
+| `test/integration/ledger-read-cross-project.test.mjs` | `schemaVersion` 断言 4→5（schema 升版） |
+| `docs/server/design/store/STORE.md` | §2 补 v29 段（增列 + 存量回填）与 v30 幂等补齐 |
 | `docs/batches/2026-12-08-team-ledger-content-hash.test.mjs` | 新建单元测试 |
 
 ## 验收判据
@@ -53,10 +55,13 @@
 1. **指纹相同 ⇒ 零写请求**：两侧内容一致时，一轮同步只发列表请求，不发 POST/PATCH。
 2. **指纹不同 ⇒ 正常同步**：内容任一列变化，指纹必变，该行照常推/拉。
 3. **指纹方向正确**：团队侧指纹不同且较新 ⇒ 拉；本机侧指纹不同且较新 ⇒ 推。
-4. **旧行无指纹不影响**：`content_hash` 为 NULL 的行按逐字段比对处理，并在写面补算出指纹。
+4. **旧行无指纹不影响**：`content_hash` 为 NULL 的行按行内容**当场算指纹再比**（与列值比对等价，不是另一条逐字段比对臂），并在写面开库 / 拉取落行时补写列值。
 5. **两侧算值同源**：同一组四列在客户端与服务端算出同一 md5（用例钉住字面）。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -72,6 +77,25 @@
 
 VERDICT: changes-required
 计数：🔴 1 · 🟡 3 · 🔵 3（共 7）；必修行 = #1 #2 #3。
+
+### 轮次 2（评审子代理）
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🟡 | New | `thincoder-core/team-ledger.mjs` `runSync` 头注「标题/状态/正文三者一致就不拉」 vs 同函数 `localHashOf` / `teamHashOf` 的四列指纹判据 |
+| 2 | 🟡 | New | 测试档用例名「前置条件：指纹由写入面维护，旧行在开库时补算——不存在陈旧指纹导致的误跳过」正文未断言该二事；`docs/core/design/TEAM-LEDGER.md` §5 的「收口重锚」无用例 |
+| 3 | 🟡 | New | 批档 §2「验收判据」#4「按逐字段比对处理」 vs `docs/core/design/TEAM-LEDGER.md` §1「不是另一条逐字段比对臂」 |
+| 4 | 🟡 | New | `ddl-v29.mjs` 头注「回填放在迁移段内」——该段在已部署后被改写；`migrations.mjs` 头注「append-only」 |
+| 5 | 🟡 | New | 批档 §2「受影响文件（机读清单）」无 `thincoder-server/src/ledger/content-hash.mjs` 与 `test/integration/ledger-read-cross-project.test.mjs`，§5 实施记录两者俱在 |
+| 6 | 🔵 | New | `thincoder-core/team-ledger.mjs` 悬空 JSDoc「同步面取行的唯一口径」 |
+| 7 | 🔵 | New | 测试档 `const { applyPulledRows } = await import` 导入后无引用 |
+| 8 | 🔵 | New | `ddl-v29.mjs` 存量行升级路径无测试；`docs/server/design/store/STORE.md` §3 要求验「回填」 |
+| 9 | 🔵 | New | `thincoder-core/team-ledger.mjs` `fetchTeamRows` 每轮仍全量取行与正文 |
+| 10 | 🔵 | New | 批档 §5「7 pass / 0 fail」 vs 测试档 8 个 `test(` 用例 |
+
+计数：🔴 0 · 🟡 5 · 🔵 5（共 10）；必修行 = 无（🟡 均列为可选，随下一轮顺手修）。
+
+VERDICT: pass
 
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）

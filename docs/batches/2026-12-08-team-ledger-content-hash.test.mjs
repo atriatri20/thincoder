@@ -21,7 +21,6 @@ const serverHash = await import(new URL("ledger/content-hash.mjs", SERVER).href)
 const { _setLedgerDirForTest, _resetLedgerDirForTest } = await import(new URL("ledger-db.mjs", CORE).href)
 const { ledgerAdd, ledgerBindBatch, ledgerClose, ledgerQuery, ledgerReclaimBatch, ledgerUpdate } = await import(new URL("ledger.mjs", CORE).href)
 const { runSync, _setGitRunnerForTest } = await import(new URL("team-ledger.mjs", CORE).href)
-const { applyPulledRows } = await import(new URL("team-ledger-pull.mjs", CORE).href)
 
 const REPO = "https://gitee.com/shanghai-xinbo/demo.git"
 const REPO_KEY = "gitee.com/shanghai-xinbo/demo"
@@ -234,4 +233,67 @@ test("前置条件：指纹由写入面维护，旧行在开库时补算——�
   assert.equal(row.content_hash, contentHashOfItemRow(row))
   // 缺值归一两侧同口径：null 与 "" 不得算成两个指纹
   assert.equal(contentHashOf({ status: "待讨论", title: "x", detail: null, closedAt: null }), contentHashOf({ status: "待讨论", title: "x", detail: "", closedAt: "" }))
+})
+
+test("旧库行指纹为 NULL ⇒ 写面开库时被补齐", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const id = ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: "待补行" } })
+  const { openLedger } = await import(new URL("ledger-db.mjs", CORE).href)
+  let db = openLedger(dir, { create: true, boundary: dir })
+  try { db.prepare("UPDATE items SET content_hash = NULL WHERE id = ?").run(id) } finally { db.close() }
+  // 再开一次写面 ⇒ backfillContentHashes 补齐
+  db = openLedger(dir, { create: true, boundary: dir })
+  try {
+    const row = db.prepare("SELECT * FROM items WHERE id = ?").get(id)
+    assert.match(String(row.content_hash ?? ""), /^[0-9a-f]{32}$/, "写面开库必须补齐 NULL 指纹")
+    assert.equal(row.content_hash, contentHashOfItemRow({ status: row.status, title: row.title, evidence: row.evidence, closed_at: row.closed_at }))
+  } finally { db.close() }
+})
+
+test("拉取落行也写指纹（否则下一轮会反复拉同一行）", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const uid = "0190a000-0000-7000-8000-0000000000bb"
+  const server = makeFakeServer([{
+    uid, repo: REPO_KEY, status: "待讨论", title: "团队端新行", detail: "正文",
+    owner: "tester", createdAt: "2026-12-08T00:00:00.000Z", updatedAt: "2026-12-08T00:00:01.000Z", closedAt: null,
+    contentHash: serverHash.contentHashOf({ status: "待讨论", title: "团队端新行", detail: "正文", closedAt: null }),
+  }])
+  const realFetch = globalThis.fetch
+  globalThis.fetch = server.fetchImpl
+  try {
+    const r1 = await runSync("http://team", "tok", dir, { includeArchived: true })
+    assert.equal(r1.pull.created, 1)
+    const pulled = ledgerQuery({ cwd: dir, boundary: dir }).find((r) => r.uid === uid)
+    assert.equal(pulled.content_hash, contentHashOfItemRow(pulled), "拉取落行当笔写指纹")
+    const r2 = await runSync("http://team", "tok", dir, { includeArchived: true })
+    assert.equal(r2.pull.total, 0, "第二轮不得重复拉同一行")
+  } finally { globalThis.fetch = realFetch }
+})
+
+test("服务端 v29/v30 迁移：带存量行的库升级后指纹全部补齐且与同口径一致", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const { migrate } = await import(new URL("store/migrations.mjs", SERVER).href)
+  const db = new DatabaseSync(":memory:")
+  // 造 v28 形态的表（无 content_hash）+ 存量行，user_version 设到 28
+  db.exec(`CREATE TABLE team_ledger_items (
+    uid TEXT PRIMARY KEY, repo TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('待讨论','待设计','在途','待核销','已核销','已废弃')),
+    title TEXT NOT NULL, detail TEXT, owner TEXT NOT NULL, created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT, closed_at TEXT)`)
+  const ins = db.prepare("INSERT INTO team_ledger_items (uid,repo,status,title,detail,owner,created_by,created_at,updated_at,closed_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+  ins.run("u1", "r", "待讨论", "标题A", null, "o", "c", "2026-12-01T00:00:00.000Z", null, null)
+  ins.run("u2", "r", "已核销", "标题B", "正文", "o", "c", "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z", "2026-12-02T00:00:00.000Z")
+  db.exec("PRAGMA user_version = 28")
+  migrate(db, { migrations: [{ v: 29, up: (await import(new URL("store/migrations/ddl-v29.mjs", SERVER).href)).migrateTeamLedgerAddContentHash }] })
+  const rows = db.prepare("SELECT uid, status, title, detail, closed_at, content_hash FROM team_ledger_items ORDER BY uid").all()
+  assert.equal(rows.length, 2, "存量行不得丢")
+  for (const r of rows) {
+    assert.match(String(r.content_hash ?? ""), /^[0-9a-f]{32}$/, `存量行 ${r.uid} 指纹必须被回填`)
+    assert.equal(r.content_hash, serverHash.contentHashOfTeamRow(r), "回填值须与同口径算值一致")
+  }
+  db.close()
 })

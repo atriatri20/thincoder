@@ -302,10 +302,6 @@ function queryOf(rest, cwd) {
 
 // ── 同步（2026-12-08 用户裁定——两账同步；TEAM-LEDGER.md §4）────────────────────
 
-/** 同步面取行的唯一口径：先按 `resolveLedgerRoot(cwd, boundary)` 折成**项目根**，再读该根的整本账。
- *  两条入口（显式 `sync` 传会话锚、自动面传动作目标路径）都过这一处——否则「在项目子目录里会话」
- *  会因界的取法不同而得空集，与「本来就没账」不可区分。 */
-
 /** 单行上送：**本机账为源**——团队账行是本机账行的投影，两账以 `uid` 关联（同形 UUIDv7）。
  *  携本机 `uid` 上送（服务端 `createItem` 接受客户端 `uid`——团队账主键 = 本机 uid，这正是行身份同形的用途）；
  *  服务端按 uid 走既有行的状态机（终态门 + 迁移表）——非法迁移 ⇒ 该行抛，由 `runSync` 收为 `failed`，其余行照推。
@@ -370,8 +366,9 @@ const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.content
  *  ① 推：本机账较新（或团队端还没有这一 uid）的行，逐行上送（服务端按 uid upsert）；
  *  ② 拉：团队端较新（或本机还没有这一 uid）的行，落回本机账（`team-ledger-pull.mjs`）。
  *  **冲突口径**：同 uid 两侧都在时比 `updated_at`，较新者胜、相等则两侧都不动（幂等）。两侧时间戳
- *  同为 ISO 串（本机 `nowIso()`、服务端 `new Date(now).toISOString()`），可直比。拉取另有一条内容判据：
- *  标题/状态/正文三者一致就不拉——刚推上去的行服务端时间必然更新，只看时间会把它原样拉回一次。
+ *  同为 ISO 串（本机 `nowIso()`、服务端 `new Date(now).toISOString()`），可直比。拉取的主判据是**内容指纹**：
+ *  两侧 `content_hash` 相等就不拉（`localHashOf` / `teamHashOf`），指纹含 `closed_at` 参与——首次收敛时
+ *  本机与团队的收口时刻不同，会各拉一次把 `closed_at` 对齐，之后稳定。
  *  `includeArchived` 只作用于**推**：默认只推未决四态；**拉**恒不分状态——团队端把某行归档了，
  *  那是本机必须跟随的真实状态变化。
  *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（无根 ⇒ 显式失败）。`boundary` 缺省 = `cwd`：
