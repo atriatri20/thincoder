@@ -86,10 +86,17 @@ async function request(server, token, method, path, body = null) {
       signal: AbortSignal.timeout(TEAM_FETCH_TIMEOUT_MS),
     })
   } catch {
-    throw new Error("服务器不可达——团队账不可用（零离线缓存）")
+    const err = new Error("服务器不可达——团队账不可用（零离线缓存）")
+    // 网络不可达对本轮每一行都成立：标 `fatal` 让推送循环立即中止，而不是每行各吃一次超时。
+    err.fatal = true
+    throw err
   }
   const text = await res.text().catch(() => "")
-  if (res.status === 401) throw new Error("登录已失效——请重新登录")
+  if (res.status === 401) {
+    const err = new Error("登录已失效——请重新登录")
+    err.fatal = true
+    throw err
+  }
   let payload = null
   try {
     payload = JSON.parse(text)
@@ -306,13 +313,17 @@ function queryOf(rest, cwd) {
 // ── 同步（2026-12-08 用户裁定——两账同步；TEAM-LEDGER.md §4）────────────────────
 
 /** 整仓级拒绝：对仓内每一行都成立，逐行重试没有信息价值。
- *  `403` 恒为整仓级（服务端 `requireWrite`——无 `can.write`）；`400` 只有「该仓未登记」是整仓级，
- *  其余 400（非法状态迁移、正文超长、uid 形非法）都是**行级**，必须继续试下一行。
+ *  - `fatal`：网络不可达 ∥ 401 登录失效——本轮所有行必然同败（否则每行各吃一次超时）。
+ *  - `403`：服务端 `requireWrite`——无 `can.write`。
+ *  - `404`：`pushRow` 只发建面 POST，建面 404 只可能是**仓不可见**（服务端 `createItem` 的 `!can.view`
+ *    分支；行不存在是 `updateItem`/`closeItem` 的面，不在推送路径上）。
+ *  - `400`：只有「该仓未登记」是整仓级；其余 400（非法状态迁移、正文超长、uid 形非法）是**行级**，继续试下一行。
  *  判据优先用状态码；「未登记」这一支只能靠文案（服务端两类 400 同 `error.type`）——
  *  文案若改，最坏退化成逐行试（即本条优化之前的行为），不会错判成中止。 */
 function isRepoLevelError(e) {
+  if (e?.fatal === true) return true
   const status = e?.status
-  if (status === 403) return true
+  if (status === 403 || status === 404) return true
   return status === 400 && String(e?.message ?? "").includes("该仓未登记")
 }
 
@@ -389,8 +400,9 @@ const teamHashOf = (row) => (typeof row?.contentHash === "string" && row.content
  *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（无根 ⇒ 显式失败）。`boundary` 缺省 = `cwd`：
  *  两个调用点（工具面 `case "sync"` 传会话锚、自动面传已折好的项目根）都满足「`cwd` 自身即根或界」，
  *  所以显式面在**会话锚不是项目根**（工作区根 / 更上层）时会明确报「未找到项目根」，而不是静默回空集。
- *  单行失败不中断整轮（该行记 `failed`，其余照走）；**整仓级拒绝**（无写权 403 ∥ 该仓未登记 400）一旦确认
- *  即中止本轮推送——仓内其余行结论相同，逐行重试没有信息价值（`isRepoLevelError`）。网络 / 认证类失败在首次请求即抛，由调用面处置。 */
+ *  单行失败不中断整轮（该行记 `failed`，其余照走）；**整仓级拒绝**（网络/401 这类 fatal ∥ 无写权 403 ∥
+ *  仓不可见 404 ∥ 该仓未登记 400）一旦确认即中止本轮推送——仓内其余行结论相同，逐行重试没有信息价值
+ *  （`isRepoLevelError`）。首个列表请求（`fetchTeamRows`）的失败仍直接抛给调用面。 */
 export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd } = {}) {
   const repo = deriveRepoOrFail(cwd)
   const { resolveLedgerRoot } = await import("./ledger-db.mjs")

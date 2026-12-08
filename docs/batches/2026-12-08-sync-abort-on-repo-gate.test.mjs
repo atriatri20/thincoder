@@ -2,7 +2,7 @@
 // 覆盖本批验收：整仓级拒绝（403 ∥ 该仓未登记 400）中止本轮推送，行级 400 不中止。
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -11,7 +11,9 @@ const db = await import(new URL("ledger-db.mjs", CORE).href)
 const ledger = await import(new URL("ledger.mjs", CORE).href)
 const team = await import(new URL("team-ledger.mjs", CORE).href)
 db._setLedgerDirForTest(mkdtempSync(join(tmpdir(), "abort-ledger-")))
-team._setGitRunnerForTest(() => ({ status: 0, stdout: "https://gitee.com/shanghai-xinbo/abort-demo.git\n" }))
+const REPO = "https://gitee.com/shanghai-xinbo/abort-demo.git"
+// 假 git 面按 `realGitRun` 的契约返回**字符串**（`String(...).trim()`）：`rev-parse` ⇒ 项目根，其余 ⇒ origin 原文。
+team._setGitRunnerForTest((cwd, args) => (args[0] === "rev-parse" ? cwd : REPO))
 
 function makeProject() {
   const dir = mkdtempSync(join(tmpdir(), "abort-proj-"))
@@ -19,14 +21,24 @@ function makeProject() {
   return dir
 }
 
-/** 假服务器：`postError` 决定 POST 的表现；每次请求都记进 `calls`。 */
-function fakeServer({ postError = null } = {}) {
+/** 假服务器：`postError` 决定 POST 的表现，`networkFail` 模拟不可达；每次请求都记进 `calls`。 */
+function fakeServer({ postError = null, networkFail = false } = {}) {
   const calls = []
+  const repos = []
   const server = {
     calls,
+    repos,
     fetch: async (url, init = {}) => {
       const path = String(url).replace("http://team.test", "")
       calls.push({ method: init.method ?? "GET", path })
+      if (networkFail) throw new Error("simulated network failure")
+      if (init.body) {
+        try {
+          repos.push(JSON.parse(init.body).repo)
+        } catch {
+          repos.push("<unparsable>")
+        }
+      }
       if ((init.method ?? "GET") === "GET") {
         return new Response(JSON.stringify({ items: [], total: 0 }), { status: 200, headers: { "content-type": "application/json" } })
       }
@@ -77,6 +89,35 @@ test("整仓级 403（无写权）⇒ 同样中止", async () => {
   const out = await withFetch(s.fetch, () => team.runSync("http://team.test", "tok", dir, { includeArchived: true }))
   assert.equal(s.calls.filter((c) => c.method === "POST").length, 1, "只发 1 个 POST")
   assert.equal(out.push.failed, 4)
+})
+
+test("整仓级 404（仓不可见）⇒ 同样中止", async () => {
+  const dir = makeProject()
+  seed(dir, 4)
+  const s = fakeServer({ postError: { status: 404, message: "项目不存在或不可见" } })
+  const out = await withFetch(s.fetch, () => team.runSync("http://team.test", "tok", dir, { includeArchived: true }))
+  assert.equal(s.calls.filter((c) => c.method === "POST").length, 1, "只发 1 个 POST——404 在建面上只可能是仓不可见")
+  assert.equal(out.push.failed, 4)
+})
+
+test("网络不可达 ⇒ fatal，本轮不再逐行吃超时", async () => {
+  const dir = makeProject()
+  seed(dir, 6)
+  const s = fakeServer({ networkFail: true })
+  await assert.rejects(
+    () => withFetch(s.fetch, () => team.runSync("http://team.test", "tok", dir, { includeArchived: true })),
+    /服务器不可达/,
+    "首个列表请求就抛（推送阶段之前）",
+  )
+  assert.equal(s.calls.length, 1, "只发了 1 个列表请求，6 行一行都没试")
+})
+
+test("上送的 repo 是 origin 原文（假 git 面契约忠实）", async () => {
+  const dir = makeProject()
+  seed(dir, 1)
+  const s = fakeServer({})
+  await withFetch(s.fetch, () => team.runSync("http://team.test", "tok", dir, { includeArchived: true }))
+  assert.deepEqual(s.repos, [REPO], "POST body 里的 repo 必须是 origin 字符串，不是对象")
 })
 
 test("行级 400（非法状态迁移）⇒ 不中止，后续行照常尝试", async () => {
