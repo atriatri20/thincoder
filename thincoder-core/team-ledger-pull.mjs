@@ -70,8 +70,18 @@ export function applyPulledRows({ cwd, boundary, rows }) {
             .run(uid, DEFAULT_KIND, status, title, detail, createdAt ?? updatedAt, updatedAt, closedAt)
           applied.push({ uid, action: "created", ...(notes.length ? { note: notes.join("；") } : {}) })
         } else {
-          db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ? WHERE uid = ?")
-            .run(status, title, detail, updatedAt, closedAt, uid)
+          // 退回 `待讨论` 同笔解绑三件（需求档 §②.5「在途或待核销退回待讨论……并解绑
+          // task_book、trigger、executor」）：留着的指针会让 `resolveBatchRows`（按 task_book 选行、
+          // 不看状态）把这条已退回的行继续算作原批成员，下一轮收口重锚会去改挂它、追加证据。
+          const unbind = status === "待讨论"
+          if (unbind) {
+            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ?, task_book = NULL, trigger = NULL, executor = NULL WHERE uid = ?")
+              .run(status, title, detail, updatedAt, closedAt, uid)
+            if (taskBook != null) notes.push("退回 待讨论 ⇒ 同笔解绑 task_book / trigger / executor（需求档 §②.5）")
+          } else {
+            db.prepare("UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ? WHERE uid = ?")
+              .run(status, title, detail, updatedAt, closedAt, uid)
+          }
           applied.push({ uid, action: "updated", ...(notes.length ? { note: notes.join("；") } : {}) })
         }
       }

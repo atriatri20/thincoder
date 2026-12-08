@@ -7,7 +7,7 @@
  * 单测跟批走（用完即删）：不锁文本、不锁位置，只断言「给什么输入 → 得到什么输出」。
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -281,6 +281,25 @@ test("回收推进 updated_at：重开并档不会被下一轮同步翻回旧态
   try {
     await runSync("http://team", "tok", dir, { includeArchived: true })
     assert.equal(ledgerQuery({ cwd: dir, boundary: dir })[0].status, "在途", "本机刚回收 ⇒ 团队旧态不得把它拉回去")
+  } finally { globalThis.fetch = realFetch }
+})
+
+test("服务端不可达：本机写操作照常成功，同步失败不拖垮写路径", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => { throw new Error("ECONNREFUSED") }
+  try {
+    // 写账这件事本身必须照常成功——同步是后置动作，不能反过来让账写失败
+    const id = ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: "不可达时的写账" } })
+    assert.ok(typeof id === "number" && id > 0)
+    assert.equal(ledgerQuery({ cwd: dir, boundary: dir }).length, 1)
+    // 同步面：runSync 在首次请求即抛（网络类），自动面把它收敛成 { error } 而不外抛
+    await assert.rejects(async () => runSync("http://team", "tok", dir, {}), /服务器不可达/)
+    const settled = await autoSync.autoSyncOnce(dir)
+    assert.ok(typeof settled.error === "string" && settled.error !== "", "自动面收敛成 error 读数")
+    assert.equal(ledgerQuery({ cwd: dir, boundary: dir }).length, 1, "本机账仍在")
   } finally { globalThis.fetch = realFetch }
 })
 

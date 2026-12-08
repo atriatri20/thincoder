@@ -63,7 +63,8 @@ function unref(handle) {
 
 /**
  * 跑一轮双向同步（未登录 ⇒ `{ skipped: "未登录" }`，零网络；已在跑 ⇒ `{ skipped: "在飞" }`）。
- * 永不抛：失败收敛成 `{ error }` 记入 `lastState`（调用方是本机账写路径，不能被同步拖垮）。
+ * 永不抛：抛错与逐行失败都收敛成返回值（`{ error }` / `result.*.failed`），并各走一条去重的 stderr
+ * 出口（`reportOnce`）——调用方是本机账写路径，不能被同步拖垮，也不能静默。
  * `cwd` 是**动作目标路径**（可能只是项目内的某个子目录），`boundary` 是会话锚——先按同一判据
  * （`resolveLedgerRoot`）折成项目根再同步：同步的记账单位是项目根，不是写动作碰巧落在的那个目录。
  * @param {string} cwd 动作目标路径
@@ -73,31 +74,44 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
   if (typeof cwd !== "string" || cwd === "") return { skipped: "无会话项目根" }
   const ready = teamReady()
   if (ready === null) return { skipped: "未登录" }
-  if (inflight.has(cwd)) return { skipped: "在飞" }
-  inflight.add(cwd)
+  const { resolveLedgerRoot } = await import("./ledger-db.mjs")
+  const derived = resolveLedgerRoot(cwd, boundary)
+  if (!derived) return { skipped: "无项目根" }
+  // 单飞键 = **项目根**（不是动作目标路径）：定时器传根、写后触发传子目录，若按 cwd 记键，
+  // 同一本账会有两个键、两轮并发跑，`applyPulledRows` 各开 BEGIN IMMEDIATE ⇒ SQLITE_BUSY 与重复上送。
+  const key = derived.root
+  if (inflight.has(key)) return { skipped: "在飞" }
+  inflight.add(key)
   try {
-    const { resolveLedgerRoot } = await import("./ledger-db.mjs")
-    const derived = resolveLedgerRoot(cwd, boundary)
-    if (!derived) return { skipped: "无项目根" }
     const { runSync } = await import("./team-ledger.mjs")
     // 自动面推**六态全量**（`includeArchived: true`）：团队账是本机账的镜像，归档行也是账的一部分。
     // 只推未决四态会让「账上全是归档行」的项目静默同步 0 条——那正是「一条也没同步过去」的成因。
     // 成本可控：冲突按 updated_at 判，首轮之后团队侧恒不旧于本机 ⇒ 后续周期只发列表请求。
-    const result = await runSync(ready.server, ready.token, derived.root, { includeArchived: true })
-    lastLogged.delete(cwd) // 这一轮成功 ⇒ 下一次失败要重新出声
+    const result = await runSync(ready.server, ready.token, key, { includeArchived: true })
+    // 逐行失败也是失败：`runSync` 不抛，把这些行收在 `push.failed` / `pull.failed` 里。
+    // 只印抛错会把「团队端 400 非法迁移 / uid 属别仓 / 证据超长」这类静默掉——与「一条也没同步过去
+    // 却没人知道」是同一形态，所以走同一条去重出口。
+    const failed = (result?.push?.failed ?? 0) + (result?.pull?.failed ?? 0)
+    if (failed > 0) {
+      const first = [...(result.push?.rows ?? []), ...(result.pull?.rows ?? [])].find((r) => r.action === "failed")
+      reportOnce(key, `${failed} 行未能同步${first?.why ? `（如：${first.why}）` : ""}`)
+    } else {
+      lastLogged.delete(key) // 这一轮全成 ⇒ 下一次失败要重新出声
+    }
     return result
   } catch (e) {
-    const error = String(e?.message ?? e)
-    // 失败要有出口：只在「这条错误与上次不同」时印一行（60s 周期的网络故障不会刷屏），
-    // 走 stderr——与 CLI 既有的 `[mcp]` 告警同一种可见性。静默失败正是「一条也没同步过去却没人知道」的成因。
-    if (lastLogged.get(cwd) !== error) {
-      lastLogged.set(cwd, error)
-      console.error(`[team-sync] 自动同步失败（本机账不受影响，下一轮重试）：${error}`)
-    }
-    return { error }
+    reportOnce(key, String(e?.message ?? e))
+    return { error: String(e?.message ?? e) }
   } finally {
-    inflight.delete(cwd)
+    inflight.delete(key)
   }
+}
+
+/** 去重的失败出口：同一项目同一句话只印一次，成功后由调用方清键。 */
+function reportOnce(key, detail) {
+  if (lastLogged.get(key) === detail) return
+  lastLogged.set(key, detail)
+  console.error(`[team-sync] 自动同步未完成（本机账不受影响，下一轮重试）：${detail}`)
 }
 
 /**
@@ -110,6 +124,8 @@ export function notifyLedgerWrite(cwd, boundary = cwd) {
   if (typeof cwd !== "string" || cwd === "") return
   if (!enabled) return // 运行面未开（无端壳在用会话）——零网络，连登录态都不读
   if (teamReady() === null) return
+  // 装配时还没登录、之后才登录的会话：第一次写账把定时器补上（否则本会话内永远只有写后触发、没有拉）。
+  if (!timers.has(cwd)) startAutoSync(cwd, { boundary })
   const pending = debounces.get(cwd)
   if (pending !== undefined) clearTimeout(pending)
   const handle = setTimeout(() => {
@@ -121,7 +137,8 @@ export function notifyLedgerWrite(cwd, boundary = cwd) {
 
 /**
  * 会话装配时启动自动同步（幂等）：立刻跑一轮补齐上次会话以来的两侧改动，然后按周期对账。
- * 未登录 ⇒ 不装定时器（登录后由下一次会话或显式 `sync` 接手）。
+ * **运行面闸先开、登录判断后判**：装配时未登录也把闸打开（否则本会话内登录后写账也不会触发同步），
+ * 只是不装定时器；登录后的第一次写账由 `notifyLedgerWrite` 补装定时器并立刻对账一次。
  * @param {string} cwd 会话项目根
  * @param {{intervalMs?:number, boundary?:string}} [o] `boundary` 缺省 = `cwd`（装配面两者同一枚）
  * @returns {boolean} 是否装上了定时器
@@ -129,8 +146,8 @@ export function notifyLedgerWrite(cwd, boundary = cwd) {
 export function startAutoSync(cwd, { intervalMs = AUTO_SYNC_INTERVAL_MS, boundary = cwd } = {}) {
   if (typeof cwd !== "string" || cwd === "") return false
   if (timers.has(cwd)) return true // 幂等
-  if (teamReady() === null) return false
-  enabled = true // 端壳声明「有人在用这个会话」⇒ 打开写后触发面
+  enabled = true // 端壳声明「有人在用这个会话」⇒ 打开写后触发面（与是否已登录无关）
+  if (teamReady() === null) return false // 未登录 ⇒ 不装定时器（闸已开，登录后首写补装）
   const handle = setInterval(() => { void autoSyncOnce(cwd, boundary) }, intervalMs)
   timers.set(cwd, unref(handle))
   void autoSyncOnce(cwd, boundary)
@@ -142,13 +159,13 @@ export function _setAutoSyncEnabledForTest(v) {
   enabled = v === true
 }
 
-/** 测试冲一次去抖（把「等墙钟」换成「显式触发」——慢机器上等计时的断言会变成假绿）。 */
-export function _flushDebounceForTest(cwd) {
+/** 测试冲一次去抖（把「等墙钟」换成「显式触发」：取消计时器并真的跑一轮，调用方 await 它）。 */
+export async function _flushDebounceForTest(cwd, boundary = cwd) {
   const pending = debounces.get(cwd)
-  if (pending === undefined) return false
+  if (pending === undefined) return { skipped: "无待冲的去抖" }
   clearTimeout(pending)
   debounces.delete(cwd)
-  return true
+  return autoSyncOnce(cwd, boundary)
 }
 
 /** 测试复位（清定时器 / 去抖 / 记录，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */

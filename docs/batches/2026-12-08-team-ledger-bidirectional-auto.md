@@ -32,10 +32,10 @@
 | 档 | 分拆方案 |
 |---|---|
 | `thincoder-core/team-sync-auto.mjs` | 新建：自动同步编排（定时器 / 写后触发 / 双向对账 / 冲突判 / 失败不阻塞） |
-| `thincoder-core/team-ledger.mjs` | 加导出的 `runSyncOnce`（单次双向同步入口，供自动面复用）；`sync` 动作保留 |
-| `thincoder-core/ledger-cmd.mjs` | 七个写函数成功后各调一次 `notifyLedgerWrite`（fire-and-forget） |
-| `thincoder-core/ledger-pull.mjs` | 新建：把团队行落到本机账（机器写入面，不重跑用户写门；受 DDL CHECK 约束时降级并在回执点名） |
-| `thincoder-core/agent/assemble.mjs` | 装配尾部启动自动同步（登录态为前提，未登录零网络） |
+| `thincoder-core/team-ledger.mjs` | `runSync` 改双向对账并导出（显式 `sync` 与自动面共用）；`sync` 动作保留 |
+| `thincoder-core/ledger-cmd.mjs` | 五个写函数成功后各调一次 `notifySync`（fire-and-forget） |
+| `thincoder-core/team-ledger-pull.mjs` | 新建：把团队行落到本机账（机器写入面，不重跑用户写门；受 DDL CHECK 约束时降级并在回执点名） |
+| `thincoder-cli/src/cli/make-agent.mjs` | 装配尾部 `startAutoSync`（端壳打开运行面闸；核装配不装） |
 | `docs/core/design/TEAM-LEDGER.md` | §1/§3/§4 改到自动双向的真值 |
 | `docs/core/design/LEDGER.md` | §9 边界删掉「不做……同步」那条，改指 TEAM-LEDGER 的自动同步 |
 | `docs/server/design/ledger/LEDGER.md` | §3 补「拉取走 `GET /api/client/ledger?repo=` 既有端点，服务端零新增」 |
@@ -51,7 +51,7 @@
 3. **拉**：团队端新行（本机无此 uid）⇒ 落到本机账。
 4. **冲突**：同 uid 两侧都改过 ⇒ 较新 `updated_at` 一侧胜，另一侧被覆盖。
 5. **幂等**：两侧一致时再跑一轮 ⇒ 零写（零 fetch POST/PATCH）。
-6. **失败不阻塞**：服务端不可达 ⇒ 本机写操作照常成功，同步静默记失败。
+6. **失败不阻塞但有出口**：服务端不可达 ⇒ 本机写操作照常成功；同步把错误收敛成 `{ error }` 并印一行去重的 `[team-sync]` 告警（不是静默）。
 7. **DDL 咬合降级**：团队端 `在途`/`待核销` 行拉回本机时本机无 `task_book` ⇒ 落 `待讨论` 并在回执点名原因（不伪造指针）。
 
 ## §3 设计评审（评审子代理）
@@ -73,6 +73,38 @@
 
 VERDICT: changes-required
 计数：🔴 1 · 🟡 4（必修 3：#2 #3 #4）· 🔵 3
+
+### 轮次 2（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🔴 | New | `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-LEDGER.md`「本地台账不自动写团队账；两账以 `uid` 关联，同步由端侧 `team_ledger` 的 `sync` 显式发起（本机账为源、团队账为同步目标）」 |
+| 2 | 🔴 | New | `docs/server/design/ledger/LEDGER.md` §3「同步由端侧 `team_ledger` 的 `sync` 动作显式发起：读本机账当前项目的行，逐行上送团队账。**本机账为源、团队账为同步目标**」∥ 同节「**拉（团队 → 本机）走服务端既有端点，本档零新增**」∥ `docs/core/design/TEAM-LEDGER.md` §1「**同步是自动的**」 |
+| 3 | 🟡 | New | `docs/core/design/TEAM-LEDGER.md` §1「开门只有一条路：端壳装配时 `startAutoSync` 把闸打开（本仓 = CLI `make-agent.mjs`）」 |
+| 4 | 🟡 | New | `thincoder-core/team-ledger.mjs`「两条入口（显式 `sync` 传会话锚、自动面传动作目标路径）都过这一处」∥ `case "sync"` 与 `team-sync-auto.mjs` `autoSyncOnce` 的 `runSync(...)` 调用均不传 `boundary` |
+| 5 | 🔵 | New | `thincoder-core/team-sync-auto.mjs` `stopAutoSync` / `lastSyncState`（全仓零消费者） |
+| 6 | 🔵 | New | `docs/batches/2026-12-08-team-ledger-bidirectional-auto.test.mjs`「`await new Promise((r) => setTimeout(r, autoSync.WRITE_DEBOUNCE_MS + 150))`」 |
+
+VERDICT: changes-required
+计数：🔴 2 · 🟡 2（必修 2：#1 #2）· 🔵 2
+
+### 轮次 3（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🟡 | New | `thincoder-core/team-ledger-pull.mjs`「UPDATE items SET status = ?, title = ?, evidence = ?, updated_at = ?, closed_at = ? WHERE uid = ?」∥ `docs/core/requirements/ENGINEERING-MODE-V2-SPEC-LEDGER.md` §②.5「并解绑 task_book、trigger、executor」∥ `docs/core/design/TEAM-LEDGER.md` §4「**拉是机器写入，不重跑用户写门**」 |
+| 2 | 🟡 | New | `thincoder-core/team-sync-auto.mjs` `autoSyncOnce`「if (lastLogged.get(cwd) !== error) {」只在 catch 印 stderr；`runSync` 的 `push.failed` / `pull.failed` 被 `void autoSyncOnce(cwd, boundary)` 丢弃 ∥ `docs/core/design/TEAM-LEDGER.md` §1「**失败不阻塞但有出口**」 |
+| 3 | 🟡 | New | `docs/core/design/TEAM-LEDGER.md` §1「**当前只有 CLI 端壳接了线**（`thincoder-cli/src/cli/make-agent.mjs` 装配尾调 `startAutoSync`）」 |
+| 4 | 🟡 | New | `thincoder-core/team-sync-auto.mjs` `startAutoSync`「if (teamReady() === null) return false // 未登录 ⇒ 不装定时器」先于「enabled = true」 |
+| 5 | 🟡 | New | 批次 §2 验收 6「服务端不可达 ⇒ 本机写操作照常成功，同步静默记失败。」—— `docs/batches/2026-12-08-team-ledger-bidirectional-auto.test.mjs` 11 条用例无不可达路径 |
+| 6 | 🔵 | New | `thincoder-core/team-sync-auto.mjs`「if (inflight.has(cwd)) return { skipped: "在飞" }」——键为原始 `cwd`，取根在 `resolveLedgerRoot(cwd, boundary)` ∥ `docs/core/design/TEAM-LEDGER.md` §1「**同项目单飞**（同一 `cwd` 同时只跑一轮）」 |
+| 7 | 🔵 | New | `thincoder-core/team-sync-auto.mjs`「永不抛：失败收敛成 `{ error }` 记入 `lastState`」——`lastState` 已不存在（现为 `lastLogged`） |
+| 8 | 🔵 | New | 批次 §2 机读清单「\| `thincoder-core/ledger-pull.mjs` \| 新建」∥ 实档 `team-ledger-pull.mjs`；清单「\| `thincoder-core/agent/assemble.mjs` \|」∥ 实际接线在 `thincoder-cli/src/cli/make-agent.mjs` |
+| 9 | 🔵 | New | `thincoder-core/team-sync-auto.mjs` `_flushDebounceForTest`「测试冲一次去抖（把「等墙钟」换成「显式触发」」——实体现只 `clearTimeout`，不触发同步 |
+| 10 | 🔵 | New | `docs/batches/2026-12-08-team-ledger-bidirectional-auto.test.mjs`「import { mkdtempSync, rmSync, writeFileSync } from "node:fs"」——`rmSync` 全档零调用 |
+
+VERDICT: changes-required
+计数：🔴 0 · 🟡 5（必修 2：#1 #2）· 🔵 5
 
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
