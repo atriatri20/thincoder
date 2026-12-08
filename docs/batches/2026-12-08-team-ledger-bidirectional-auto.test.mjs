@@ -211,6 +211,28 @@ test("DDL 咬合降级：团队在途行无本机 task_book ⇒ 落 待讨论 �
   assert.equal(local[0].task_book, null)
 })
 
+test("自动面推归档行：includeArchived:true 时归档行也上账", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const id = ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: "已归档行" } })
+  // 夹具直接把行置成归档态（用户写门要 待核销 才能核销——本目录只为造一条归档行）
+  const { openLedger } = await import(new URL("ledger-db.mjs", CORE).href)
+  const db = openLedger(dir, { create: true, boundary: dir })
+  try { db.prepare("UPDATE items SET status = '已核销' WHERE id = ?").run(id) } finally { db.close() }
+  const server = makeFakeServer()
+  const realFetch = globalThis.fetch
+  globalThis.fetch = server.fetchImpl
+  try {
+    const skipped = await runSync("http://team", "tok", dir, {})
+    assert.equal(skipped.push.total, 0, "默认只推未决四态 ⇒ 归档行不推")
+    const pushed = await runSync("http://team", "tok", dir, { includeArchived: true })
+    assert.equal(pushed.push.created, 1, "自动面（includeArchived:true）必须把归档行也镜像过去")
+    const uid = ledgerQuery({ cwd: dir, boundary: dir })[0].uid
+    assert.equal(server.rows.get(uid).status, "已核销")
+  } finally { globalThis.fetch = realFetch }
+})
+
 test("拉取失败不静默：团队行标题为空 ⇒ failed 点名", () => {
   const dir = makeProject()
   _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))

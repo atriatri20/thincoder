@@ -400,7 +400,15 @@ export async function runSync(server, token, cwd, { includeArchived = false } = 
     const uid = typeof team?.uid === "string" ? team.uid : ""
     if (uid === "") continue
     const local = localByUid.get(uid)
-    if (local !== undefined && timeOf(local.updated_at) >= timeOf(team.updatedAt ?? team.updated_at)) continue // 本机不旧于团队 ⇒ 不拉
+    if (local !== undefined) {
+      if (timeOf(local.updated_at) >= timeOf(team.updatedAt ?? team.updated_at)) continue // 本机不旧于团队 ⇒ 不拉
+      // 内容相同就不拉：刚推上去的行，服务端写入时间必然晚于本机 ⇒ 只看时间会把它原样拉回来一次，
+      // 白白本地重写一遍。拉取的本义是「团队侧有本机没有的事实」，标题/状态/正文三者一致即无事可拉。
+      const sameContent = String(local.title ?? "") === String(team.title ?? "")
+        && String(local.status ?? "") === String(team.status ?? "")
+        && String(local.evidence ?? "") === String(team.detail ?? "")
+      if (sameContent) continue
+    }
     toPull.push(team)
   }
   let pullApplied = []

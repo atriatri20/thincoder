@@ -79,7 +79,10 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     const derived = resolveLedgerRoot(cwd, boundary)
     if (!derived) return { skipped: "无项目根" }
     const { runSync } = await import("./team-ledger.mjs")
-    const result = await runSync(ready.server, ready.token, derived.root, {})
+    // 自动面推**六态全量**（`includeArchived: true`）：团队账是本机账的镜像，归档行也是账的一部分。
+    // 只推未决四态会让「账上全是归档行」的项目静默同步 0 条——那正是「一条也没同步过去」的成因。
+    // 成本可控：冲突按 updated_at 判，首轮之后团队侧恒不旧于本机 ⇒ 后续周期只发列表请求。
+    const result = await runSync(ready.server, ready.token, derived.root, { includeArchived: true })
     lastState.set(cwd, { at: Date.now(), result })
     return result
   } catch (e) {
