@@ -138,6 +138,19 @@ test("显式 sync 行为不变：探活时刻未到也照常发请求", async ()
   assert.ok(s.calls.length > 0, "真的发了请求")
 })
 
+test("短档位不需要探活：冷却 60 秒 + 探活在 5 分钟后 ⇒ 到期即正常尝试", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setAutoSyncEnabledForTest(true)
+  // 第 1 档 60 秒冷却；探活时刻按实现规则也在 5 分钟后（比 until 晚）⇒ until 先到。
+  auto._setCooldownForTest(REPO, Date.now() + 60_000, Date.now() + 300_000)
+  auto._expireCooldownForTest(REPO) // 让 60 秒过去
+  const s = fakeServer({})
+  const out = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
+  assert.equal(out.skipped, undefined, "到期优先，不被更晚的探活时刻挡住")
+  assert.ok(s.calls.length > 0, "发了请求")
+})
+
 test("探活间隔常量是 5 分钟", () => {
   assert.equal(auto.REPO_PROBE_INTERVAL_MS, 300_000)
 })
