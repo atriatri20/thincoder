@@ -15,7 +15,7 @@ import test from "node:test"
 const CORE = new URL("../../thincoder-core/", import.meta.url)
 
 const { _setLedgerDirForTest, _resetLedgerDirForTest } = await import(new URL("ledger-db.mjs", CORE).href)
-const { ledgerAdd, ledgerQuery } = await import(new URL("ledger.mjs", CORE).href)
+const { ledgerAdd, ledgerQuery, ledgerReclaimBatch, ledgerUpdate } = await import(new URL("ledger.mjs", CORE).href)
 const { runSync, _setGitRunnerForTest } = await import(new URL("team-ledger.mjs", CORE).href)
 const { applyPulledRows } = await import(new URL("team-ledger-pull.mjs", CORE).href)
 const { _setConfigPathForTest, _resetConfigPathForTest } = await import(new URL("config-io.mjs", CORE).href)
@@ -190,11 +190,28 @@ test("未登录：写后触发零网络", async () => {
   const realFetch = globalThis.fetch
   globalThis.fetch = server.fetchImpl
   try {
+    autoSync._setAutoSyncEnabledForTest(true) // 先开运行面闸，才轮到「登录态门」这道判据
     autoSync.notifyLedgerWrite(dir)
     const started = autoSync.startAutoSync(dir)
     assert.equal(started, false, "未登录不装定时器")
+    const direct = await autoSync.autoSyncOnce(dir)
+    assert.equal(direct.skipped, "未登录")
     await new Promise((r) => setTimeout(r, autoSync.WRITE_DEBOUNCE_MS + 150))
     assert.equal(server.calls.length, 0, "未登录 ⇒ 一次请求都不发")
+  } finally { globalThis.fetch = realFetch }
+})
+
+test("运行面默认关：没人装配会话时写后触发零网络（测试面不会被同步污染）", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  const server = makeFakeServer()
+  const realFetch = globalThis.fetch
+  globalThis.fetch = server.fetchImpl
+  try {
+    autoSync._resetAutoSyncForTest() // 回到默认关
+    autoSync.notifyLedgerWrite(dir)
+    await new Promise((r) => setTimeout(r, autoSync.WRITE_DEBOUNCE_MS + 150))
+    assert.equal(server.calls.length, 0, "运行面未开 ⇒ 连登录态都不读，零请求")
   } finally { globalThis.fetch = realFetch }
 })
 
@@ -230,6 +247,38 @@ test("自动面推归档行：includeArchived:true 时归档行也上账", async
     assert.equal(pushed.push.created, 1, "自动面（includeArchived:true）必须把归档行也镜像过去")
     const uid = ledgerQuery({ cwd: dir, boundary: dir })[0].uid
     assert.equal(server.rows.get(uid).status, "已核销")
+  } finally { globalThis.fetch = realFetch }
+})
+
+test("回收推进 updated_at：重开并档不会被下一轮同步翻回旧态", async () => {
+  const dir = makeProject()
+  _setLedgerDirForTest(mkdtempSync(join(tmpdir(), "tc-ledger-")))
+  _setGitRunnerForTest((_cwd, args) => (args[0] === "rev-parse" ? dir : REPO))
+  const { mkdirSync } = await import("node:fs")
+  mkdirSync(join(dir, "docs", "batches"), { recursive: true })
+  const batchRel = "docs/batches/b.md"
+  writeFileSync(join(dir, batchRel), "# b\n\n**状态行**：进行中\n")
+  const id = ledgerAdd({ cwd: dir, boundary: dir, row: { kind: "tech_todo", title: "回收用例", task_book: batchRel } })
+  ledgerUpdate({ cwd: dir, boundary: dir, id, patch: { status: "在途" } })
+  ledgerUpdate({ cwd: dir, boundary: dir, id, patch: { status: "待核销" } })
+  const before = ledgerQuery({ cwd: dir, boundary: dir })[0]
+  assert.equal(before.status, "待核销")
+  const out = ledgerReclaimBatch({ cwd: dir, batch: batchRel, boundary: dir })
+  assert.equal(out.failed, null)
+  const after = ledgerQuery({ cwd: dir, boundary: dir })[0]
+  assert.equal(after.status, "在途", "回收把行放回工作位")
+  assert.notEqual(after.updated_at, before.updated_at, "回收必须推进 updated_at——否则拉取按时间判会把本机刚做的回收翻回 待核销")
+
+  // 端到端：团队侧仍是旧态 待核销 且时间戳更早 ⇒ 回收后这一轮同步不得把本机改回
+  const server = makeFakeServer([{
+    uid: after.uid, repo: "gitee.com/shanghai-xinbo/demo", status: "待核销", title: after.title,
+    detail: after.evidence, createdAt: after.created_at, updatedAt: before.updated_at,
+  }])
+  const realFetch = globalThis.fetch
+  globalThis.fetch = server.fetchImpl
+  try {
+    await runSync("http://team", "tok", dir, { includeArchived: true })
+    assert.equal(ledgerQuery({ cwd: dir, boundary: dir })[0].status, "在途", "本机刚回收 ⇒ 团队旧态不得把它拉回去")
   } finally { globalThis.fetch = realFetch }
 })
 

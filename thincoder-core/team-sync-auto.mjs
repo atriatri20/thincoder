@@ -36,6 +36,12 @@ const debounces = new Map()
 const inflight = new Set()
 /** cwd → 最近一轮读数（诊断用；不入库、不下发模型面）。 */
 const lastState = new Map()
+/** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏）。 */
+const lastLogged = new Map()
+/** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
+ *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
+ *  就会在 1.5s 后打出真实团队请求——测试跑一遍等于对着真账写一遍。默认关 = 「没人在用会话」就不发。 */
+let enabled = false
 
 /** 登录态门（唯一判据 = `teamStatus().loggedIn`；读配置失败也按未登录处理，绝不因读不到配置而发请求）。 */
 function teamReady() {
@@ -88,6 +94,12 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
   } catch (e) {
     const error = String(e?.message ?? e)
     lastState.set(cwd, { at: Date.now(), error })
+    // 失败要有出口：只在「这条错误与上次不同」时印一行（60s 周期的网络故障不会刷屏），
+    // 走 stderr——与 CLI 既有的 `[mcp]` 告警同一种可见性。静默失败正是「一条也没同步过去却没人知道」的成因。
+    if (lastLogged.get(cwd) !== error) {
+      lastLogged.set(cwd, error)
+      console.error(`[team-sync] 自动同步失败（本机账不受影响，下一轮重试）：${error}`)
+    }
     return { error }
   } finally {
     inflight.delete(cwd)
@@ -102,6 +114,7 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
  */
 export function notifyLedgerWrite(cwd, boundary = cwd) {
   if (typeof cwd !== "string" || cwd === "") return
+  if (!enabled) return // 运行面未开（无端壳在用会话）——零网络，连登录态都不读
   if (teamReady() === null) return
   const pending = debounces.get(cwd)
   if (pending !== undefined) clearTimeout(pending)
@@ -123,6 +136,7 @@ export function startAutoSync(cwd, { intervalMs = AUTO_SYNC_INTERVAL_MS, boundar
   if (typeof cwd !== "string" || cwd === "") return false
   if (timers.has(cwd)) return true // 幂等
   if (teamReady() === null) return false
+  enabled = true // 端壳声明「有人在用这个会话」⇒ 打开写后触发面
   const handle = setInterval(() => { void autoSyncOnce(cwd, boundary) }, intervalMs)
   timers.set(cwd, unref(handle))
   void autoSyncOnce(cwd, boundary)
@@ -137,9 +151,14 @@ export function stopAutoSync(cwd) {
   if (pending !== undefined) { clearTimeout(pending); debounces.delete(cwd) }
 }
 
-/** 最近一轮读数（诊断——`team_ledger` 的 `sync` 回执之外不消费；测试用它断言「未登录零网络」）。 */
+/** 最近一轮读数（诊断——`team_ledger` 的 `sync` 回执之外不消费；测试用它断言触发是否真的落地）。 */
 export function lastSyncState(cwd) {
   return lastState.get(cwd) ?? null
+}
+
+/** 测试开闸（生产路径只有 `startAutoSync` 能打开它）。 */
+export function _setAutoSyncEnabledForTest(v) {
+  enabled = v === true
 }
 
 /** 测试复位（清定时器 / 去抖 / 读数——不碰 inflight，避免与在飞测试相互干扰）。 */
@@ -149,4 +168,6 @@ export function _resetAutoSyncForTest() {
   timers.clear()
   debounces.clear()
   lastState.clear()
+  lastLogged.clear()
+  enabled = false
 }

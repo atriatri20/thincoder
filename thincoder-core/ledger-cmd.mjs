@@ -34,17 +34,9 @@ import { filePartOf, namesPointer } from "./ledger-close-proof.mjs"
 // 单向依赖、无环（本档对它是 consumer，本档再从文件末把该族逐名转出）。
 import { localDay } from "./ledger-close.mjs"
 import { applyRowClose, applyRowUpdate, assertBatchArg, assertTaskBookGate, baseOf, resolveBatchRows } from "./ledger-write-ops.mjs"
+import { notifySync } from "./team-sync-notify.mjs"
 
 export { ledgerBindBatch, ledgerReclaimBatch } from "./ledger-write-ops.mjs"
-
-/** 自动双向同步的写后触发（`team-sync-auto.mjs` 的 `notifyLedgerWrite`——fire-and-forget）。
- *  动态 import：本档静态链已是 sqlite 侧，同步编排属另一面（且未登录时它立刻返回，零网络）。
- *  失败一律吞：同步是账写的**后置动作**，它不可用不能反过来让一笔已提交的账写报错。 */
-function notifySync(cwd, boundary) {
-  void import("./team-sync-auto.mjs")
-    .then((m) => m.notifyLedgerWrite(cwd, boundary))
-    .catch(() => { /* 同步编排不可用 ⇒ 本机账照常；下一轮或显式 sync 接手 */ })
-}
 
 /** 逐行老化判真（LEDGER.md §13.4 · 2026-10-07 批 ledger-tool）：未决四态（`PENDING_STATUSES`）∧
  *  行龄 > `AGING_DAYS` 天；行龄源 = `updated_at ?? created_at`（§5 同源）；时间戳缺 / 不可解析

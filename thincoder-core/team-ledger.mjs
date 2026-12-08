@@ -8,11 +8,12 @@
  * ③ 登录态门（`teamStatus().loggedIn` 判据单源——D-TL4；未登录 ⇒ 明示 + **零网络调用**）；④ 传输（直接
  * `fetch` + Bearer `team.token` + 超时——沿 `team.mjs` 现形；零第三方 ∥ 零持久化 ∥ 零缓存回读——需求 ③④）。
  *
- * **`sync` action（2026-12-08 用户裁定——两账同步）**：登录后把本机账当前项目的行**上送**团队账
- * （本机账为源、团队账为同步目标）。`uid` = 两账行关联键（同形 UUIDv7）；团队账无此 uid ⇒ create，
- * 有 ⇒ update。为此**本档新增对上一条对本机台账链的动态 import**（`ledger.mjs` / `ledger-read.mjs`）——
- * 该 import 只经 `runSync`（同步动作）抵达，`query`/`count`/写三动作的路径零跨账代码。KD-SV-145 的口径
- * 收窄为「日常两账操作零跨账代码路径；同步是唯一显式的跨账动作」。
+ * **`sync` action（2026-12-08 用户裁定——两账同步）**：跑一轮**双向对账**——推（本机账较新或团队端
+ * 没有该 `uid` 的行上送团队账；`uid` = 两账行关联键，同形 UUIDv7，团队无此 uid ⇒ create、有 ⇒ update）
+ * ＋ 拉（团队端较新或本机没有该 uid 的行落回本机账，实现面 = `team-ledger-pull.mjs`）。冲突按
+ * `updated_at` 较新者胜、相等则两侧都不动。为此本档静态零 sqlite：本机台账链（`ledger.mjs`）与拉取面
+ * 一律**动态 import**，且两者都只经 `runSync` 抵达——`query`/`count`/写三动作的路径零跨账代码
+ * （KD-SV-145 的口径）。自动触发面（写后 / 定时）归 `team-sync-auto.mjs`，本档只提供 `runSync`。
  *
  * 接线（`agent/family-tools.mjs` 动态 import——沿 `ledgerTool`/`ledgerReadTool` 同位；`W8 契约②` 同律）。
  */
@@ -300,14 +301,9 @@ function queryOf(rest, cwd) {
 
 // ── 同步（2026-12-08 用户裁定——两账同步；TEAM-LEDGER.md §4）────────────────────
 
-/** 本机账读取（**唯一**跨账 import 面：动态 import 本机台账链——`ledger.mjs` 静态达 `node:sqlite`，
- *  `W8 契约②` 同律要求消费侧动态 import）。出 = 当前项目根的行集（核 `ledgerQuery` 逐行形）；
- *  库不在 ∥ 无根 ⇒ 空集（「本机没账」与「零行」同判——同步面不抛）。 */
-async function readLocalRows(cwd, boundary, includeArchived) {
-  const { ledgerQuery } = await import("./ledger.mjs")
-  const status = includeArchived === true ? null : ["待讨论", "待设计", "在途", "待核销"]
-  return ledgerQuery({ cwd, boundary, status })
-}
+/** 同步面取行的唯一口径：先按 `resolveLedgerRoot(cwd, boundary)` 折成**项目根**，再读该根的整本账。
+ *  两条入口（显式 `sync` 传会话锚、自动面传动作目标路径）都过这一处——否则「在项目子目录里会话」
+ *  会因界的取法不同而得空集，与「本来就没账」不可区分。 */
 
 /** 单行上送：**本机账为源**——团队账行是本机账行的投影，两账以 `uid` 关联（同形 UUIDv7）。
  *  携本机 `uid` 上送（服务端 `createItem` 接受客户端 `uid`——团队账主键 = 本机 uid，这正是行身份同形的用途）；
@@ -367,14 +363,20 @@ async function fetchTeamRows(server, token, repo) {
  *  ① 推：本机账较新（或团队端还没有这一 uid）的行，逐行上送（服务端按 uid upsert）；
  *  ② 拉：团队端较新（或本机还没有这一 uid）的行，落回本机账（`team-ledger-pull.mjs`）。
  *  **冲突口径**：同 uid 两侧都在时比 `updated_at`，较新者胜、相等则两侧都不动（幂等）。两侧时间戳
- *  同为 ISO 串（本机 `nowIso()`、服务端 `new Date(now).toISOString()`），可直比。
- *  `includeArchived` 只作用于**推**：默认只推未决四态（归档行本机改了也不推）；**拉**恒不分状态——
- *  团队端把某行归档了，那是本机必须跟随的真实状态变化。
+ *  同为 ISO 串（本机 `nowIso()`、服务端 `new Date(now).toISOString()`），可直比。拉取另有一条内容判据：
+ *  标题/状态/正文三者一致就不拉——刚推上去的行服务端时间必然更新，只看时间会把它原样拉回一次。
+ *  `includeArchived` 只作用于**推**：默认只推未决四态；**拉**恒不分状态——团队端把某行归档了，
+ *  那是本机必须跟随的真实状态变化。
+ *  取行前先 `resolveLedgerRoot(cwd, boundary)` 折成项目根（两条入口同一口径；无根 ⇒ 显式失败）。
  *  单行失败不中断整轮（该行记 `failed`，其余照走）；网络 / 认证类失败在首次请求即抛，由调用面处置。 */
-export async function runSync(server, token, cwd, { includeArchived = false } = {}) {
+export async function runSync(server, token, cwd, { includeArchived = false, boundary = cwd } = {}) {
   const repo = deriveRepoOrFail(cwd)
+  const { resolveLedgerRoot } = await import("./ledger-db.mjs")
+  const derived = resolveLedgerRoot(cwd, boundary)
+  if (!derived) throw new Error(`同步：自 ${cwd} 未找到项目根（向上找到 ${boundary} 为止）——本机账按项目根记账`)
+  const root = derived.root
   const { ledgerQuery } = await import("./ledger.mjs")
-  const localAll = ledgerQuery({ cwd, boundary: cwd, status: null })
+  const localAll = ledgerQuery({ cwd: root, boundary: root, status: null })
   const teamRows = await fetchTeamRows(server, token, repo)
   const teamByUid = new Map()
   for (const t of teamRows) if (typeof t?.uid === "string" && t.uid !== "") teamByUid.set(t.uid, t)
@@ -415,7 +417,7 @@ export async function runSync(server, token, cwd, { includeArchived = false } = 
   let pullFailed = []
   if (toPull.length > 0) {
     const { applyPulledRows } = await import("./team-ledger-pull.mjs")
-    const out = applyPulledRows({ cwd, boundary: cwd, rows: toPull })
+    const out = applyPulledRows({ cwd: root, boundary: root, rows: toPull })
     pullApplied = out.applied
     pullFailed = out.failed
   }
