@@ -97,6 +97,14 @@ function clearCooldown(repo) {
   repoCooldowns.delete(repo)
 }
 
+/** 显式 `sync` 成功后的清表缝（`team-ledger.mjs` 的 `case "sync"` 动态 import 调用）。
+ *  为什么需要：用户补登记 / 补权限之后会主动跑一次显式 `sync`，它成功后若不清表，自动面仍被
+ *  冷却挡住最多 30 分钟——那是没有理由的空窗。反向依赖用**动态 import**（本档已被 `team-ledger.mjs`
+ *  动态 import，静态互引会成环）。 */
+export function clearRepoCooldown(repo) {
+  clearCooldown(repo)
+}
+
 /**
  * 跑一轮双向同步（未登录 ⇒ `{ skipped: "未登录" }`，零网络；已在跑 ⇒ `{ skipped: "在飞" }`）。
  * 永不抛：抛错与逐行失败都收敛成返回值（`{ error }` / `result.*.failed`），并各走一条去重的 stderr

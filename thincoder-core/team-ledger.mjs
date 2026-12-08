@@ -290,6 +290,16 @@ function makeTeamLedgerTool(actions, { readonly = false, writeFace = false } = {
         }
         case "sync": {
           const result = await runSync(server, token, cwd, { includeArchived: rest.includeArchived === true })
+          // 显式 sync 一轮跑通 ⇒ 清掉该仓熔断：用户补登记 / 补权限之后主动跑的这一次，成功后自动面
+          // 不该还被冷却挡着（动态 import——静态互引会成环，本档已被自动面动态 import）。
+          if (result?.aborted == null) {
+            try {
+              const { clearRepoCooldown } = await import("./team-sync-auto.mjs")
+              clearRepoCooldown(result.repo)
+            } catch {
+              /* 清表失败不影响同步结果 */
+            }
+          }
           return JSON.stringify(result, null, 2)
         }
         default:

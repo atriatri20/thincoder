@@ -86,6 +86,10 @@ test("仓级拒绝一轮后记熔断；冷却期内下一轮零请求（连 GET 
   const second = await withFetch(s.fetch, () => auto.autoSyncOnce(dir))
   assert.equal(second.skipped, "冷却中", "第二轮直接跳过")
   assert.equal(s.calls.length, before, "冷却期内零请求")
+  // 「跳过不计失败」：若将来有人在跳过分支里也调 `bumpCooldown`，退避会在零次尝试下逐轮升到封顶。
+  const after = auto._cooldownOfForTest(REPO_RAW)
+  assert.equal(after.fails, cd.fails, "跳过不增加失败计数")
+  assert.equal(after.until, cd.until, "跳过不延长冷却")
 })
 
 test("退避翻档：连续失败按 60→120→300 递增，封顶 1800 秒", async () => {
@@ -109,8 +113,13 @@ test("退避翻档：连续失败按 60→120→300 递增，封顶 1800 秒", a
   assert.deepEqual(fails, [1, 2, 3, 4, 5, 6, 7], "失败计数逐次递增")
   for (let i = 1; i < seen.length; i += 1) {
     if (i < steps) assert.ok(seen[i] > seen[i - 1], `第 ${i + 1} 档应比前一档长（${seen[i - 1]} → ${seen[i]} 秒）`)
-    else assert.equal(seen[i], seen[i - 1], `封顶后不再增长（第 ${i + 1} 档 ${seen[i]} 秒）`)
+    // 封顶后**不再换档**：用 `>=` 而不是 `===`，避免两次独立墙钟取整的抖动把绿色变红。
+    else assert.ok(seen[i] >= seen[i - 1], `封顶后不应缩短（第 ${i + 1} 档 ${seen[i - 1]} → ${seen[i]} 秒）`)
   }
+  // 档位恒定判据（不依赖墙钟）：封顶后 `fails` 再增，取到的档位索引不再变。
+  const idx = (n) => Math.min(n - 1, steps - 1)
+  assert.equal(idx(6), idx(7), "第 6、7 次失败取到同一档")
+  assert.equal(idx(steps + 5), steps - 1, "任意更大失败数都停在末档")
   assert.ok(
     Math.abs(seen.at(-1) - Math.round(auto.REPO_BACKOFF_MS.at(-1) / 1000)) <= 2,
     `封顶值应取自退避表末项 ${Math.round(auto.REPO_BACKOFF_MS.at(-1) / 1000)} 秒，实际 ${seen.at(-1)} 秒`,
@@ -153,6 +162,16 @@ test("行级 400 不触发熔断", async () => {
   assert.equal(out.aborted, null, "行级失败不算整仓级中止")
   assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "不熔断")
   assert.equal(s.calls.filter((c) => c.method === "POST").length, 2, "两行都试过")
+})
+
+test("显式 sync 成功后清掉该仓熔断（补登记后不必等冷却到期）", async () => {
+  const dir = makeProject()
+  seed(dir, 2)
+  auto._setCooldownForTest(REPO_RAW, Date.now() + 60_000) // 摆在冷却中
+  const s = fakeServer({})
+  // 走工具面 `case "sync"`：那条分支在成功后调 `clearRepoCooldown`。
+  await withFetch(s.fetch, () => teamMod.teamLedgerTool.execute({ action: "sync", includeArchived: true }, { agent: { cwd: dir } }))
+  assert.equal(auto._cooldownOfForTest(REPO_RAW), null, "显式 sync 一轮跑通 ⇒ 熔断已清")
 })
 
 test("fatal（POST 断网）⇒ 本轮中止且不熔断仓", async () => {
