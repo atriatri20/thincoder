@@ -60,13 +60,19 @@ const inflight = new Set()
  * 导出为工厂而不走模块级常量：测试面需要直接驱动它（不接网、不接配置、不接 console）。
  */
 export function createNoticeGate(log = (line) => console.error(line)) {
-  const open = new Map()
+  // 段集合用 Set 不用 Map：存进去的 detail 从不被读（fail / recover / openKeys 只认键），
+  // 存一份没人读的值会让下个读者以为 recover 拿得到首败原因。
+  const open = new Set()
   return {
-    /** 失败出声：该段已开 ⇒ 静默（重试与探活都不再打扰）。返回本次是否真出了声。 */
+    /** 失败出声：该段已开 ⇒ 静默（重试与探活都不再打扰）。返回本次是否真出了声。
+     *
+     *  前缀对三支调用方都成立（仓级拒绝 ∥ 逐行失败 ∥ 整轮抛错）：只有仓级那一支进 `bumpCooldown`
+     *  有退避档，另两支没有 ⇒ 「退避重试中」写在前缀里会对另两支说假话。重试节奏一律由 detail
+     *  自报（仓级那支写 `RETRY_SCHEDULE`），前缀只说三支都成立的部分。 */
     fail(episodeKey, detail) {
       if (open.has(episodeKey)) return false
-      open.set(episodeKey, detail)
-      log(`[team-sync] 自动同步未完成（本机账不受影响，退避重试中；恢复时会告知一次）：${detail}`)
+      open.add(episodeKey)
+      log(`[team-sync] 自动同步未完成（本机账不受影响；恢复时会告知一次）：${detail}`)
       return true
     },
     /** 恢复出声：该段出过声才出——没坏过就说「好了」是无凭之谈。清段 ⇒ 下次再坏重新出声一次。 */
@@ -78,10 +84,16 @@ export function createNoticeGate(log = (line) => console.error(line)) {
     },
     /** 复位（测试与进程内重置面）。 */
     reset() { open.clear() },
-    /** 读数：当前未结的段（测试面）。 */
-    openKeys() { return [...open.keys()] },
+    /** 读数：当前未结的段。 */
+    openKeys() { return [...open] },
   }
 }
+
+/** 出声键的单源（**两类键空间**，与 `repoCooldowns` ∥ 单飞键同口径）。三个调用点一律经它派生，
+ *  不各写一遍字面量：键名写错不会抛，只会多开一个永远不合的段——而本批要修的「每次失败一行」
+ *  正是这么静默回来的。 */
+export function noticeKeyRepo(repo) { return `repo:${repo}` }
+export function noticeKeySync(root) { return `sync:${root}` }
 
 /** 本进程的出声闸门（模块级单例——段是进程内状态，与 `repoCooldowns` 同寿）。 */
 const noticeGate = createNoticeGate()
@@ -147,8 +159,9 @@ function admitRepoAttempt(repo) {
 }
 
 /** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻（只改状态，无返回值）。
- *  探活时刻取 `min(now + 探活间隔, until)`：短冷却档（`60s` / `120s`）里 `probeAt === until`，
- *  「到期优先」不再依赖两个常量的大小巧合——探活只对冷却时长超过探活间隔的档有意义。 */
+ *  探活时刻取 `min(now + 探活间隔, until)`：短冷却档（`60s` / `120s` / `300s`）里 `probeAt === until`
+ *  （300s 档与探活间隔同值，取到的是同一个时刻），「到期优先」不再依赖两个常量的大小巧合——
+ *  探活只对冷却时长超过探活间隔的档（`600s` / `1800s`）有独立探活点。 */
 function bumpCooldown(repo, reason) {
   const prev = repoCooldowns.get(repo)
   const fails = (prev?.fails ?? 0) + 1
@@ -163,7 +176,7 @@ function bumpCooldown(repo, reason) {
 function clearCooldown(repo) {
   repoCooldowns.delete(repo)
   // 恢复出声坐在清表处 ⇒ 自动面「这一轮没被挡住」与显式 `sync` 跑通两条路都只出这一次。
-  noticeGate.recover(`repo:${repo}`, `仓 ${repo} 台账同步已恢复`)
+  noticeGate.recover(noticeKeyRepo(repo), `仓 ${repo} 台账同步已恢复`)
 }
 
 /** 显式 `sync` 成功后的清表缝（`team-ledger.mjs` 的 `case "sync"` 动态 import 调用）。
@@ -211,23 +224,26 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
       // 不写「连续第 N 次」也不写「最长 N 秒后恢复尝试」：一段只出声一次，而那一句只能在首败
       // 那一刻写——计数永远是 1、冷却会一路涨档，两个数都会在后文里变成假话。改报**整条时序**：
       // 它在整段里恒真，且直接告诉用户「还会自己再试、探活多久一次」。
-      noticeGate.fail(`repo:${result.repo}`, `仓 ${result.repo} 台账同步暂不可用，已转入退避重试（${RETRY_SCHEDULE}，其间每 ${Math.round(REPO_PROBE_INTERVAL_MS / 1000)} 秒探活一次）：${result.aborted.reason}`)
+      noticeGate.fail(noticeKeyRepo(result.repo), `仓 ${result.repo} 台账同步暂不可用，已转入退避重试（${RETRY_SCHEDULE}，其间每 ${Math.round(REPO_PROBE_INTERVAL_MS / 1000)} 秒探活一次）：${result.aborted.reason}`)
+      // 已知代价：中止支直接 return ⇒ 该轮 `pull.failed` 不上报，且仓随即进冷却（最长 1800s），
+      // 所以本机写入类失败要等冷却过去才出声。中止本身是设计明文（需求 §3 ∥ 设计档 §1 整仓级条），
+      // 改它超出本批射程 ⇒ 只记录，不改中止语义。
       return result
     }
     if (result?.aborted == null) clearCooldown(result.repo) // 这一轮没被整仓级挡住 ⇒ 计数清零
     // 逐行失败也是失败：`runSync` 不抛，把这些行收在 `push.failed` / `pull.failed` 里。
-    // 只印抛错会把「团队端 400 非法迁移 / uid 属别仓 / 证据超长」这类静默掉——与「一条也没同步过去
+    // 只印抛错会把「团队端 400 非法迁移 / uid 形非法 / uid 属别仓」这类静默掉——与「一条也没同步过去
     // 却没人知道」是同一形态，所以走同一条去重出口。
     const failed = (result?.push?.failed ?? 0) + (result?.pull?.failed ?? 0)
     if (failed > 0) {
       const first = [...(result.push?.rows ?? []), ...(result.pull?.rows ?? [])].find((r) => r.action === "failed")
-      noticeGate.fail(`sync:${key}`, `${failed} 行未能同步${first?.why ? `（如：${first.why}）` : ""}`)
+      noticeGate.fail(noticeKeySync(key), `${failed} 行未能同步${first?.why ? `（如：${first.why}）` : ""}（下轮自动重试）`)
     } else {
-      noticeGate.recover(`sync:${key}`, "逐行同步已无失败行") // 这一段出过声 ⇒ 恢复告知一次；没出过 ⇒ 静默
+      noticeGate.recover(noticeKeySync(key), "逐行同步已无失败行") // 这一段出过声 ⇒ 恢复告知一次；没出过 ⇒ 静默
     }
     return result
   } catch (e) {
-    noticeGate.fail(`sync:${key}`, String(e?.message ?? e))
+    noticeGate.fail(noticeKeySync(key), `${String(e?.message ?? e)}（下轮自动重试）`)
     return { error: String(e?.message ?? e) }
   } finally {
     inflight.delete(key)
@@ -313,6 +329,13 @@ export function _expireCooldownForTest(repo) {
   if (entry === undefined) return
   entry.until = Date.now() - 1
   entry.probeAt = Math.min(entry.probeAt, entry.until)
+}
+
+/** 测试读数：生产单例当前开着的段（按 `noticeKeyRepo` ∥ `noticeKeySync` 的形）。
+ *  单例不走注入缝，没有这个缝就没人能断言「生产那三个调用点的键真开对了」——而键写错不会抛，
+ *  只会多开一个永不会合的段，本批要修的刷屏会静默回来而用例全绿。 */
+export function _openNoticeKeysForTest() {
+  return noticeGate.openKeys()
 }
 
 /** 测试复位（清定时器 / 去抖 / 记录 / 熔断表，并把运行面闸关回默认——不碰 inflight，避免与在飞测试相互干扰）。 */
