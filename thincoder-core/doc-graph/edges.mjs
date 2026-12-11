@@ -1,7 +1,8 @@
 /**
  * doc-graph/edges.mjs — 落边：从 `files` + `exports` + `raw_refs` 重算 `edges` 表。
  *
- * 一条边只用确定性的静态依据落成：真实路径解析（`resolvers.mjs`）、导出符号表、C# 命名空间。
+ * 一条边只用确定性的静态依据落成：真实路径解析（`resolvers.mjs`）、导出符号表、
+ * C# 命名空间、Java 包索引（按 `package` 声明建）。
  * 零向量猜测、零反引号统计。`rebuildEdgesInTx` 只吃一个已打开的 db，事务由调用方持有 ——
  * 增量同步与「只重建边表」两条路径共用它，谁的边界谁负责 COMMIT。
  */
@@ -12,6 +13,7 @@ import {
   buildFileLookup,
   buildJsResolver,
   readGoModulePrefix,
+  resolveCCppInclude,
   resolveDocPath,
   resolveGoImport,
   resolveJsImport,
@@ -22,7 +24,7 @@ import {
 const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时才建 doc-symbol 边（彻底消除噪音）
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
-/** 仓里的「库」= 路径首段（`bms/procedures/...` → `bms`）；仓根档没有库目录，返回 `""`。 */
+/** 仓里的「库」= 路径首段（`db_b/procedures/...` → `db_b`）；仓根档没有库目录，返回 `""`。 */
 const sqlDbDir = (p) => { const i = String(p ?? "").indexOf("/"); return i > 0 ? String(p).slice(0, i) : "" }
 
 export function rebuildEdgesInTx(db, root) {
@@ -50,8 +52,8 @@ export function rebuildEdgesInTx(db, root) {
 
   // SQL 裸名索引（`CALL p_x` / `FROM t_y` 不带 schema 时用）：可执行对象名 → 定义档（来自 exports），
   // 表 / 视图名 → 定义档（来自 `sql-table` / `sql-view` 声明行）。两者分开算，因为 SQL 里可执行对象
-  // 与表是两个命名空间（`bms` 库里 `sns_post` 既是函数又是表）；表名也不能拿文件名当：
-  // `bms_v2/tables/sys/chart/sys_chart_of_account.sql` 是视图、不是表，按 stem 猜会把 `FROM` 连到函数档上。
+  // 与表是两个命名空间（`db_b` 库里 `post_a` 既是函数又是表）；表名也不能拿文件名当：
+  // `db_a/tables/sys/chart/view_chart.sql` 是视图、不是表，按 stem 猜会把 `FROM` 连到函数档上。
   const sqlExec = new Map()
   const sqlTable = new Map()
   for (const f of files) {
@@ -67,6 +69,18 @@ export function rebuildEdgesInTx(db, root) {
     const key = String(r.raw).toLowerCase()
     if (!sqlTable.has(key)) sqlTable.set(key, [])
     sqlTable.get(key).push(r.file)
+  }
+
+  // Java 包索引（包名 → 该包内声明的档）：**按 `package` 声明建，不按物理目录** —— Maven / Gradle 的
+  // `src/main/java/com/foo/` 与包路径 `com.foo` 不同构，拿包路径直接查 `lookup.exact` 必然落空，
+  // 只有档自己声明的 namespace 说得出真相。形态与下面的 SQL / C# 索引同一类：靠全体 `files` 行才建得起来，
+  // 所以住在这一档（设计档 §2 ∥ §6）。
+  const javaByPkg = new Map()
+  for (const f of files) {
+    if (f.lang !== "java" || !f.namespace) continue
+    const key = String(f.namespace).toLowerCase()
+    if (!javaByPkg.has(key)) javaByPkg.set(key, [])
+    javaByPkg.get(key).push({ path: f.path, exports: lookup.fileExports.get(f.path) ?? new Set() })
   }
 
   // 预收集 C# 文件引用的类型标识与 global using 命名空间（按顶层项目目录作用域归集）
@@ -110,6 +124,32 @@ export function rebuildEdgesInTx(db, root) {
         for (const dst of resolveGoImport(r.raw, goMod, lookup)) emitImport(dst, namedSymbols)
       } else if (srcFile.lang === "rs") {
         emitImport(resolveRustImport(r.file, r.raw, lookup), namedSymbols)
+      } else if (srcFile.lang === "c" || srcFile.lang === "cpp") {
+        // C/C++：只有引号形 `#include "…"` 到了这里（尖括号系统头在抽取层就不收）。
+        emitImport(resolveCCppInclude(r.file, r.raw, lookup), namedSymbols)
+      } else if (srcFile.lang === "java") {
+        // 包通配 `import a.b.*;`：落该包下全部 Java 档（与 Go 的包目录展开同形，一条引用多条边）。
+        if (r.detail === "pkg") {
+          for (const e of javaByPkg.get(String(r.raw).toLowerCase()) ?? []) {
+            if (e.path !== r.file) emitImport(e.path, [])
+          }
+          continue
+        }
+        // 具名导入：按点分路径**逐段剥尾**找宿主类 —— 首试就是「包内导出表命中该类名」，
+        // 落空则剥掉一段继续（`a.b.Outer.Inner` 退到 `a.b` 找 `Outer`；`import static a.b.C.member;`
+        // 退到 `a.b` 找 `C`）。符号始终取末段（类名 ∥ 静态成员名），与抽层写下的 detail 一致。
+        const segs = String(r.raw).split(".").filter(Boolean)
+        const symbol = segs[segs.length - 1] ?? ""
+        for (let len = segs.length; len >= 2; len--) {
+          const pkg = segs.slice(0, len - 1).join(".").toLowerCase()
+          const cls = segs[len - 1]
+          const hosts = (javaByPkg.get(pkg) ?? []).filter((e) => e.exports.has(cls))
+          if (hosts.length === 0) continue
+          for (const e of hosts) {
+            if (e.path !== r.file) emitImport(e.path, [symbol])
+          }
+          break
+        }
       } else if (srcFile.lang === "cs") {
         const candidates = lookup.byNamespace.get(r.raw) ?? []
         const usedIdents = csRefMap.get(r.file) ?? new Set()
@@ -197,7 +237,7 @@ export function rebuildEdgesInTx(db, root) {
     }
 
     if (r.kind === "doc-sym") {
-      // 只对「仓内真实导出且低歧义（<=3 处定义）」的符号建边，彻底过滤 v2/docs/open 等噪音
+      // 只对「仓内真实导出且低歧义（<=3 处定义）」的符号建边，彻底过滤 `docs`/`open` 这类通用词噪音
       const defs = symbolToFiles.get(r.raw)
       if (!defs || defs.length === 0 || defs.length > MAX_SYMBOL_AMBIGUITY) continue
       for (const dst of defs) {

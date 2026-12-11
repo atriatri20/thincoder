@@ -16,7 +16,7 @@
 | # | 功能 |
 |---|---|
 | F1 | 覆盖四层静态关系：代码 ↔ 代码（全仓依赖与导出表）、文档 ↔ 代码（真实路径与低歧义真符号交集）、文档 ↔ 文档（含断链标记）、测试 ↔ 代码 |
-| F2 | 静态解析覆盖 JS/TS（ESM/CJS/动态 import、monorepo workspace 包名与 `tsconfig.json`/`jsconfig.json` `paths` 别名）、Python、C#（.NET，含 `using`、`global using`、同命名空间互引与 `record`/`enum`/`delegate`）、Go、Rust、SQL（对象声明与引用，覆盖过程/函数/触发器/视图/事件及表与视图依赖；带 schema 的两段式按 schema 限定，无 schema 的裸名按「同一库目录内唯一」判定）与 Markdown 文档 |
+| F2 | 静态解析覆盖 JS/TS（ESM/CJS/动态 import、monorepo workspace 包名与 `tsconfig.json`/`jsconfig.json` `paths` 别名）、Python、C#（.NET，含 `using`、`global using`、同命名空间互引与 `record`/`enum`/`delegate`）、Go、Rust、SQL（对象声明与引用，覆盖过程/函数/触发器/视图/事件及表与视图依赖；带 schema 的两段式按 schema 限定，无 schema 的裸名按「同一库目录内唯一」判定）、C/C++（`.c/.h/.cc/.cpp/.cxx/.hpp/.hxx` 共用一支解析器：引号形 `#include "..."` 为本地头依赖、尖括号系统头不入图；`class`/`struct`/`union`/`enum`/`typedef`/`namespace` 与函数定义为导出符号）与 Java（`.java`：`package` 即 namespace、`import` 按包路径解析（含 `.*` 通配）、顶层类型（class/interface/enum/record/annotation）为导出符号）与 Markdown 文档 |
 | F3 | 自动按文件 `mtime` 与 `size` 懒增量同步，无需手工 `scan`；解析器自身的改动同样自动生效（签名 = 参与解析与判据的模块档的**内容**哈希，同尺寸同 `mtime` 的改写也判得出）；不强绑 `PROJECT-MANIFEST.json`，任何代码仓开箱即用；被动护栏对超大未缓存仓（>2500 档）跳过冷建图防卡顿；同一次内部护栏操作可按项目根复用当次同步 lease，但每次外部调用仍须重新完成 freshness check，禁止 TTL、跨调用完成结果或未经新同步代际确认的在飞复用 |
 | F4 | 统一为单工具 **`repo_graph`**，提供六个只读动作：`context`（动笔前必读上下文包，含所属需求/设计档、**项目标准层 `docRoot.standards` 之下的档**、1–2 跳关联测试与每档行数；2–4 级解析（路径后缀/精确符号/子串）命中多候选时**拒绝自动展开**，返回候选清单由调用方精化重查，单候选直接命中；5/6 级模糊检索面保持自动展开最优先候选，其中文档候选面在**多词 query 时逐 token 各查一次**——`raw_refs` 存单 token，整串永不命中，任一 token 命中即返回、其余 token 的命中并入候选）、`impact`（1–4 跳全仓影响面）、`overview`（全仓架构骨架与 Hub 文件，含目录级循环依赖检测；多项目父工作区自动列子仓清单）、`outline`（批量扫描全部匹配的 Markdown 文档章节树/表头/按标题抽节，不按文件数截断；按批大小或 `depth` 1–4 自动调节紧凑度防爆上下文；对源码仅出顶层导出签名目录——吸收并退场独立工具 `peek` 与 `repo_outline`）、`refs`（单档出入引用与断链，支持 `edgeType` 按 kind 过滤与 `offset` 翻页，截断必报数并给续读 offset）、`symbol`（单个导出符号的定义档与全部引用方，按边 kind 分组；只认精确符号名，近似名不得当作命中）；以上六动作在未显式 `target` 的多项目父工作区：`overview` 仍列子仓清单，`context`/`impact`/`outline`/`refs`/`symbol` 逐子仓扇出（不限子仓数）按仓分组并列、空仓过滤、全空仓回一行汇总（候选清单超量截断），显式 `target` 指向父工作区同样扇出，绝不跨仓建一张图 |
 | F5 | 全链路主动护栏联动（支持单仓与多项目父工作区，自动按目标文件向上定位 `.git`/`PROJECT-MANIFEST.json` 落子仓根）：① `Planning next moves` 在 Turn 0 开局即可从用户输入预热图谱，后续轮次结合完整 `read` 与搜索/编辑足迹点名未读关键文档与上游，并在规划注回执行轮时直透未读清单防转述丢失；② `grep` / `glob` / `ls` / `tree` / `code_search` 返回真实源码命中后、`doc_search` 返回文档命中后，或 `read` 成功返回后（源码档与文档档都算；整档读与窗口读一律触发，该档是否计入已读仍只由整档判据管），在下一次模型执行前确定性复用 `getMissingReadingPack` 注入精确未读清单，不等周期规划、不增加模型调用，也不把它变成硬写门；③ `dispatch-run` 工具边界在源码修改成功后对尚未整档 `read` 的直接设计档与 1 跳上游附一次性轻提示（`[repo_graph 提醒]`，覆盖主代理、全部子代理、`tiny` 与短任务） |
@@ -32,10 +32,14 @@
 - 过程档/批档（`docs/batches/*.md`、`CHANGELOG.md`）不计入「所属需求与设计」权威文档推荐。
 - 配置键 / 字段路径这类字面量不是导出符号，按导出符号表过筛会把它们整类丢掉：故文档反引号候选只要词形够就落 `raw_refs`，**只在成边时**才与导出表求交集。查询面按 `.` 分段边界匹配，不做无限子串 —— 拼写变体不得冒充命中。
 - 不做运行时覆盖率、不做向量相似度或常驻 watcher；不替代 `doc_check` 或人工/独立评审。
+- **语言支持面是闭集，真源是代码里的扩展名表**（2026-12-10 补）：F2 与验收 1 那两份清单是**抄写**，真源 = `doc-graph/code-parsers.mjs` 的扩展名表（当前十九键 ∥ 十种语言：JS ∥ TS ∥ Python ∥ C# ∥ Go ∥ Rust ∥ SQL ∥ C ∥ C++ ∥ Java）—— 改表须同改这两处正文，否则会出现「文档说支持 X、实现不支持」的反向失配。问「某个语言支不支持」以那张表为准，不以文档枚举为准。
+- **表外扩展名在扫档阶段静默丢弃**（2026-12-10 补）：不报错、不计数、不提示，档根本不进图谱。于是「文件存在」「被 `code_search` 搜到」「入了图」是三件事，输出上互不代表 —— 一个 `.java` 档能被搜到、却在图谱里零边零符号，这与「它确实没有调用方」在输出上长得一样。这是既定取舍（否则每个非支持语言的仓都满屏提示），不是缺陷。
+- **`index.codeExtensions` ∥ `index.docExtensions` 只扩语义索引面**（2026-12-10 补）：语义索引面取内置表（`memory/schema.mjs` 的 `CODE_EXTS` ∥ `DOC_EXTS`）与项目声明的并集（`memory/file-list.mjs` 的 `indexExtensions`，声明只增不减）；图谱面不读 manifest，**声明了也不会入图**。表外扩展名只在**全量列面**点名报数 —— `listProjectFiles` 的 git 列面与非 git walk 两条都计；git 增量面与单文件重索引面不计，故「报过数」不等于「每条路径都报过」。图谱面另有两处确实吃 manifest 声明 —— 目录剪枝（`index.excludePaths`）与过程档判据 —— 易与扩展名面混淆，故在此写死。
+- **新增一门语言的落点有四处，缺一即半支持**（2026-12-10 补）：① 扩展名表加键；② 写解析器并进分派 switch；③ 落边面按语言加分派支；④ 文档路径 token 的后缀清单补该扩展名（否则 Markdown 里写 `Foo.java` 抽不成路径引用）。
 
 ## 4. 验收
 
-1. 在 JS/TS、Python、C#、Go、Rust、SQL 仓上均可无 `PROJECT-MANIFEST.json` 直接查询 `repo_graph` 的 `context` / `impact` / `overview` / `outline` / `refs` / `symbol`；SQL 过程/函数等可执行对象与表引用能落到同 schema 的真实文件，无 schema 的裸名（`CALL p_x` / `FROM t_y`）只在同一库目录内落边（跨库同名表与仓外对象不连），注释与字符串不当作引用、不产生伪边。
+1. 在 JS/TS、Python、C#、Go、Rust、SQL、C/C++、Java 仓上均可无 `PROJECT-MANIFEST.json` 直接查询 `repo_graph` 的 `context` / `impact` / `overview` / `outline` / `refs` / `symbol`；SQL 过程/函数等可执行对象与表引用能落到同 schema 的真实文件，无 schema 的裸名（`CALL p_x` / `FROM t_y`）只在同一库目录内落边（跨库同名表与仓外对象不连），注释与字符串不当作引用、不产生伪边；C/C++ 引号形 `#include "..."` 只在仓内真实头文件落边（尖括号系统头不连），Java `import` 按包路径落到同 namespace 的真实文件（`.*` 通配按包落边），注释与字符串不当作引用、不产生伪边。
 2. `context` 返回所属需求与设计档、1–2 跳上游调用方、同级兄弟编排模块、直接下游依赖与关联测试，且每档附带行数；`outline` 支持批量文档章节树、按标题抽节与源码顶层签名目录（不切源码定义体），且只报该根**之下**的档 —— 绝对形与 `../` 逃逸形不越根，绝对 `glob` 明确拒绝而不静默零匹配。
 3. 文件新增/修改/删除后无需手工 `scan`，下次查询自动增量反映最新边与行数；同一操作同根多个目标只同步一次并统一关库，不同根不串库，异常后 lease 正确释放，独立外部调用不得复用上一次同步结果。
 4. 泛用反引号词（如 `v2`/`docs`/`open`）不产生 `doc-symbol` 边；真实唯一导出符号可精准映射回定义源码。

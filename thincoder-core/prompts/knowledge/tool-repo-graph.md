@@ -1,5 +1,5 @@
 aliases: 知识图谱, 项目图谱, 代码依赖图, 上下文包, 影响面, 调用链, 文档大纲, 章节抽取, 仓库骨架
-ThinCoder 唯一的全仓「代码 + 文档 + 架构」知识图谱工具（原生覆盖 JS/TS 含 monorepo workspace 包与 tsconfig paths、Python、C# 含同命名空间与 global using、Go、Rust、SQL 与 Markdown 文档）。**查结构、找归属、定位、摸上下游、动笔前必读——先手用它**。**高效率：一次调用顶多轮 `grep`/`read`**——`context` 一轮给齐必读集，`overview` 一屏看全仓，`outline` 一次扫全部匹配文档。查询前自动按文件 `mtime` 增量同步，无需手工 `scan`，不依赖 `PROJECT-MANIFEST.json`，任何代码仓开箱即用。
+ThinCoder 唯一的全仓「代码 + 文档 + 架构」知识图谱工具（原生覆盖 JS/TS 含 monorepo workspace 包与 tsconfig paths、Python、C# 含同命名空间与 global using、Go、Rust、SQL、C/C++（`#include` 本地头依赖）、Java（`package` ∥ `import`）与 Markdown 文档）。**查结构、找归属、定位、摸上下游、动笔前必读——先手用它**。**高效率：一次调用顶多轮 `grep`/`read`**——`context` 一轮给齐必读集，`overview` 一屏看全仓，`outline` 一次扫全部匹配文档。查询前自动按文件 `mtime` 增量同步，无需手工 `scan`，不依赖 `PROJECT-MANIFEST.json`，任何代码仓开箱即用。
 
 六个只读动作：
 - `context`（**改代码、排 bug、摸清模块或概念前首选**）：传 `query`（源码路径、文件名、导出符号、文档路径，**也支持直接传中文/英文功能概念或空格分隔多关键词**——自动匹配文档 H1–H4 章节标题、路径与导出符号；2–4 级解析命中多候选时拒绝自动展开、返回候选清单由你精化重查，5/6 级模糊检索面自动展开最优先候选）。它**不是**摘要版 `read`，而是替你一轮找齐目标之外必须并发整档 `read` 的① 所属需求与设计档、② 1–2 跳上游调用方、③ 同级兄弟模块（防另起炉灶）、④ 直接下游依赖、⑤ 关联测试（全带行数）。

@@ -153,7 +153,7 @@ export function syncGraph(root, { maxColdFiles = 0, forceRebuild = false } = {})
             insRef.run(rel, imp.global ? "cs-global-using" : "code-imp", imp.raw, imp.detail ?? imp.symbols.join(","), imp.line)
           }
           // 定义面（SQL 专用）：裸名引用 `FROM t` / `CALL p` 在落边时要知道「谁声明了这个名字」。
-          // 表与视图是 `FROM` 的两个合法目标，而它们的定义档名不一定是对象名（`bms/tables/sys/chart/sys_chart_of_account.sql`
+          // 表与视图是 `FROM` 的两个合法目标，而它们的定义档名不一定是对象名（`db_b/tables/sys/chart/view_chart.sql`
           // 是视图、不是表），所以按 **声明** 记名，不按文件名猜。
           for (const t of parsed.tables ?? []) insRef.run(rel, "sql-table", t, "", 0)
           for (const v of parsed.views ?? []) insRef.run(rel, "sql-view", v, "", 0)

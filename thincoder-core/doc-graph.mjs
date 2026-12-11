@@ -5,7 +5,7 @@
  * 工具面 = `agent-tools/doc-graph.mjs`（`repo_graph` 六动作：`context` / `impact` / `overview` / `outline` / `refs` / `symbol`，全只读、零手工 scan）。
  *
  * 四层确定性静态边（零向量猜测、零 80% 反引号噪音）：
- *  1. 代码 ↔ 代码（`imports`）：JS/TS/ESM/CJS/动态 import + Python + C# + Go + Rust 全仓依赖与导出表；
+ *  1. 代码 ↔ 代码（`imports`）：JS/TS/ESM/CJS/动态 import + Python + C# + Go + Rust + SQL + C/C++ + Java 全仓依赖与导出表；
  *  2. 文档 ↔ 代码（`doc-covers` / `doc-symbol`）：真实路径引用 + 与仓内导出表求交集（<=3 处定义）的真符号边；
  *  3. 文档 ↔ 文档（`doc-cites`）：需求 ↔ 设计 ↔ 标准的互引与断链（`missing`）；
  *  4. 测试 ↔ 代码（`imports`）：全仓测试文件的导入边自动连到被测源码。
@@ -637,7 +637,9 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
   }
 }
 
-const INPUT_PATH_RE = /(?:^|[\s`"'(\[（【：:,，])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|md))(?=$|[\s`"')\]）】。，,；;:?])/gu
+// 后缀清单与 `code-parsers.mjs` 的 `DOC_PATH_RE` 同口径（同一张扩展名表的投影）—— 这里漏一个，
+// 用户口述那个扩展名的路径就不会预热图谱（评审 33818822 第 1 轮 🟡#1）。
+const INPUT_PATH_RE = /(?:^|[\s`"'(\[（【：:,，])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|sql|c|h|cc|cpp|cxx|hpp|hxx|java|md))(?=$|[\s`"')\]）】。，,；;:?])/gu
 const INPUT_SYMBOL_RE = /`([A-Za-z_][A-Za-z0-9_]{3,60})`|\b([a-z][a-z0-9]+[A-Z][A-Za-z0-9_]{1,50}|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9_]{1,50}|[a-z][a-z0-9]+_[a-z0-9_]{2,50})\b/g
 const INPUT_STOPWORDS = new Set(["true", "false", "null", "undefined", "async", "await", "return", "const", "function", "class", "import", "export"])
 

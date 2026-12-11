@@ -1,9 +1,13 @@
 /**
  * doc-graph/code-parsers.mjs — 多语言轻量静态解析器（零第三方依赖）。
  *
- * 首期覆盖：JS/TS (ESM + CJS + 动态 import)、Python、C# (.NET)、Go、Rust、SQL（MySQL / T-SQL / PostgreSQL 方言共性），
- * 以及 Markdown 文档。只做确定性静态语法提取（import / export / namespace / 文档路径与符号候选），
+ * 首期覆盖：JS/TS (ESM + CJS + 动态 import)、Python、C# (.NET)、Go、Rust、SQL（MySQL / T-SQL / PostgreSQL 方言共性）、
+ * C/C++、Java，以及 Markdown 文档。只做确定性静态语法提取（import / export / namespace / 文档路径与符号候选），
  * 不做 AST 重量依赖、不做语义猜测。
+ *
+ * 这张表是语言支持面的**唯一真源**（需求档 `docs/core/requirements/REPO-GRAPH.md` §3 明定）：
+ * 表外扩展名在扫档阶段静默丢弃，改表须同改需求档 F2 ∥ 验收 1 ∥ §3 真源行、设计档 §2 ∥ §6，
+ * 以及模型可见面四处（`tool-docs/repo_graph*.md` ∥ `prompts/knowledge/tool-repo-graph*.md`）。
  */
 
 const CODE_EXT_LANG = Object.freeze({
@@ -14,6 +18,11 @@ const CODE_EXT_LANG = Object.freeze({
   ".go": "go",
   ".rs": "rs",
   ".sql": "sql",
+  // C 与 C++ 共用同一支解析器（`parseCCpp`）与同一支落边，语言码只影响 `overview` 的语言统计显示。
+  // `.h` 归 `c`：它是 C/C++ 共用的头扩展名，归谁都会让另一边的仓多一个统计行 —— 这个代价是刻意的（设计档 §2）。
+  ".c": "c", ".h": "c",
+  ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hxx": "cpp",
+  ".java": "java",
 })
 
 export const CODE_EXTENSIONS = new Set(Object.keys(CODE_EXT_LANG))
@@ -34,6 +43,10 @@ export function isTestFilePath(relPath) {
   if (/(?:\.test|\.spec|_test)\.[a-z0-9]+$/.test(p)) return true
   if (/(?:^|\/)test_[^/]+\.py$/.test(p)) return true
   if (/tests?\.cs$/.test(p)) return true
+  // Java：JUnit 两种惯例（`FooTest.java` ∥ `FooTests.java`）；目录形 `src/test/java/...` 已被首条目录约定接住。
+  if (/(?:^|\/)[^/]+tests?\.java$/.test(p)) return true
+  // C/C++：`test_foo.c`（`foo_test.c` 那一面已被上面 `_test.` 那条接住，这里只补前缀那一面）。
+  if (/(?:^|\/)test_[^/]+\.(?:c|h|cc|cpp|cxx|hpp|hxx)$/.test(p)) return true
   return false
 }
 
@@ -318,13 +331,13 @@ export function parseRust(text) {
  *  建表语句里 `REFERENCES t_z`。这与 Go 的 `package` / C# 的 `namespace` 同构，所以复用同一套落边机制：
  *  `namespace` = 本文件声明对象的 schema，`exports` = 可执行对象名
  *  （PROCEDURE / FUNCTION / TRIGGER / VIEW / EVENT），`imports` = 语句中引用的对象。
- *  表名不进 exports —— 表是被引用的容器，它的定义文件靠**文件名**在 edges 里回查（`tables/.../cfg_case_field_acl.sql`）。
+ *  表名不进 exports —— 表是被引用的容器，它的定义文件靠**文件名**在 edges 里回查（`tables/.../cfg_job_step.sql`）。
  *
  *  引用有两种形态，都抓：
  *  - **两段式** `schema.object`：自带 schema，候选面按 schema 限定；
  *  - **裸名** `CALL p_x` / `FROM t_y`：MySQL 里裸名就指**同一个库**，没有歧义可猜——只在同一库目录内落边。
  *    裸名带 `detail: "call" | "table"`，因为 SQL 里可执行对象与表是两个命名空间
- *    （`bms` 库里 `sns_post` 既是函数又是表，丢了这一位就只能两边都漏或两边都连）。
+ *    （`db_b` 库里 `post_a` 既是函数又是表，丢了这一位就只能两边都漏或两边都连）。
  */
 export function parseSql(text) {
   // `-- line` 与 `/* block */`；保留换行以稳住行号。字符串字面量不动（COMMENT 里可能带 `--`）。
@@ -405,6 +418,99 @@ function unquoteSqlIdent(raw) {
   return s.replace(/^\[|\]$/g, "")
 }
 
+/**
+ * 解析 C/C++（`.c/.h` 与 `.cc/.cpp/.cxx/.hpp/.hxx` 共用）。
+ *
+ * C/C++ 没有包概念，它的依赖关系就是 `#include`：
+ *  - 引号形 `#include "foo.h"` = **本地头**，是真实依赖（同目录或 `-I` 目录）；
+ *  - 尖括号形 `#include <vector>` = 系统/第三方头，仓内无档可落，不入图。
+ * 导出 = 列 0 的类型定义（`struct`/`class`/`union`/`enum`，含 `enum class`）与 `typedef`/`using X = …`，
+ * 加上列 0 的函数（`.h` 里的声明正是图谱的主要收益面）。**类体内的缩进成员不算导出** ——
+ * 与 C# 只收公开类型的保守口径同构；宁可漏一个嵌套类，不在这里做花括号深度跟踪。
+ * `namespace` 不设：一档可含多个 `namespace`，取首个没有可靠判据。
+ */
+export function parseCCpp(text) {
+  const clean = stripCStyleComments(text)
+  const imports = []
+  const exports = new Set()
+
+  // 引号形本地头（尖括号形不入图）。`\` 续行后的指令也在去注释后的文本里，同一支正则接得住。
+  const incRe = /^[ \t]*#[ \t]*include[ \t]*"([^"]+)"/gm
+  let m
+  while ((m = incRe.exec(clean)) !== null) {
+    imports.push({ raw: m[1], symbols: [], line: lineNumberAt(clean, m.index) })
+  }
+
+  // 列 0 类型定义（缩进的不收 —— 类体内成员不算导出）：C 的 `struct X {`、C++ 的 `class X final :`、
+  // `enum class Color {`、`typedef … X;`、`using X = …;`。
+  const typeRe = /^(?:struct|union|class|enum(?:[ \t]+(?:class|struct))?)[ \t]+(?!;)([A-Za-z_][\w]*)/gm
+  while ((m = typeRe.exec(clean)) !== null) exports.add(m[1])
+  const typedefRe = /^typedef\b[^;]*?([A-Za-z_][\w]*)\s*;/gm
+  while ((m = typedefRe.exec(clean)) !== null) exports.add(m[1])
+  const usingRe = /^using[ \t]+([A-Za-z_][\w]*)\s*=/gm
+  while ((m = usingRe.exec(clean)) !== null) exports.add(m[1])
+
+  // 列 0 函数（定义与声明同收；类体内缩进方法不算）：名字紧跟 `(`，前面是返回类型（可能带指针/星号），
+  // 名字后允许 `(`/`[`/`::` 等。排除 `if`/`while`/`for`/`switch` 等关键字 —— 它们不会列 0 出现，但守卫一道更直白。
+  const fnRe = /^(?!if\b|while\b|for\b|switch\b|return\b|else\b|case\b|do\b)(?:[A-Za-z_][\w:<>,\s*&]+?[\s*&])?([A-Za-z_][\w]*)\s*\(/gm
+  while ((m = fnRe.exec(clean)) !== null) {
+    const name = m[1]
+    if (/^(?:struct|union|class|enum|typedef|using|return|sizeof|defined)$/.test(name)) continue
+    exports.add(name)
+  }
+
+  return { imports, exports: [...exports], namespace: null, refs: [] }
+}
+
+/**
+ * 解析 Java。
+ *
+ * `package a.b.c;` 即文件的 `namespace`（落边面靠它建「包 → 档」索引，**不按物理目录** ——
+ * Maven / Gradle 的 `src/main/java/...` 与包路径不同构，见设计档 §2）。三种 `import` 形态全收：
+ *  - `import a.b.C;` —— 具名导入，末段是类名（symbols 带它，供符号级边）；
+ *  - `import a.b.*;` —— 包通配，`detail = "pkg"`，落边面按包展开到该包全部档；
+ *  - `import static a.b.C.member;` —— 静态导入，`raw` 为 `a.b.C.member`、symbols 为末段成员名，
+ *    落边面逐段剥尾找到宿主类 `C.java`。
+ * 导出 = 列 0 顶层类型（`class`/`interface`/`enum`/`record`/`@interface`）；嵌套类型有缩进，自然落在外面。
+ */
+export function parseJava(text) {
+  const clean = stripCStyleComments(text)
+  const imports = []
+  const exports = new Set()
+  let namespace = null
+
+  const pkgM = /^[ \t]*package[ \t]+([A-Za-z_][\w.]*)[ \t]*;/m.exec(clean)
+  if (pkgM) namespace = pkgM[1]
+
+  const impRe = /^[ \t]*import[ \t]+(static[ \t]+)?([A-Za-z_][\w.]*)(\.\*)?[ \t]*;/gm
+  let m
+  while ((m = impRe.exec(clean)) !== null) {
+    const isStatic = Boolean(m[1])
+    const isWildcard = Boolean(m[3])
+    const path = m[2]
+    if (isWildcard) {
+      imports.push({ raw: path, symbols: [], detail: "pkg", line: lineNumberAt(clean, m.index) })
+      continue
+    }
+    const segs = path.split(".")
+    const last = segs[segs.length - 1]
+    // 两种具名导入都把末段当被引符号（普通导入 = 类名，静态导入 = 成员名），`raw` 保留全路径：
+    // 落边面按点分路径**逐段剥尾**找宿主类，所以静态导入（`a.b.C.member`）与嵌套类
+    // （`a.b.Outer.Inner`）走的是同一段回退逻辑，不需在这里分叉。
+    imports.push({
+      raw: path,
+      symbols: [last],
+      line: lineNumberAt(clean, m.index),
+    })
+  }
+
+  // 列 0 顶层类型（缩进的嵌套类型不收）；`@interface`（注解类型）也收。修饰符前缀不影响判定 —— 名字紧跟关键字。
+  const typeRe = /^(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)[ \t]+)*(?:class|interface|enum|record|@[ \t]*interface)[ \t]+([A-Za-z_][\w]*)/gm
+  while ((m = typeRe.exec(clean)) !== null) exports.add(m[1])
+
+  return { imports, exports: [...exports], namespace, refs: [] }
+}
+
 /** 按语言分派解析源码文件。 */
 export function parseCodeFile(lang, text) {
   switch (lang) {
@@ -415,11 +521,15 @@ export function parseCodeFile(lang, text) {
     case "go": return parseGo(text)
     case "rs": return parseRust(text)
     case "sql": return parseSql(text)
+    // C 与 C++ 共用一支：`#include` 语法与类型定义形态完全同构，分两支只会漂。
+    case "c":
+    case "cpp": return parseCCpp(text)
+    case "java": return parseJava(text)
     default: return { imports: [], exports: [], namespace: null, refs: [] }
   }
 }
 
-const DOC_PATH_RE = /(?:^|[\s`("'\[\u300c\u300a（【：:])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|sql|md))(?=$|[\s`)"'\]#§\u300d\u300b）】。，,；;:?])/gu
+const DOC_PATH_RE = /(?:^|[\s`("'\[\u300c\u300a（【：:])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|sql|c|h|cc|cpp|cxx|hpp|hxx|java|md))(?=$|[\s`)"'\]#§\u300d\u300b）】。，,；;:?])/gu
 const BACKTICK_RE = /`([^`\n]+)`/g
 const IDENT_CANDIDATE_RE = /^[A-Za-z_][A-Za-z0-9_]{2,60}$/
 /** 点分属性路径：`agent.planningNextMoves`（配置键 / 字段路径的常见写法）。 */

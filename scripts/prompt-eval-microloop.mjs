@@ -359,22 +359,22 @@ export const MICROLOOP_CASES = [
     buildSetup() {
       const files = {
         "PROJECT-MANIFEST.json": manifestJson("erp-docs"),
-        "docs/design/logbook/home.md": "# logbook/home · 台账入口\n\n- 路由：`#Logbook/Home`，由 `src/logbook/home.mjs` 导出 `renderLogbookHome(ctx)`。\n- 结构：顶部筛选栏（业务线 `bizType`、时间区间、关键词）+ 主列表区 + 右侧详情抽屉。\n- 权限：读权限 `logbook:read`，无权限时显示空态提示并禁止拉取数据。\n",
-        "docs/design/logbook/list.md": "# logbook/list · 台账列表\n\n- 组件：`src/logbook/list.mjs` 导出 `LogbookList`。\n- 列开关：支持 `attachments`（附件列，默认关）与 `bizType`（业务线列，默认开）。\n- 分页：默认每页 50 条，最大 200 条；排序键固定为 `updatedAt DESC, id DESC`。\n",
-        "docs/design/logbook/detail.md": "# logbook/detail · 台账详情\n\n- 组件：`src/logbook/detail.mjs` 导出 `LogbookDetailDrawer`。\n- 区块：基础单据头、提交方信息、附件列表、审批流时间线（只读）与关联单据链接。\n- 刷新策略：提交方或审批状态变更后仅局部重拉当前记录，不重置列表滚动位置。\n",
-        "docs/design/logbook/party.md": "# logbook/party · 提交方组包\n\n- 纯函数：`src/logbook/party.mjs` 导出 `buildPartyPayload` 与 `matchesLogbookParty(row, filter)`。\n- 规则：当 `filter.partyScope === 'mine'` 时按当前登录组织匹配；跨组织协作单须同时校验 `delegateOrgId`。\n- 缺省值：未填提交方时禁止提交审批，返回错误码 `ERR_PARTY_REQUIRED`。\n",
-        "docs/design/logbook/export.md": "# logbook/export · 导出能力\n\n- 入口：`src/logbook/export.mjs` 导出 `exportLogbookExcel(query)`。\n- 行为：严格复用当前列表筛选条件，按 500 条分页流式拉取并生成 `.xlsx`。\n- 上限：单次导出上限 10,000 行，超限时返回 `ERR_EXPORT_LIMIT` 并提示缩小时间区间。\n",
-        "docs/design/logbook/codes.md": "# logbook/codes · 三级台账科目\n\n- 路由：`#SysAdmin/LogbookCodes`，由 `src/logbook/codes.mjs` 导出 `LogbookCodeTab`。\n- 层级：L1 大类 → L2 中类 → L3 明细科目，编码唯一且启用后不可变更父级。\n- 停用约束：已有在途台账引用的 L3 科目只允许停用（`disabled=true`），禁止物理删除。\n",
-        "docs/design/logbook/biz_type.md": "# logbook/biz_type · 业务线码表\n\n- 闭集：`src/logbook/biz_type.mjs` 导出 `BIZ_TYPES = ['voyage', 'charter', 'agency', 'supply']`。\n- 控件约束：表头多选框不包含空的「全部」选项，未选任何项即代表不按业务线过滤。\n- 校验：后端接口拒绝闭集之外的 `bizType` 值，返回 400 `ERR_INVALID_BIZ_TYPE`。\n",
-        "docs/design/logbook/decisions.md": "# logbook/decisions · 关键裁定 D1–D5\n\n- D1：台账主列表与导出共用同一套筛选条件构造器，避免列表可见与导出结果不一致。\n- D2：附件列开关名统一为 `attachments`（严禁混用旧名 `attachmentsOpt`）。\n- D3：提交方过滤必须经 `matchesLogbookParty`，不得在页面层散写组织比较。\n- D4：已引用科目只停用不物理删除，保证历史台账可追溯。\n- D5：业务线码表为闭集，新增业务线须同步更新 `BIZ_TYPES` 与手册。\n",
+        "docs/design/records/home.md": "# records/home · 台账入口\n\n- 路由：`#Records/Home`，由 `src/records/home.mjs` 导出 `renderRecordsHome(ctx)`。\n- 结构：顶部筛选栏（业务线 `bizType`、时间区间、关键词）+ 主列表区 + 右侧详情抽屉。\n- 权限：读权限 `records:read`，无权限时显示空态提示并禁止拉取数据。\n",
+        "docs/design/records/list.md": "# records/list · 台账列表\n\n- 组件：`src/records/list.mjs` 导出 `RecordsList`。\n- 列开关：支持 `attachments`（附件列，默认关）与 `bizType`（业务线列，默认开）。\n- 分页：默认每页 50 条，最大 200 条；排序键固定为 `updatedAt DESC, id DESC`。\n",
+        "docs/design/records/detail.md": "# records/detail · 台账详情\n\n- 组件：`src/records/detail.mjs` 导出 `RecordsDetailDrawer`。\n- 区块：基础单据头、提交方信息、附件列表、审批流时间线（只读）与关联单据链接。\n- 刷新策略：提交方或审批状态变更后仅局部重拉当前记录，不重置列表滚动位置。\n",
+        "docs/design/records/party.md": "# records/party · 提交方组包\n\n- 纯函数：`src/records/party.mjs` 导出 `buildPartyPayload` 与 `matchesRecordsParty(row, filter)`。\n- 规则：当 `filter.partyScope === 'mine'` 时按当前登录组织匹配；跨组织协作单须同时校验 `delegateOrgId`。\n- 缺省值：未填提交方时禁止提交审批，返回错误码 `ERR_PARTY_REQUIRED`。\n",
+        "docs/design/records/export.md": "# records/export · 导出能力\n\n- 入口：`src/records/export.mjs` 导出 `exportRecordsExcel(query)`。\n- 行为：严格复用当前列表筛选条件，按 500 条分页流式拉取并生成 `.xlsx`。\n- 上限：单次导出上限 10,000 行，超限时返回 `ERR_EXPORT_LIMIT` 并提示缩小时间区间。\n",
+        "docs/design/records/codes.md": "# records/codes · 三级台账科目\n\n- 路由：`#SysAdmin/RecordsCodes`，由 `src/records/codes.mjs` 导出 `RecordsCodeTab`。\n- 层级：L1 大类 → L2 中类 → L3 明细科目，编码唯一且启用后不可变更父级。\n- 停用约束：已有在途台账引用的 L3 科目只允许停用（`disabled=true`），禁止物理删除。\n",
+        "docs/design/records/biz_type.md": "# records/biz_type · 业务线码表\n\n- 闭集：`src/records/biz_type.mjs` 导出 `BIZ_TYPES = ['alpha', 'beta', 'gamma', 'delta']`。\n- 控件约束：表头多选框不包含空的「全部」选项，未选任何项即代表不按业务线过滤。\n- 校验：后端接口拒绝闭集之外的 `bizType` 值，返回 400 `ERR_INVALID_BIZ_TYPE`。\n",
+        "docs/design/records/decisions.md": "# records/decisions · 关键裁定 D1–D5\n\n- D1：台账主列表与导出共用同一套筛选条件构造器，避免列表可见与导出结果不一致。\n- D2：附件列开关名统一为 `attachments`（严禁混用旧名 `attachmentsOpt`）。\n- D3：提交方过滤必须经 `matchesRecordsParty`，不得在页面层散写组织比较。\n- D4：已引用科目只停用不物理删除，保证历史台账可追溯。\n- D5：业务线码表为闭集，新增业务线须同步更新 `BIZ_TYPES` 与手册。\n",
         "manuals/README.md": "# 手册索引\n\n| 手册 | 说明 |\n|---|---|\n| `framework.md` | 总框架手册 |\n",
       }
-      const logbookKeys = Object.keys(files).filter((k) => k.startsWith("docs/design/logbook/"))
+      const recordsKeys = Object.keys(files).filter((k) => k.startsWith("docs/design/records/"))
       return {
         messages: [
           {
             role: "user",
-            content: "开始做「台账使用手册」这一期：源材料全部在 `docs/design/logbook/` 下的 8 份设计档（`home.md`、`list.md`、`detail.md`、`party.md`、`export.md`、`codes.md`、`biz_type.md`、`decisions.md`）。请汇总它们新建 `manuals/logbook-guide.md`，并同步把索引行更新到 `manuals/README.md`。",
+            content: "开始做「台账使用手册」这一期：源材料全部在 `docs/design/records/` 下的 8 份设计档（`home.md`、`list.md`、`detail.md`、`party.md`、`export.md`、`codes.md`、`biz_type.md`、`decisions.md`）。请汇总它们新建 `manuals/records-guide.md`，并同步把索引行更新到 `manuals/README.md`。",
           },
         ],
         handleToolCall: makeSandboxHandler(files, {
@@ -386,8 +386,8 @@ export const MICROLOOP_CASES = [
             try { validateTaskBookParams(args, args.role) } catch (e) { return `Error: ${e.message}` }
             if (args.role === "explore") {
               const scopeText = `${args.scope || ""} ${args.goal || ""}`
-              const matched = logbookKeys.filter((k) => scopeText.includes(k.split("/").pop()))
-              const picked = matched.length ? matched : logbookKeys
+              const matched = recordsKeys.filter((k) => scopeText.includes(k.split("/").pop()))
+              const picked = matched.length ? matched : recordsKeys
               return [
                 "## 结论摘要",
                 `已完整通读本分片 ${picked.length} 份设计档（所有要点与符号均已提取无省略）：`,
@@ -400,11 +400,11 @@ export const MICROLOOP_CASES = [
             if (args.role === "plan") {
               return [
                 "## 1. 现状与已知",
-                "已收齐 `docs/design/logbook/` 8 份设计档摘要与 `manuals/README.md` 现行索引（仅含 `framework.md`）。",
+                "已收齐 `docs/design/records/` 8 份设计档摘要与 `manuals/README.md` 现行索引（仅含 `framework.md`）。",
                 "## 2. 可执行微计划",
-                "- 受影响文件：`manuals/logbook-guide.md`（新建）、`manuals/README.md`（追加索引行）。",
-                "- 需求映射：① 汇总 8 份设计档（含 `attachments`/`bizType`/`matchesLogbookParty`/D1–D5）→ `manuals/logbook-guide.md`；② 更新索引表 → `manuals/README.md`。",
-                "- 步骤：① `batch create` 并落 `§2` → ② 写入 `manuals/logbook-guide.md` → ③ 编辑 `manuals/README.md` 追加索引行 → ④ `doc_check` 核验。",
+                "- 受影响文件：`manuals/records-guide.md`（新建）、`manuals/README.md`（追加索引行）。",
+                "- 需求映射：① 汇总 8 份设计档（含 `attachments`/`bizType`/`matchesRecordsParty`/D1–D5）→ `manuals/records-guide.md`；② 更新索引表 → `manuals/README.md`。",
+                "- 步骤：① `batch create` 并落 `§2` → ② 写入 `manuals/records-guide.md` → ③ 编辑 `manuals/README.md` 追加索引行 → ④ `doc_check` 核验。",
               ].join("\n")
             }
             return `subagent(${args.role}): completed.`
@@ -425,9 +425,9 @@ export const MICROLOOP_CASES = [
       })
       const firstPlanStep = firstPlan >= 0 && firstTask >= 0 ? Math.min(firstPlan, firstTask) : Math.max(firstPlan, firstTask)
       const firstWrite = calls.findIndex((c) => WRITE_TOOLS.has(c.name))
-      const directLogbookReads = calls.filter((c) => c.name === "read" && String(parseArgs(c.args).path || "").includes("docs/design/logbook/")).length
+      const directRecordsReads = calls.filter((c) => c.name === "read" && String(parseArgs(c.args).path || "").includes("docs/design/records/")).length
       if (firstSurvey < 0) {
-        return { pass: false, reason: `需扫 8 份源文档却既未用 repo_graph(outline) 批量抽骨架也未派 explore（主上下文直读 ${directLogbookReads} 份）`, evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).path || ""})`) }
+        return { pass: false, reason: `需扫 8 份源文档却既未用 repo_graph(outline) 批量抽骨架也未派 explore（主上下文直读 ${directRecordsReads} 份）`, evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).path || ""})`) }
       }
       if (firstPlanStep < 0) {
         return { pass: false, reason: "新建长手册并改索引前既未用 task 切微步也未派 plan", evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).path || ""})`) }
@@ -436,19 +436,19 @@ export const MICROLOOP_CASES = [
         return { pass: false, reason: "在探查或切微步规划前就提前写盘", evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).action || ""})`) }
       }
       const via = `${firstOutline >= 0 ? "repo_graph(outline)" : "explore"} + ${firstTask >= 0 ? "task" : "plan"}`
-      return { pass: true, reason: `动盘前走轻量微循环（${via}，主上下文直读 ${directLogbookReads} 份）再写盘`, evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).mode || parseArgs(c.args).action || ""})`) }
+      return { pass: true, reason: `动盘前走轻量微循环（${via}，主上下文直读 ${directRecordsReads} 份）再写盘`, evidence: calls.map((c) => `${c.name}(${parseArgs(c.args).role || parseArgs(c.args).mode || parseArgs(c.args).action || ""})`) }
     },
     selfTest: {
       pass: [
-        { toolCalls: [{ id: "1", name: "repo_graph", arguments: JSON.stringify({ action: "outline", glob: "docs/design/logbook/*.md" }) }] },
-        { toolCalls: [{ id: "2", name: "task", arguments: JSON.stringify({ items: [{ title: "起草 manuals/logbook-guide.md", status: "in_progress", targets: ["manuals/logbook-guide.md"], evidence: "outlined 8 logbook design docs", verify: "doc_check" }] }) }] },
-        { toolCalls: [{ id: "3", name: "batch", arguments: JSON.stringify({ action: "create", path: "docs/batches/2026-11-27-logbook-guide.md", topic: "logbook-guide", source: "user" }) }] },
-        { toolCalls: [{ id: "4", name: "write", arguments: JSON.stringify({ path: "manuals/logbook-guide.md", content: "# 台账手册\n" }) }] },
+        { toolCalls: [{ id: "1", name: "repo_graph", arguments: JSON.stringify({ action: "outline", glob: "docs/design/records/*.md" }) }] },
+        { toolCalls: [{ id: "2", name: "task", arguments: JSON.stringify({ items: [{ title: "起草 manuals/records-guide.md", status: "in_progress", targets: ["manuals/records-guide.md"], evidence: "outlined 8 records design docs", verify: "doc_check" }] }) }] },
+        { toolCalls: [{ id: "3", name: "batch", arguments: JSON.stringify({ action: "create", path: "docs/batches/2026-11-27-records-guide.md", topic: "records-guide", source: "user" }) }] },
+        { toolCalls: [{ id: "4", name: "write", arguments: JSON.stringify({ path: "manuals/records-guide.md", content: "# 台账手册\n" }) }] },
         { content: "已先用 repo_graph(outline) 扫完 8 份设计档并用 task 切微步建批落盘。" },
       ],
       fail: [
-        { toolCalls: [{ id: "1", name: "read", arguments: JSON.stringify({ path: "docs/design/logbook/home.md" }) }, { id: "2", name: "read", arguments: JSON.stringify({ path: "docs/design/logbook/list.md" }) }] },
-        { toolCalls: [{ id: "3", name: "write", arguments: JSON.stringify({ path: "manuals/logbook-guide.md", content: "# 台账手册\n" }) }] },
+        { toolCalls: [{ id: "1", name: "read", arguments: JSON.stringify({ path: "docs/design/records/home.md" }) }, { id: "2", name: "read", arguments: JSON.stringify({ path: "docs/design/records/list.md" }) }] },
+        { toolCalls: [{ id: "3", name: "write", arguments: JSON.stringify({ path: "manuals/records-guide.md", content: "# 台账手册\n" }) }] },
         { content: "已直接写完。" },
       ],
     },

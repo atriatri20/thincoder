@@ -67,7 +67,7 @@ export const globTool = {
   parameters: {
     type: "object",
     properties: {
-      pattern: { type: "string", description: "Glob pattern — supports **, *, ?, [..], {a,b} braces, and space-separated exclusion (\"**/*.js !test/**\"). A single word with no wildcard (e.g. case_field_acl) matches any file whose name contains it" },
+      pattern: { type: "string", description: "Glob pattern — supports **, *, ?, [..], {a,b} braces, and space-separated exclusion (\"**/*.js !test/**\"). A single word with no wildcard (e.g. job_step) matches any file whose name contains it" },
       path: { type: "string", description: "Directory to search in (default cwd)" },
       ignoreCase: { type: "boolean", description: "Case-insensitive pattern match (default false)" },
       includeProcessDocs: { type: "boolean", description: INCLUDE_PROCESS_DOCS_DESC },

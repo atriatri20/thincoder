@@ -1,8 +1,8 @@
 /**
  * doc-graph/resolvers.mjs — 跨档引用的解析：把一条 raw 引用落到仓内真实路径。
  *
- * 五种语言各一支（JS/TS 含 monorepo 与 tsconfig paths、Python、Go、Rust、C# 命名空间由调用方处理），
- * 加文档路径（后缀唯一 / 裸名唯一）与文件查找索引 `buildFileLookup`。
+ * 六语言各一支（JS/TS 含 monorepo 与 tsconfig paths、Python、Go、Rust、C/C++ 本地头文件 include，
+ * C# 与 Java 的候选索引由调用方 `edges.mjs` 持有），加文档路径（后缀唯一 / 裸名唯一）与文件查找索引 `buildFileLookup`。
  *
  * 全是纯函数：进 raw 串、出绝对仓内相对路径，不碰库、不落边 —— 落边在 `edges.mjs`。
  */
@@ -294,6 +294,32 @@ export function resolveRustImport(fromPath, raw, lookup) {
     }
   }
   return null
+}
+
+/**
+ * 把一条 C/C++ 的 `#include "…"` 落到仓内真实头文件。
+ *
+ * 只接引号形（尖括号系统头在抽取层就不收，根本不会进到这里）。三种写法依次试：
+ * 同目录相对（`#include "log.h"`）、仓根相对（`#include "util/log.h"` 按根写）、`include/` 前缀；
+ * 都落空再做**后缀唯一匹配** —— 与 `resolveDocPath` 同口径，全仓只有一份同名头时才连，
+ * 多候选不猜（猜错会把一个模块的依赖画到另一个模块头上）。
+ */
+export function resolveCCppInclude(fromPath, raw, lookup) {
+  const clean = slash(raw).replace(/^\.\//, "")
+  if (!clean) return null
+  const dir = dirname(fromPath)
+  const baseDir = dir === "." ? "" : dir
+  const low = clean.toLowerCase()
+  for (const cand of [slash(join(baseDir, clean)), clean, slash(join("include", clean))]) {
+    const k = cand.toLowerCase()
+    if (lookup.exact.has(k)) return lookup.exact.get(k)
+  }
+  const suffix = `/${low}`
+  const hits = []
+  for (const [k, v] of lookup.exact) {
+    if (k.endsWith(suffix)) hits.push(v)
+  }
+  return hits.length === 1 ? hits[0] : null
 }
 
 export function resolveDocPath(fromDoc, raw, lookup) {

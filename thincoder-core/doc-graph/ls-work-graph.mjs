@@ -133,12 +133,12 @@ function ownLevelCount(dir) {
  * `1640 code, 75 test (2 at this level) · ←11 · ⟳291 · hubs: a(492), b(323)`。
  *
  * 四段全部无条件给：目录行的「这层多大」与图读数不是同一件事，两处（条目行∥ Subdirectories）
- * 也不能只在一处有——2026-12-01 复测：`qhse/` 的子目录有 13 档，普通模式却只剩 `←36 · hubs:`，
+ * 也不能只在一处有——2026-12-01 复测：`misc/` 的子目录有 13 档，普通模式却只剩 `←36 · hubs:`，
  * 规模信息在那个视图里整个消失。
  *
  * `←N` = 跨目录入边，与 `tree` 的 `←N` **是同一个数**（`dir-signals` 的 `crossInbound`：一条边只当
  * 源不在该目录子树内才计数）。`⟳M` = 该目录**内部**边数（原 `M internal import edges`）。两个数必须分开写：
- * 2026-12-01 实测，`bms_op` 内部边 291、跨目录入边只有 11，而 `bms_accounting` 内部 49、入边 60——
+ * 2026-12-01 实测，`hooks_a` 内部边 291、跨目录入边只有 11，而 `core_b` 内部 49、入边 60——
  * 只拿内部边排序，会把「大而自循环的钩子层」排到「小而外部重用的库」前面，结论整个反过来。
  */
 function dirNote(dir, { byPath, imports, signals }) {
@@ -164,9 +164,9 @@ function dirNote(dir, { byPath, imports, signals }) {
 
 /**
  * hub 标签：默认只给基名；**同一个目录里出现同名档时**改用相对该目录的路径。
- * 2026-12-01 复测：`manifest/` 下 `manifest_outbound_batch.sql` 在两处子目录各一份、入度又相等，
+ * 2026-12-01 复测：`manifest/` 下 `batch_job.sql` 在两处子目录各一份、入度又相等，
  * 只给基名就变成 `hubs: x.sql(5), x.sql(5)`——同一行两个一模一样的条目，只能被读成重复计数。
- * 反过来默认全给相对路径会把最常见的单 hub 行（`case_main.sql(492)`）白白拉长。
+ * 反过来默认全给相对路径会把最常见的单 hub 行（`main_table.sql(492)`）白白拉长。
  */
 function hubLabels(hubs, relDir) {
   const seen = new Map()

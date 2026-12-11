@@ -116,7 +116,7 @@ export function splitGlobPatterns(expr) {
  *  carries no path separator and does not start with `.` (so `.gitignore` stays an exact
  *  name). Callers that opt in (`opts.bareWord`) treat it as "any path whose name
  *  contains this word" — equivalent to the recursive star form with the word between
- *  two single-stars — so `case_field_acl` finds `v2_cfg_case_field_acl_delete.sql`
+ *  two single-stars — so `job_step` finds `batch_job_step_run.sql`
  *  without the caller having to spell the wildcards. */
 export function isBareWordPattern(part) {
   const s = String(part)

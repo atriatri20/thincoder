@@ -209,11 +209,11 @@ function findDirCycles(dirDeps) {
   const seen = new Set()
   for (const nodes of raw) {
     const lca = commonPrefix(nodes)
-    // 标签取「LCA 之下第一段」：`case↔doc` 读得出是 v2 下的两个子目录；跨库环则落到仓根，
-    // 标签变成 `bms_v2↔bms_op`——那不是失败，是那个环真的横跨两大目录。
+    // 标签取「LCA 之下第一段」：`dom_a↔doc` 读得出是同一层下的两个子目录；跨库环则落到仓根，
+    // 标签变成 `db_a↔db_b`——那不是失败，是那个环真的横跨两大目录。
     const keys = []
     for (const n of nodes) {
-      // LCA 自身也可能是环里的节点（`procedures → v2_acc/… → procedures`）——那样标签若只写
+      // LCA 自身也可能是环里的节点（`procedures → misc_a/… → procedures`）——那样标签若只写
       // 剩下的那一段，读者看不出对端是谁；记 `自身` 才读得出「这层和它下面某层互相依赖」。
       const seg = n === lca ? "自身" : n.slice(lca === "" ? 0 : lca.length + 1).split("/")[0]
       if (seg && !keys.includes(seg)) keys.push(seg)
