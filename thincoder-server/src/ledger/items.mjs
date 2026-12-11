@@ -42,10 +42,6 @@ export const ALLOWED_MIGRATIONS = Object.freeze({
   "已废弃": [],
 })
 
-/** 形上限（§3 列面：标题 ≤200 ∥ 正文 ≤4000）。 */
-export const TITLE_MAX = 200
-export const DETAIL_MAX = 4000
-
 /** UUIDv7 文本形（`uid` 入参严判——2026-12-08 两账同步；`store/uuid.mjs` 铸值同形）。 */
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -75,19 +71,22 @@ function badRequest(fn) {
 const normalizeRepo = (raw) => badRequest(() => normalizeAddress(raw))
 const normalizeOwner = (raw) => badRequest(() => normalizeUsername(raw))
 
-/** 标题归一（trim 非空 ∥ ≤200）。 */
+/** 标题归一（trim 非空）。
+ *  **无长度上限**（2026-12-11 用户裁定——两账字段定义一致化，server 参考客户端）：本机账 `title` 只判非空，
+ *  团队账再设一道就成了「本机合法、团队必拒」——长标题上送即 400，而投影不该比源更严。
+ *  空值语义不变：trim 非空，否则 400。 */
 function normalizeTitle(raw) {
   const title = typeof raw === "string" ? raw.trim() : ""
   if (title === "") throw new HttpError("invalid_request_error", "标题不可为空（非空字符串）")
-  if (title.length > TITLE_MAX) throw new HttpError("invalid_request_error", `标题超长（≤ ${TITLE_MAX} 字符；实长 ${title.length}）`)
   return title
 }
 
-/** 正文归一（可空 ∥ ≤4000；缺省 / `null` / 空串 ⇒ `null`——「未提供」与「清空」同判）。 */
+/** 正文归一（可空；缺省 / `null` / 空串 ⇒ `null`——「未提供」与「清空」同判）。
+ *  **无长度上限**（同 `normalizeTitle`）：设限的那段时间里，超长本机行每轮上送都落 `failed`、
+ *  且永远同步不过去（内容不变 ⇒ 指纹不变 ⇒ 每轮重推同一行、每次同一条拒）。 */
 function normalizeDetail(raw) {
   if (raw === undefined || raw === null) return null
   const detail = String(raw)
-  if (detail.length > DETAIL_MAX) throw new HttpError("invalid_request_error", `正文超长（≤ ${DETAIL_MAX} 字符；实长 ${detail.length}）`)
   return detail === "" ? null : detail
 }
 

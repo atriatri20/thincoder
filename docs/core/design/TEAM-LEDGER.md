@@ -51,7 +51,9 @@ VSCode 自建装配面（`hydrateRun` 不走核装配），在 `thincoder-vscode
 
 VSCode 侧的注入缝 = `opts.autoSync`（与核 `deps.autoSync` 同形；缺省动态 import 核单源），测试面注入空实现即零网络。
 
-字段映射：本机 `title` → 团队 `title`、本机 `status` → 团队 `status`、本机 `uid` → 团队 `uid`、本机 `evidence` → 团队 `detail`。本机 `executor` 不投影——团队账 `owner` 缺省 = 同步执行者（见 §4）。本机 `evidence` 无写上限而团队 `detail` ≤4000：超长的本机行落 `failed` 并在回执点名长度原因。
+字段映射：本机 `title` → 团队 `title`、本机 `status` → 团队 `status`、本机 `uid` → 团队 `uid`、本机 `evidence` → 团队 `detail`。本机 `executor` 不投影——团队账 `owner` 缺省 = 同步执行者（见 §4）。
+
+**内容列无长度上限**（2026-12-11 用户裁定——两账字段定义一致化，server 参考客户端）：两账的 `title` ∥ `evidence`/`detail` 都不设长度门，团队账侧只判「标题非空 ∥ 正文可空」。此前团队账有 `title ≤200` ∥ `detail ≤4000` 两道，而本机账一道都没有——**投影比源更严**，后果是一条本机合法的超长行每轮上送都落 `failed`，且因为内容不变、指纹不变，它每轮重推同一行、每次同一条拒，永远同步不过去。传输层的 `MAX_BODY_BYTES`（32 MiB）是防滥用、不是字段定义，与本条无关。
 
 ## 2. 仓身份
 

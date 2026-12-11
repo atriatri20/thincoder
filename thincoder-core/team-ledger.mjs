@@ -179,8 +179,8 @@ const ACTION_SPECS = {
     type: "object",
     required: ["title"],
     properties: {
-      title: { type: "string", description: "Title — required; trimmed non-empty and at most 200 characters." },
-      detail: { type: "string", description: "Body — optional, at most 4000 characters." },
+      title: { type: "string", description: "Title — required; trimmed non-empty (no length cap)." },
+      detail: { type: "string", description: "Body — optional (no length cap)." },
       owner: { type: "string", description: "Owner; omitted ⇒ you." },
     },
     additionalProperties: false,
@@ -224,8 +224,8 @@ const UNION_PARAMETERS = {
     scope: { type: "string", enum: ["repo", "team"], description: SCOPE_DESC },
     status: { type: "string", enum: STATUSES, description: "Status — one of the six. On query and count it filters; on update it is the target state and must be a legal successor in the migration table. On close it is `已核销` or `已废弃`." },
     owner: { type: "string", description: "Owner: on query and count it filters (exact username); on add and update it sets the value." },
-    title: { type: "string", description: "Title: required on add, changeable on update — trimmed non-empty and at most 200 characters." },
-    detail: { type: "string", description: "Body: on add and update, optional, at most 4000 characters." },
+    title: { type: "string", description: "Title: required on add, changeable on update — trimmed non-empty (no length cap)." },
+    detail: { type: "string", description: "Body: on add and update, optional (no length cap)." },
     uid: { type: "string", description: "Row identity: required on update and close; the identity is a UUIDv7, globally unique across machines." },
     includeArchived: { type: "boolean", description: "sync only: also push archived rows (已核销 · 已废弃). Default false ⇒ the four live states only." },
   },
@@ -367,21 +367,17 @@ async function pushRow(server, token, repo, row) {
       closedAt: row.closed_at ?? null,
     })
   } catch (e) {
-    // 长度类失败（本机 evidence 无写上限、团队 detail ≤4000）就地点名原因，不埋进通用 400。
+    // 服务端拒因原样透传（状态非法 ∥ uid 形非法 ∥ uid 属别仓 ∥ 仓未登记 ∥ 无写权）——不另设追注：
+    // 原先这里会为「超团队 detail 上限」补一句长度，而团队账已无该上限（2026-12-11 两账字段定义一致化），
+    // 那支只会因一道不存在的门而触发。其余拒因仍由服务端人话说明，本层不转述。
     const why = String(e?.message ?? e)
     const repoLevel = isRepoLevelError(e)
     // `fatal` 与本轮网络/登录态相关（不是某个仓的问题）：调用面据此决定「熔断这个仓」还是「整轮不作数」。
     const fatal = e?.fatal === true
-    if (row.evidence != null && String(row.evidence).length > DETAIL_MAX_HINT) {
-      return { uid, action: "failed", why: `${why}（本机 evidence ${String(row.evidence).length} 字，超团队 detail 上限 ${DETAIL_MAX_HINT}）`, repoLevel, fatal }
-    }
     return { uid, action: "failed", why, repoLevel, fatal }
   }
   return { uid, action: payload?.created === true ? "created" : "updated", serverUid: payload?.item?.uid ?? uid }
 }
-
-/** 团队账 `detail` 上限（只用于回执点名超长原因——服务端 `DETAIL_MAX` 是判据本体，此处仅提示）。 */
-const DETAIL_MAX_HINT = 4000
 
 /** 未决四态（本机与团队同集——归档行是否入同步由 `includeArchived` 决定）。 */
 const LIVE_STATUSES = ["待讨论", "待设计", "在途", "待核销"]
