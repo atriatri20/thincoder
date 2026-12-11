@@ -1,11 +1,11 @@
 # 产品定性（PROJECT）· 需求
 
-> 本档定义 ThinCoder 产品族、跨端共享契约、产品边界和工作模式。
+> 本档定义 ThinCoder 的定位与产品组成、跨端共享契约、产品边界和工作模式。
 > VSC 专有需求 = `docs/vsc/requirements/PROJECT.md`；Desktop 专有需求 = `docs/desktop/requirements/PROJECT.md`；团队服务端 = `docs/server/requirements/PROJECT.md`。
 
 ## 1. 总体定位
 
-ThinCoder 是通用 AI 编码智能体产品族：CLI、VS Code 扩展和 Desktop 是同级独立客户端，Server 提供团队网关与协同服务。
+ThinCoder 是面向复杂项目开发与交付的 AI 工程系统：CLI、VS Code 扩展和 Desktop 是同级独立客户端，Server 提供团队网关与协同服务。
 
 客户端可以独立安装和使用。多个客户端同时使用时，共享配置、会话和适用的核心能力，不因切换入口丢失工作状态。
 
@@ -56,6 +56,8 @@ ThinCoder 是通用 AI 编码智能体产品族：CLI、VS Code 扩展和 Deskto
 4. 通过共享核心和明确边界控制产品与维护成本。
 5. 通过记忆和团队协同保留项目知识。
 
+「复杂项目」是定位重心，不是使用门槛：单点小改动同样在 tiny / normal 档内遵守同一套流程，定位不排除小型任务。
+
 ### 5.2 产品边界
 
 - 不重造通用编辑器或 IDE；通过扩展、ACP 和桌面宿主提供接入。
@@ -67,6 +69,8 @@ ThinCoder 是通用 AI 编码智能体产品族：CLI、VS Code 扩展和 Deskto
 ### 5.3 定位
 
 ThinCoder 选择“薄而可靠”：将复杂度投入协作、证据、追溯和记忆，而不是无边界功能堆积。
+
+「AI 工程系统」指的是把需求、设计、实施、评审和验证收在同一套流程与账面上的工作方式，以及支撑它的记忆、知识图谱和追溯能力；它不是可编排任意业务流程的通用工作流引擎——那条边界见 §5.2。
 
 ### 5.4 工作模式
 
