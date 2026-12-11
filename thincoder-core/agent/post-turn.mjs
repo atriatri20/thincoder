@@ -8,6 +8,9 @@ import { takeExpiredTimers, injectTimerReminders, timerWakeEnabled } from "./tim
 import { isWebSearchTool, preferredWebSearchTool } from "./setup-reminders.mjs"
 import { DIAG_PROBE_TOOLS, isDiagnosticProbeCall, isToolResultError } from "./planning-step.mjs"
 import { advanceTaskUpdateTurns } from "./task-lifecycle.mjs"
+// 账目要求行续挂（§8.2「要求行的在场范围」）：静态 import 不成环——本档的唯一上游是 `turn-loop.mjs`，
+// 而 `digest-account.mjs` 不回指本档（链 = turn-loop → post-turn → digest-account ∥ turn-loop → run-stages → digest-account）。
+import { digestAccountLine } from "./digest-account.mjs"
 import { pushInject } from "../context.mjs"
 
 export const STALL_WINDOW_SIZE = 5
@@ -119,6 +122,18 @@ export function injectPostTurn(agent, results, recentCallSigs, callbacks, turn, 
     }
   }
   agent._sentInjectRefs = null
+
+  // 账目要求行续挂（§8.2「要求行的在场范围」）：首条随投递活到上一个请求就离场（上方刚按已送达集
+  // 剔除它），而消化轮里模型常先做工具、后判报告——到那时它手上已无「还欠一条签收」这条提示，
+  // 于是转头去查状态、或干脆结束本轮（实测形态 = 把已送达的报告读成「还在送达途中」）。
+  // 此处按容器现算未签收清单再投一条，下一个请求即在场；签收后清单为空 ⇒ `digestAccountLine`
+  // 给 `null` ⇒ 自然停，不需要另立停止条件。投的是要求行、不是报告：只含 id 清单，
+  // 「同一报告只投一次」（§9.1）与本条无关。同一时刻只有一份在场——下一条请求发出后，
+  // 本条即进 `_sentInjectRefs` 被上方剔除。
+  if (agent._digestAccountRound === true) {
+    const line = digestAccountLine(agent)
+    if (line) pushInject(agent, { role: "user", content: line })
+  }
 
   // Expired timers — inject reminders when thinking budget is up
   // AGENT-LOOP-ASYNC-POOL.md §6.30.2：过滤 / 注入语义单源于 `agent/timers.mjs`（CLI 空闲闩 /

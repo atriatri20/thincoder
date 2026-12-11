@@ -49,6 +49,12 @@ function beginTurnRecord(agent, input, { resume, autoTurn }) {
 /** 步骤三：已结算异步结果的投递（AGENT-LOOP-ASYNC-POOL.md §9「两种投递时点」 D-S3——每次 run 的 prepareRun 之前；
  *  用户轮与自动轮同判）。 */
 async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn }) {
+  // §8.2「要求行的在场范围」：本次 run 是不是消化轮——**每 run 无条件重写**，单一写者就是本处。
+  // 续挂点（`post-turn.mjs` 工具批收尾）只读它、不自判轮型：用户轮 ∥ 上行轮 ∥ timer 轮一律写 `false`，
+  // 所以「上一段是消化轮」不会带进下一段。这一条必须有：`_daDelivered` 条跨 run 留存
+  // （`deferred` 与沉默都不复位投递账），旗标是唯一挡住续挂漏进用户轮的东西。
+  const { isDigestRound } = await import("./digest-account.mjs")
+  agent._digestAccountRound = isDigestRound({ autoTurn, upstreamTurn, timerTurn }) === true
   // 本回合真正投递给模型的异步结果清单（含上回合尾 non-suspDriven 注入结转项），供 planning-step 触发专项规划
   const carried = Array.isArray(agent._carriedAsyncDeliveries) ? agent._carriedAsyncDeliveries : []
   agent._carriedAsyncDeliveries = []
@@ -73,7 +79,7 @@ async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn })
   const pendingAsync = agent._pendingAsyncResults
   const { carrierField, releaseChildHold, releaseSettledEntry } = await import("../agent-tools/async-settle.mjs")
   if (carrierField(agent, "_daSession") === true) {
-    const { armAccountRound, isDigestRound, shouldDeliverEntry, digestAccountRequirement } = await import("./digest-account.mjs")
+    const { armAccountRound, shouldDeliverEntry, digestAccountLine } = await import("./digest-account.mjs")
     armAccountRound(agent) // §6.31.5 落痕清位：会话态起跑即清（缺痕 ⇒ 该轮按未签收判一个轮次）
     if (pendingAsync?.length) {
       const { injectAsyncResult } = await import("../agent-tools/subagent.mjs")
@@ -91,13 +97,13 @@ async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn })
         e._daDelivered = true
         releaseChildHold(e) // 仅释放 `childAgent`——`report` 保留至销账 / 升级（升级终局披露需原文）
       }
-      // 账目要求行（§6.31.3）：仅会话态消化轮且未销账清单非空时注入（先投递后拼清单——
-      // 含本回合首投）；两档同发（手动 / AUTO）；B 段一次性事件（进待发队，不落机读线）。
+      // 账目要求行（§8.2「要求行的在场范围」）：首条在投递之后投（清单含本回合首投）；两档同发
+      // （手动 / AUTO）；B 段一次性事件（进待发队，不落机读线）——所以它只活到下一个请求，
+      // 续挂由 `post-turn.mjs` 在每个工具批收尾按**同一处**现算（`digestAccountLine`），两处的清单
+      // 不会分叉。重投的是要求行、不是报告：只含 id 清单，「同一报告只投一次」（§9.1）不受影响。
       if (digestRound) {
-        const ids = pendingAsync.filter((e) => e._daDelivered === true).map((e) => e.id)
-        if (ids.length > 0) {
-          pushInject(agent, { role: "user", content: digestAccountRequirement(ids) })
-        }
+        const line = digestAccountLine(agent)
+        if (line) pushInject(agent, { role: "user", content: line })
       }
     }
   } else if (pendingAsync?.length) {

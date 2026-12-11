@@ -30,7 +30,10 @@ import { unsettledRow, unsettledRows } from "../agent/digest-account.mjs"
  * - id omitted → { overview: { running: [...], queued: [...], done: [...],
  *   unsettled: [{id, role, state, attempts, preview?}] } } — live queue positions (index in
  *   _asyncQueue + 1); the unsettled section lists every entry still awaiting settlement
- *   (awaiting-digest / unaccounted) plus the upgraded ledger (§6.31.6).
+ *   (awaiting-digest / awaiting-ack / unaccounted) plus the upgraded ledger (§6.31.6).
+ *   `awaiting-ack` = 报告已在会话里、只欠一条签收——**处置是本轮就签，不是等**（§8.4）；
+ *   它与 `awaiting-digest` 判据只差一条 `_daDelivered`，却读成两件相反的事，所以是两个词。
+ *   该态另携 `preview`：报告开头本身，查询方据此看见「内容已在我这里」，不必去别处取一份已在手上的东西。
  * AGENT-LOOP-SUBAGENT.md §6.7.2: running 条目带 touched files 摘要（touchedFiles 前 5 + touchedMore 超出
  * 计数——相对查询方 cwd；0 改动 → touched 占位）；queued 条目带 touched 占位
  * "—（未启动）"；done/error/取消条目无 touched 字段（round3 #9）。

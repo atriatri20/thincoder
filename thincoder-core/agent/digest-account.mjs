@@ -32,6 +32,10 @@ import { DIGEST_ACCOUNT_DOMAIN } from "./helpers.mjs"
  *  修前观测受「总投递 ≤3」删失）。 */
 export const DA_MISS_LIMIT = 4
 
+/** 读面预览帽（§8.4）：已投递待签收条 ∥ 已升级条同帽——两者给查询方看的都是「这份报告长什么样」，
+ *  没有理由各取一个宽度。 */
+export const DA_PREVIEW_CHARS = 400
+
 /**
  * 回合分类单点（§8.1）：账目只属**消化轮**（autoTurn ∧ 非上行唤醒轮 ∧ 非 timer 轮）——
  * timer / 上行轮投递不销账（其账目在后续消化轮）。
@@ -105,6 +109,22 @@ function dispositionWord(line, from) {
  *  保留导出只为导出面兼容，不为新增调用点。 */
 export function coversDigestId(output, id) {
   return digestDisposition(output, id) === "digested"
+}
+
+/**
+ * 账目要求行现算（§8.2「要求行的在场范围」）：容器内**已投递未签收**的 id 清单 → 要求行文本；
+ * 清单空 ⇒ `null`（该条已签收，不再有要求）。起跑期投首条 ∥ 每个工具批收尾续挂都走它——
+ * 同一处算，两处的清单不会分叉。
+ *
+ * 它只含 id 清单、不含报告正文：所以「同一报告只投一次」（§9.1）与它的续挂不相干——
+ * 续挂的是要求，不是报告。
+ */
+export function digestAccountLine(carrier) {
+  const pending = carrierField(carrier, "_pendingAsyncResults")
+  if (!Array.isArray(pending)) return null
+  const ids = pending.filter((e) => e?._daDelivered === true).map((e) => e.id)
+  if (ids.length === 0) return null
+  return digestAccountRequirement(ids)
 }
 
 /**
@@ -227,21 +247,23 @@ export function unsettledReminder(n, ids, reason) {
 }
 
 /**
- * 读面（§8.4——status 段 ∥ 端面残余行共用单点）：行 = `{ id, role, state, attempts }`；
- * state ∈ `awaiting-digest`（在途未投递 ∥ 已投递未判 = `attempts == 0`）/ `unaccounted`（判过未签收 =
- * `attempts > 0`）/ `unsettled`（已升级——随携 `preview` ≤400 字符）；`attempts` = 未签收轮数 `_daMissRounds`。
+ * 读面（§8.4——status 段 ∥ 端面残余行共用单点）：行 = `{ id, role, state, attempts, preview? }`；
+ * state 四值——`awaiting-digest`（容器内、**尚未投递**）/ `awaiting-ack`（已投递、内容已在历史、
+ * 尚未签收）/ `unaccounted`（判过未签收 = `attempts > 0`）/ `unsettled`（已升级）。
+ * 前两个各占一个词是刻意的：两者处置相反（一个本轮就该签收、一个等投递），而判据只差一条
+ * `_daDelivered`——合并成一个词会让查询方把它读成「还在路上」。已投递那一路另携 `preview`
+ * （`DA_PREVIEW_CHARS` 字符）：它就是报告开头本身，查询方据此看见「内容已在我这里」。
+ * `attempts` = 未签收轮数 `_daMissRounds`。
  */
 export function unsettledRows(carrier) {
   const rows = []
   const pending = carrierField(carrier, "_pendingAsyncResults")
   for (const entry of Array.isArray(pending) ? pending : []) {
     const missRounds = entry?._daMissRounds ?? 0
-    rows.push({
-      id: String(entry.id),
-      role: entry.role ?? "subagent",
-      state: missRounds > 0 ? "unaccounted" : "awaiting-digest",
-      attempts: missRounds,
-    })
+    const state = missRounds > 0 ? "unaccounted" : entry?._daDelivered === true ? "awaiting-ack" : "awaiting-digest"
+    const row = { id: String(entry.id), role: entry.role ?? "subagent", state, attempts: missRounds }
+    if (state === "awaiting-ack") row.preview = String(entry?.report ?? "").slice(0, DA_PREVIEW_CHARS)
+    rows.push(row)
   }
   const ledger = carrierField(carrier, "_unsettledDigests")
   for (const u of Array.isArray(ledger) ? ledger : []) {
@@ -250,7 +272,7 @@ export function unsettledRows(carrier) {
       role: u.role ?? "subagent",
       state: "unsettled",
       attempts: u.missRounds ?? 0,
-      preview: String(u.report ?? "").slice(0, 400),
+      preview: String(u.report ?? "").slice(0, DA_PREVIEW_CHARS),
     })
   }
   return rows

@@ -12,10 +12,10 @@ aliases: 历史, 会话历史, 回看
 按时间顺序返回一个 JSON 数组：
 
 ```text
-[{ts, role, name?, tool_call_id?, content (≈500 chars, truncated marker), tool_calls ([{name, arguments}] - arguments capped at 300 chars)}]
+[{ts, role, name?, tool_call_id?, content, tool_calls ([{name, arguments}] - arguments capped at 300 chars)}]
 ```
 
-没有 `ts` 的消息返回 `ts: null`。`content` 被截到约 500 字符，标记会说明实际能取回什么 —— `user` / `assistant` 的正文：全文在会话文件里；`tool` 结果：会话文件只保留那前 500 字符，更多请重跑那个工具。
+没有 `ts` 的消息返回 `ts: null`。`content` 按角色分两支：`user` / `assistant` 的正文**逐字全文**，不截也不带标记；`tool` 结果落盘时只存前 500 字符（`slimForDisplay` 那一刀），取回时如实标出「这是全部、盘上没有更多」，更多请重跑那个工具。
 
 跨会话（`path`，可选）：一个会话文件路径，用同样的过滤器深查**那个**会话（相对路径按项目 cwd 解析）。会话大到无法深查时以 `session too large` 被拒绝。
 

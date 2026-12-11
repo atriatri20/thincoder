@@ -11,8 +11,9 @@
  * 六道纪律（正文 = `docs/core/design/TEAM-LEDGER.md` §1；本处只列要点）：
  *  - **未登录零网络**：`teamStatus().loggedIn` 是唯一门；未登录 ⇒ 写后触发与定时器都直接 return，
  *    一次 fetch 都不发（本机台账照常独立运行）。
- *  - **失败不阻塞、不静默**：网络 / 认证失败与逐行失败都走一条去重的 stderr 出口（`[team-sync]` 一行，
- *    同一句话不重复刷屏、全成后清掉），账写照常；下一轮 / 下一次写自动重试（幂等，重跑无副作用）。
+ *  - **失败不阻塞、不静默；一段故障只出声一次**：网络 / 认证失败与逐行失败都走同一道 stderr 闸门
+ *    （`createNoticeGate`）——首败出一行，重试与探活期间静默，**恢复时再出一行**并清段；
+ *    账写照常，下一轮 / 下一次写自动重试（幂等，重跑无副作用）。
  *  - **整仓级拒绝即中止**：网络/401（fatal）、无写权 403、仓不可见 404、该仓未登记 400 一旦确认，
  *    本轮剩余行填同一原因并不再发请求（逐行重试没有信息价值）；行级 400 不中止。
  *  - **同项目单飞**：同一**项目根**同时只跑一轮（`inflight` 键 = `resolveLedgerRoot` 折出的根），
@@ -46,8 +47,44 @@ const timers = new Map()
 const debounces = new Map()
 /** 正在跑对账的 cwd（单飞）。 */
 const inflight = new Set()
-/** cwd → 上一次印到 stderr 的错误文本（同一错误不重复刷屏；成功后清掉）。 */
-const lastLogged = new Map()
+/**
+ * 出声闸门（一段故障只出声一次 ∥ 恢复时再出声一次）——键空间两类：
+ * `repo:<仓>`（仓级拒绝，与 `repoCooldowns` 同口径）∥ `sync:<项目根>`（逐行失败与整轮抛错，
+ * 两者同属「这一轮有行没成」一类，共用一段）。
+ *
+ * 为何不得拿告警原文当去重键（本批的机械成因）：熔断文案里嵌着 `连续第 N 次` 与 `最长 N 秒`
+ * 两个逐次递增的值，于是每一次失败、每一次探活都算一条「新消息」——5 次连续失败实印 5 行，
+ * 去重形同虚设。用户看到的「隔几分钟刷一次」正是它叠加 5 分钟探活间隔的结果。
+ * 所以段按**故障**记、不按文案记：段开期间重试与探活一律静默，恢复时出一行再清段。
+ *
+ * 导出为工厂而不走模块级常量：测试面需要直接驱动它（不接网、不接配置、不接 console）。
+ */
+export function createNoticeGate(log = (line) => console.error(line)) {
+  const open = new Map()
+  return {
+    /** 失败出声：该段已开 ⇒ 静默（重试与探活都不再打扰）。返回本次是否真出了声。 */
+    fail(episodeKey, detail) {
+      if (open.has(episodeKey)) return false
+      open.set(episodeKey, detail)
+      log(`[team-sync] 自动同步未完成（本机账不受影响，退避重试中；恢复时会告知一次）：${detail}`)
+      return true
+    },
+    /** 恢复出声：该段出过声才出——没坏过就说「好了」是无凭之谈。清段 ⇒ 下次再坏重新出声一次。 */
+    recover(episodeKey, detail) {
+      if (!open.has(episodeKey)) return false
+      open.delete(episodeKey)
+      log(`[team-sync] 已恢复（本机账全程未受影响）：${detail}`)
+      return true
+    },
+    /** 复位（测试与进程内重置面）。 */
+    reset() { open.clear() },
+    /** 读数：当前未结的段（测试面）。 */
+    openKeys() { return [...open.keys()] },
+  }
+}
+
+/** 本进程的出声闸门（模块级单例——段是进程内状态，与 `repoCooldowns` 同寿）。 */
+const noticeGate = createNoticeGate()
 /** 仓（`repo` 原文）→ 仓级熔断条目 `{ fails, until, probeAt, reason }`。
  *  - `fails` 连续失败次数；`until` 冷却到期时刻；`reason` 最近一次仓级拒绝原因。
  *  - `probeAt` **探活放行时刻**：冷却期内每 `REPO_PROBE_INTERVAL_MS` 推后一次，到点放行一轮真实尝试。
@@ -63,6 +100,10 @@ export const REPO_BACKOFF_MS = Object.freeze([60_000, 120_000, 300_000, 600_000,
  *  即最坏约 6 分钟，而不是原来的 30 分钟。**成本**：空账轮 = 1 个列表请求；而配置刚被改好的那一轮
  *  恰恰最可能需要真正推送，那一轮的成本 = 1 个 GET + 该轮实际要推的行数。 */
 export const REPO_PROBE_INTERVAL_MS = 300_000
+/** 重试时序（由退避表派生，不在文案里另写一份）——只出一次，所以可以把它写成完整时序。
+ *  位置有判据：它读上面两张表，**声明必须在两者之后**——声明在表之前就是 TDZ，`node --check`
+ *  看不出来（它不解析求值序），import 那一刻就抛。 */
+const RETRY_SCHEDULE = REPO_BACKOFF_MS.map((ms) => `${Math.round(ms / 1000)}s`).join("→")
 /** 运行面闸（默认关）：只有端壳装配时 `startAutoSync` 打开。核里的写函数会调 `notifyLedgerWrite`，
  *  若默认开，任何共用核心的消费面（单元/集成测试、桌面端、服务端成员壳）只要配置里带 `team.token`
  *  就会在 1.5s 后打出真实团队请求——测试跑一遍等于对着真账写一遍。默认关 = 「没人在用会话」就不发。 */
@@ -105,7 +146,7 @@ function admitRepoAttempt(repo) {
   return false
 }
 
-/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻。
+/** 记一次仓级失败：失败次数 +1，按退避表取下一档冷却时长，并重设探活时刻（只改状态，无返回值）。
  *  探活时刻取 `min(now + 探活间隔, until)`：短冷却档（`60s` / `120s`）里 `probeAt === until`，
  *  「到期优先」不再依赖两个常量的大小巧合——探活只对冷却时长超过探活间隔的档有意义。 */
 function bumpCooldown(repo, reason) {
@@ -116,13 +157,13 @@ function bumpCooldown(repo, reason) {
   const until = now + step
   const probeMs = Math.min(REPO_PROBE_INTERVAL_MS, step)
   repoCooldowns.set(repo, { fails, until, probeAt: now + probeMs, reason })
-  // `probeMs` 一并返回：报时文案要用它，规则只留在这里一处（调用方不重算 `min(...)`）。
-  return { fails, nextMs: step, probeMs }
 }
 
-/** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期。 */
+/** 一轮跑通（无整仓级中止）⇒ 该仓计数清零，回到正常周期；**该仓出过声则在此恢复出声一次**。 */
 function clearCooldown(repo) {
   repoCooldowns.delete(repo)
+  // 恢复出声坐在清表处 ⇒ 自动面「这一轮没被挡住」与显式 `sync` 跑通两条路都只出这一次。
+  noticeGate.recover(`repo:${repo}`, `仓 ${repo} 台账同步已恢复`)
 }
 
 /** 显式 `sync` 成功后的清表缝（`team-ledger.mjs` 的 `case "sync"` 动态 import 调用）。
@@ -135,8 +176,9 @@ export function clearRepoCooldown(repo) {
 
 /**
  * 跑一轮双向同步（未登录 ⇒ `{ skipped: "未登录" }`，零网络；已在跑 ⇒ `{ skipped: "在飞" }`）。
- * 永不抛：抛错与逐行失败都收敛成返回值（`{ error }` / `result.*.failed`），并各走一条去重的 stderr
- * 出口（`reportOnce`）——调用方是本机账写路径，不能被同步拖垮，也不能静默。
+  * 永不抛：抛错与逐行失败都收敛成返回值（`{ error }` / `result.*.failed`），并各走同一道 stderr
+  * 闸门（`noticeGate`：一段故障出声一次、恢复出声一次）——调用方是本机账写路径，不能被同步拖垮，
+  * 也不能静默。
  * `cwd` 是**动作目标路径**（可能只是项目内的某个子目录），`boundary` 是会话锚——先按同一判据
  * （`resolveLedgerRoot`）折成项目根再同步：同步的记账单位是项目根，不是写动作碰巧落在的那个目录。
  * @param {string} cwd 动作目标路径
@@ -165,11 +207,11 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     if (result?.skipped === "冷却中") return result // 冷却期内：零请求
     if (result?.aborted != null && result.aborted.fatal !== true) {
       // 仓级拒绝 ⇒ 熔断该仓。`fatal`（网络不可达 / 401）**不**熔断：那是本轮全局状态，下一轮重试是合理的。
-      const { fails, nextMs, probeMs } = bumpCooldown(result.repo, result.aborted.reason)
-      // 报时须与探活一致：冷却 `600s` / `1800s` 两档期间仍每 5 分钟再试一次，
-      // 说成「N 秒内不再重试」在这两档是假话，而那正是「用户改完了也干等」误解的可见来源。
-      const probeNote = probeMs < nextMs ? `（其间每 ${Math.round(probeMs / 1000)} 秒探活一次）` : ""
-      reportOnce(key, `仓 ${result.repo} 暂不可用（连续第 ${fails} 次），最长 ${Math.round(nextMs / 1000)} 秒后恢复尝试${probeNote}：${result.aborted.reason}`)
+      bumpCooldown(result.repo, result.aborted.reason)
+      // 不写「连续第 N 次」也不写「最长 N 秒后恢复尝试」：一段只出声一次，而那一句只能在首败
+      // 那一刻写——计数永远是 1、冷却会一路涨档，两个数都会在后文里变成假话。改报**整条时序**：
+      // 它在整段里恒真，且直接告诉用户「还会自己再试、探活多久一次」。
+      noticeGate.fail(`repo:${result.repo}`, `仓 ${result.repo} 台账同步暂不可用，已转入退避重试（${RETRY_SCHEDULE}，其间每 ${Math.round(REPO_PROBE_INTERVAL_MS / 1000)} 秒探活一次）：${result.aborted.reason}`)
       return result
     }
     if (result?.aborted == null) clearCooldown(result.repo) // 这一轮没被整仓级挡住 ⇒ 计数清零
@@ -179,24 +221,17 @@ export async function autoSyncOnce(cwd, boundary = cwd) {
     const failed = (result?.push?.failed ?? 0) + (result?.pull?.failed ?? 0)
     if (failed > 0) {
       const first = [...(result.push?.rows ?? []), ...(result.pull?.rows ?? [])].find((r) => r.action === "failed")
-      reportOnce(key, `${failed} 行未能同步${first?.why ? `（如：${first.why}）` : ""}`)
+      noticeGate.fail(`sync:${key}`, `${failed} 行未能同步${first?.why ? `（如：${first.why}）` : ""}`)
     } else {
-      lastLogged.delete(key) // 这一轮全成 ⇒ 下一次失败要重新出声
+      noticeGate.recover(`sync:${key}`, "逐行同步已无失败行") // 这一段出过声 ⇒ 恢复告知一次；没出过 ⇒ 静默
     }
     return result
   } catch (e) {
-    reportOnce(key, String(e?.message ?? e))
+    noticeGate.fail(`sync:${key}`, String(e?.message ?? e))
     return { error: String(e?.message ?? e) }
   } finally {
     inflight.delete(key)
   }
-}
-
-/** 去重的失败出口：同一项目同一句话只印一次，成功后由调用方清键。 */
-function reportOnce(key, detail) {
-  if (lastLogged.get(key) === detail) return
-  lastLogged.set(key, detail)
-  console.error(`[team-sync] 自动同步未完成（本机账不受影响，下一轮重试）：${detail}`)
 }
 
 /**
@@ -286,7 +321,7 @@ export function _resetAutoSyncForTest() {
   for (const handle of debounces.values()) clearTimeout(handle)
   timers.clear()
   debounces.clear()
-  lastLogged.clear()
+  noticeGate.reset()
   repoCooldowns.clear()
   enabled = false
 }
