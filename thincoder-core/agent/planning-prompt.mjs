@@ -17,6 +17,15 @@ import { flattenHistory } from "../context.mjs"
 export const PLAN_INJECT_MAX_CHARS = 1200
 export const PLAN_REASONING_FALLBACK_MAX_CHARS = 900
 
+/**
+ * 规划模型失败告知行里引用的错误原文上限（台账 #211）。
+ *
+ * 告知行走规划块、不进 B 段：它是运行期事实（「这次规划模型没调通、已回退」），不是给模型的指令。
+ * 上游 `requestWithRetry` 的 verb 已自报形态（`Rate limit not resolved` ∥ 具体 HTTP 码），
+ * 所以这里只截不断语义——agent 层不另判 HTTP 状态码，不造第二套状态词表。
+ */
+export const PLAN_FAIL_NOTIFY_MAX_CHARS = 300
+
 /** 单回合执行满该工具轮数后，规划步追加显式偏航核对提醒（防陷入支线技术细节忘掉主任务）；之后每隔若干轮再点一次，不每轮刷屏。 */
 export const PLAN_DRIFT_WARN_TURN = 8
 export const PLAN_DRIFT_WARN_STRIDE = 12

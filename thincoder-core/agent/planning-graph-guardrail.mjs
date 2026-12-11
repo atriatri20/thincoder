@@ -17,8 +17,8 @@ import { graphMissingRows } from "../doc-graph/format.mjs"
 import { MAX_PACK_TARGETS } from "../doc-graph/pack-quotas.mjs"
 
 // 文档档判据（2026-12-03 修，台账 #135）：原判据只认含 `docs/` 段的 `.md` 或 AGENTS/CLAUDE/README.md，
-// 于是**文档根声明在 `docs/` 之外**的仓里，真需求/设计档被判成非文档 —— 实测 `v2-vibe-coding` 的文档根在
-// `domains/…`：读 `domains/timecharter/BS-TC.md`（层标识 `[requirements]`）种子为空、通道不触发。
+// 于是**文档根声明在 `docs/` 之外**的仓里，真需求/设计档被判成非文档 —— 实测 `repo_x` 的文档根在
+// `domains/…`：读 `domains/dom_a/SPEC.md`（层标识 `[requirements]`）种子为空、通道不触发。
 // 改按**扩展名**判，与 `tools/process-doc-mark.mjs` 的 `LAYERED_EXT`（层标识给不给标签用的就是这一条）同集。
 // 属辖与属层交给图谱自己的声明判，不由这里的路径启发判。
 // 残差（不静默）：`changelog.md` 一类仍会算「读过的文档」（`fullReadFiles` / `hasReadDocs` 按扩展名记 ——

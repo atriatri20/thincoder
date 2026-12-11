@@ -28,6 +28,7 @@ import {
 import {
   PLAN_DRIFT_WARN_STRIDE,
   PLAN_DRIFT_WARN_TURN,
+  PLAN_FAIL_NOTIFY_MAX_CHARS,
   TRIGGER_LABELS,
   buildPlanningPromptMessage,
   capPlanTextForInject,
@@ -36,6 +37,8 @@ import {
   loadPlanningChecklist,
   summarizeGoalForAnchor,
 } from "./planning-prompt.mjs"
+// 失败退避记账（台账 #211）：零依赖叶档——本档被 `planning-step.mjs` 再导出，反向 import 它即成环。
+import { clearPlanningFailStreak, recordPlanningFailure } from "./planning-fail.mjs"
 import { isWebSearchTool, preferredWebSearchTool } from "./setup-reminders.mjs"
 
 /** 解析规划步使用的 provider：未配置覆写时原样返回 `agent.provider`（保前缀缓存）。 */
@@ -194,36 +197,70 @@ export async function runPlanningStep(agent, {
     emitPlanChunk(chunk)
   })
 
-  let response
-  try {
-    response = await chatFn(provider, {
-      modelParams: planningModelParams,
-      messages,
-      tools: toolSchemas,
-      onToken: (tok) => { if (tok) tokenFilter.push(tok) },
-      onReasoning: (r) => {
-        if (!r) return
-        streamedReasoning = true
-        emitPlanChunk(r)
-      },
-      onWait: callbacks?.onWait,
-      signal,
-      logCtx: {
-        stage: "planning",
-        trigger,
-        turn: turn + 1,
-        depth,
-        kind: "planning",
-        session: agent._sessionStart ?? null,
-        cwd: agent.cwd,
-        traces: agent.config?.traces?.enabled !== false,
-      },
-    })
-  } catch (err) {
-    if (err?.name === "AbortError" || signal?.aborted) throw err
+  // 本次调用的请求面：规划 provider 与失败回退共用同一份（同 messages ∥ 同 tools ∥ 同 logCtx），
+  // 只有 provider 一个变量不同——回退不是另一次规划，是同一次规划的第二次尝试。
+  // 不带 `settings` ∥ `measuredPrompt`（评审 #14-#3 裁定）：发送面净判（窗口超限先压缩再出网）是主执行轮
+  // `chat-call.mjs` 的面；规划步是旁路小调用，历来不复用它（本批之前就没有）。回退沿用同一请求面，
+  // 与主执行轮不同参是既有语义、不是漏传——写明在此，防下一个读者当缺陷补。
+  const callOpts = {
+    modelParams: planningModelParams,
+    messages,
+    tools: toolSchemas,
+    onToken: (tok) => { if (tok) tokenFilter.push(tok) },
+    onReasoning: (r) => {
+      if (!r) return
+      streamedReasoning = true
+      emitPlanChunk(r)
+    },
+    onWait: callbacks?.onWait,
+    signal,
+    logCtx: {
+      stage: "planning",
+      trigger,
+      turn: turn + 1,
+      depth,
+      kind: "planning",
+      session: agent._sessionStart ?? null,
+      cwd: agent.cwd,
+      traces: agent.config?.traces?.enabled !== false,
+    },
+  }
+  // 失败处置（台账 #211）：告知用户 ∥ 记同一触发键连败 ∥ 保留既有两条退避。
+  // 告知走规划块、不进 B 段：它是运行期事实（「这次规划模型没调通、已回退」），不是给模型的指令。
+  // 文案只带 provider 给的原文——上游 verb 自报形态（`Rate limit not resolved` ∥ 具体 HTTP 码），
+  // agent 层不另判状态码、不造第二套词表。
+  const failPlanningStep = (err, fallbackErr) => {
+    // 双失败时**两条原文都告知**（评审 #14-#2）：规划模型自己的原错才是用户要找的真凶（那条 429 verb），
+    // 只报回退错会把它丢掉。各自按上限截断，回退错单列一行。
+    const clip = (e) => String(e?.message ?? e ?? "unknown").slice(0, PLAN_FAIL_NOTIFY_MAX_CHARS)
+    const head = fallbackErr
+      ? `⚠️ [${label}] 规划模型未调通，且回退到会话模型也失败`
+      : `⚠️ [${label}] 规划模型未调通`
+    emitPlanChunk(`\n${head}：${clip(err)}\n${fallbackErr ? `回退失败：${clip(fallbackErr)}\n` : ""}`)
     state.turnsSincePlan = 0
     state.lastPlanFailTurn = turn
+    recordPlanningFailure(state, trigger, turn)
     return null
+  }
+  let response
+  try {
+    response = await chatFn(provider, callOpts)
+  } catch (err) {
+    if (err?.name === "AbortError" || signal?.aborted) throw err
+    // 回退（用户裁定 2026-12-10，台账 #211）：只有**用了独立规划模型**才回退——此时 429 ∥ 配额 ∥ 模型名
+    // 写错都只打在那个渠道上，而主会话毫发无损，用户看到的只是「规划一直没成功」。判据取 provider 身份而
+    // 不取 HTTP 状态码：同族失败形态还有 500 ∥ 认证失败 ∥ 网络断，且上游抛的是普通 Error（`status` 未挂），
+    // 在 agent 层判状态码等于造第二套词表。回退一次、不递归。
+    if (provider !== agent?.provider && agent?.provider) {
+      try {
+        response = await chatFn(agent.provider, callOpts)
+      } catch (fallbackErr) {
+        if (fallbackErr?.name === "AbortError" || signal?.aborted) throw fallbackErr
+        return failPlanningStep(err, fallbackErr)
+      }
+    } else {
+      return failPlanningStep(err)
+    }
   }
   tokenFilter.flush()
 
@@ -240,6 +277,8 @@ export async function runPlanningStep(agent, {
   state.runsUsed += 1
   state.turnsSincePlan = 0
   state.lastPlanFailTurn = -1
+  // 本次触发键的连败计数清零（台账 #211）：成功 ⇒ 该键退出静默候选，下次真失败才重新计数。
+  clearPlanningFailStreak(state, trigger)
   // 仅清除本次实际消费掉的触发位，避免并发到达的其他高优证据（如 advisor + engDesigner）被误吞。
   if (trigger === "advisor") state.advisorReviewTypes = []
   else if (trigger === "engDesigner") state.engDesignerHit = false

@@ -28,6 +28,10 @@ import {
   noteReadFootprint,
   resultSeedPaths,
 } from "./planning-graph-guardrail.mjs"
+// 失败退避的常量与记账（台账 #211）：住零依赖叶档而不是本档——本档末尾已 re-export runner，
+// runner 反向 import 本档会成环，故两侧各自 import 那第三档。
+import { isPlanTriggerMuted } from "./planning-fail.mjs"
+export { PLAN_FAIL_ABANDON_AT, PLAN_FAIL_MUTE_TURNS, recordPlanningFailure, clearPlanningFailStreak } from "./planning-fail.mjs"
 
 // 公开面原样再导出：既有 importer（`turn-loop.mjs` / `post-turn.mjs` / `run-stages.mjs` / `run-start.mjs`）不变。
 export {
@@ -47,7 +51,6 @@ export { injectPassiveGraphReadingPack } from "./planning-graph-guardrail.mjs"
  * 此处只做冻结副本，不得再写字面量 —— 两处硬写会分叉。副本防误改共享默认对象。
  */
 export const PLANNING_DEFAULTS = Object.freeze({ ...DEFAULTS.agent.planningNextMoves })
-
 
 /** 诊断/探针类工具集合（`ssh` 仅 `send`/`read`/缺省算探针，`connect`/`put`/`get`/`disconnect` 不计入）。 */
 export const DIAG_PROBE_TOOLS = new Set(["ssh", "bash", "read_history", "process"])
@@ -263,6 +266,12 @@ export function createPlanningState({ deliveredAsync = [], advisorReviewTypes = 
     queuedInputHit: false,
     // 上一次规划步失败的轮号（-1 = 未失败）；轮头据此跳过后紧随其后的那一轮，避免连打注定失败的调用。
     lastPlanFailTurn: -1,
+    // 同一触发键的连续失败计数（Map<trigger, {n, turn}>）：连败达 `PLAN_FAIL_ABANDON_AT` 且该键
+    // 自己的静默窗口（`turn - entry.turn <= PLAN_FAIL_MUTE_TURNS`）未过 ⇒ `pickPlanningTrigger` 跳过该键。
+    // 窗口按**键**起算（读 `lastPlanFailTurn` 会让别的键的失败延长本键静默期），过期后计数不清、
+    // 该键以连败上界状态重新参战（再失败即按新轮号重新静默一个窗口），成功后整键删除。
+    // 详见 `planning-fail.mjs`；它不碰任何触发位。
+    planFailStreaks: new Map(),
     // 上一次附带长偏航核对提醒的轮号（-1 = 未提醒），防止长任务里每次规划重复刷屏同一段提醒。
     lastDriftWarnTurn: -1,
   }
@@ -416,30 +425,38 @@ export function pickPlanningTrigger(state, cfg, { turn = 0, input = "" } = {}) {
   // 不在 run 内被总量封顶。用户裁定（2026-12-04）：成本从不是拒绝规划的考量依据，出错成本更高。
   // 上一轮刚失败过的规划步不重打：跳过紧随其后的一轮（退避），但不清探针/报错连击——那是工具侧的信号。
   if (turn > 0 && turn - (state.lastPlanFailTurn ?? -1) <= 1) return null
-
+  // 静默判据（台账 #211）：同一触发键连败到 `PLAN_FAIL_ABANDON_AT` 且该键自己的窗口未过 ⇒ 本轮不打它。
+  // 窗口按键起算（`isPlanTriggerMuted` 读该键上次失败轮）⇒ 规划模型恢复后自动重新参与判定。
+  // 读侧门不碰任何触发位：`queuedInputHit` 一类原样留在 state 里，故需求 §2.5「不清除尚未消费的
+  // 触发证据」逐字成立——静默的是注定失败的重复调用，不是未处理的证据（那条早已由主循环 pushReal 消费）。
+  //
+  // **静默后本分支让位、不接管本轮**（评审 #14-#5）：下面逐个键试，被静默的高优键跳过、后面的键继续试；
+  // 若后面那些键都没证据且节拍到了，本轮落到 `interval`（或 `error` ∥ `probe`）。所以规划模型持续失败时
+  // 用户可能看到「插话标签没了、改成长循环防跑偏复盘」——那**不是漏判**，而是高优证据缺席后按节律的合法回落。
+  const muted = (key) => isPlanTriggerMuted(state, key, turn)
   const hasAdvisor = Array.isArray(state.advisorReviewTypes) && state.advisorReviewTypes.length > 0
   const hasAsyncDelivery = Array.isArray(state.asyncDeliveredRoles) && state.asyncDeliveredRoles.length > 0
   if (turn === 0) {
-    if (state.queuedInputHit && cfg.onQueuedInput !== false) return "queuedInput"
-    if (hasAdvisor && cfg.onAdvisor !== false) return "advisor"
-    if (state.engDesignerHit) return "engDesigner"
-    if (hasAsyncDelivery && cfg.onMilestone !== false) return "milestone"
+    if (state.queuedInputHit && cfg.onQueuedInput !== false && !muted("queuedInput")) return "queuedInput"
+    if (hasAdvisor && cfg.onAdvisor !== false && !muted("advisor")) return "advisor"
+    if (state.engDesignerHit && !muted("engDesigner")) return "engDesigner"
+    if (hasAsyncDelivery && cfg.onMilestone !== false && !muted("milestone")) return "milestone"
     if (cfg.timerTurn && cfg.onStart) return "start"
     if (cfg.autoTurn) return null
     return cfg.onStart && shouldPlanOnStart(input) ? "start" : null
   }
   // 用户插话优先于一切机器信号：人当下说的话比评审结论、timer 等待态与冷却节拍都新，也不该被它们压住。
-  if (state.queuedInputHit && cfg.onQueuedInput !== false) return "queuedInput"
+  if (state.queuedInputHit && cfg.onQueuedInput !== false && !muted("queuedInput")) return "queuedInput"
   // 刚设完非阻塞 timer 唤醒时让出本轮收口机会，不插入规划步打断等待态（防诱导模型 sleep 阻塞轮询）
   if (state.justSetTimer) return null
-  if (hasAdvisor && cfg.onAdvisor !== false) return "advisor"
-  if (state.justCompacted && cfg.onCompaction) return "compaction"
-  if (state.engDesignerHit) return "engDesigner"
-  if ((state.milestoneHit || hasAsyncDelivery) && cfg.onMilestone) return "milestone"
+  if (hasAdvisor && cfg.onAdvisor !== false && !muted("advisor")) return "advisor"
+  if (state.justCompacted && cfg.onCompaction && !muted("compaction")) return "compaction"
+  if (state.engDesignerHit && !muted("engDesigner")) return "engDesigner"
+  if ((state.milestoneHit || hasAsyncDelivery) && cfg.onMilestone && !muted("milestone")) return "milestone"
   if (state.turnsSincePlan < cfg.minCooldownTurns) return null
-  if (cfg.errorThreshold > 0 && state.errorStreak >= cfg.errorThreshold) return "error"
-  if (cfg.probeThreshold > 0 && !state.searched && state.probeStreak >= cfg.probeThreshold) return "probe"
-  if (cfg.intervalTurns > 0 && state.turnsSincePlan >= cfg.intervalTurns) return "interval"
+  if (cfg.errorThreshold > 0 && state.errorStreak >= cfg.errorThreshold && !muted("error")) return "error"
+  if (cfg.probeThreshold > 0 && !state.searched && state.probeStreak >= cfg.probeThreshold && !muted("probe")) return "probe"
+  if (cfg.intervalTurns > 0 && state.turnsSincePlan >= cfg.intervalTurns && !muted("interval")) return "interval"
   return null
 }
 
