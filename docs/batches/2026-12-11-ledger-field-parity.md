@@ -4,7 +4,7 @@
 > 编制：主 agent · 2026-12-11 · 来源 = 用户报出 `D:\repos` 会话每几分钟刷一条 `[team-sync] 正文超长` 告警；排查后裁定「把 server 和客户端的字段定义一致化，server 端参考客户端」。
 > 台账 = #215「两账字段定义一致化：团队账去掉客户端没有的长度上限」（— · 归批）。前情 = #214（同步告警按故障段出声）把这条超时报错从噪音变成了一次可读的出声，暴露出两账字段定义不一致这个根因。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-11
 - **自动推进**：未授权 · 本批尚无批级授权
 批起 sha = 647671e3342b4b0e1f43030eb990cc652602ea42
 <§1 模板占位：本批条目 / 关键判据 / 授权口径>
@@ -43,6 +43,9 @@
 | thincoder-server/src/store/migrations/ddl-v28.mjs | 改前 53 行，仅改两行注释 |
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -57,6 +60,28 @@
 **计数**：🔴 1 ∥ 🟡 3 ∥ 🔵 1（合计 5）。
 
 VERDICT: changes-required
+
+### 轮次 2（主 agent）
+
+### 轮次 2（主 agent）
+
+轮次 1 五条逐条核实后处置（🔴 0 ∥ 🟡 0 ∥ 🔵 0 遗留）：
+
+| # | 严重度 | 处置 | 证据 |
+|---|---|---|---|
+| 1 | 🔴 | **Fixed（现状已追平）** | `prompts/knowledge/tool-team-ledger.md` L8 现为「`add`：`title` 必填（非空白），`detail`（可空）……内容列无长度上限（两账同口径）」——轮次 1 报的是修改前的字节；本批 §5 已记该档为首轮漏扫、用户追问后补修 |
+| 2 | 🟡 | **Fixed** | `team-ledger.mjs` `isRepoLevelError` 头注改为「其余 400（非法状态迁移、uid 形非法、uid 属别仓）是**行级**」，并补一行说明「正文超长」曾是本项一例、该门已撤 |
+| 3 | 🟡 | **Fixed** | `team-sync-auto.mjs` 逐行失败注改为「团队端 400 非法迁移 / uid 形非法 / uid 属别仓」——「证据超长」换成仍成立的例 |
+| 4 | 🟡 | **Fixed** | `TEAM-LEDGER.md` §1 两处（失败出声条 ∥ 整仓级中止条）各换成「非法状态迁移 / uid 形非法 / uid 属别仓」，与本档 §1「内容列无长度上限」不再互相打脸 |
+| 5 | 🔵 | **Fixed（采评审给的第二选项）** | `ddl-v28.mjs` 两行注释不再提旧数字，改为指向承载面（`v20` 段注释 ∥ 两份设计档）——迁移段只记当时语义，当前口径住应用层与设计档 |
+
+**为何 #2/#3/#4 换例而不是删例**：删掉会让「行级 400」失去例子，读者反而不知道还剩哪些；换成**仍成立**的三项（非法状态迁移 ∥ uid 形非法 ∥ uid 属别仓，三者都在服务端 `items.mjs` 的真拒路径上）。
+
+**复扫**：`正文超长|证据超长` 递归全仓只剩 `team-ledger.mjs:331` 那句刻意保留的历史说明（「曾是本项的一例」），非残留。
+
+**验证**：`node --test`（#215 单测 ∥ `batch-gates-ledger` ∥ `ledger-close-proof`）→ **tests 14 ∥ pass 14 ∥ fail 0**；`doc_check --mode gate`（四档）**PASS**；三份 .mjs 逐份 `Syntax: OK`。
+
+结论：通过
 
 ## §4 用户批准（主 agent）
 
@@ -93,3 +118,15 @@ VERDICT: changes-required
 **复扫与验证**：`TITLE_MAX|DETAIL_MAX|at most 200|at most 4000|≤200——应用层|正文/说明（≤4000` 递归复扫**零残留**（余下命中全是别家：`batch.mjs` 的 200 lines 是批档读窗 ∥ `step.mjs` 的 `STEP_TITLE_MAX=60` 是分叉步标题）∥ `doc_check --mode gate` **PASS** ∥ 服务端回归 `ledger-state-machine.test.mjs` 首轮已跑 10/10（本次两改均为文案/注释，零逻辑）。
 
 ## §6 验证与收口（父代理）
+
+**改了什么**：撤团队账两道长度门，使两账字段定义一致（server 参考客户端）。`items.mjs` 删 `TITLE_MAX` ∥ `DETAIL_MAX` 两常量与两条 400 拒分支（**空值语义逐字未动**）∥ `team-ledger.mjs` 删 `DETAIL_MAX_HINT` 与那支永不触发的追注 ∥ 抄写面五处同轮（两份设计档 ∥ `ddl-v28` ∥ `ddl-v12-v20` 表内注释 ∥ 工具 schema 描述 ∥ `prompts/knowledge/tool-team-ledger.md` 模型可见面）∥ 评审轮次 2 后补修三处「已撤门仍当活拒因举例」（`team-ledger.mjs` ∥ `team-sync-auto.mjs` ∥ `TEAM-LEDGER.md` 两处）。
+
+**为什么**：本机账 `title` 只判非空 ∥ `evidence` 无上限，团队账却设 `≤200` ∥ `≤4000`——**投影比源更严**。后果是一条本机合法的超长行每轮上送都落 `failed`，且因内容不变 ⇒ 指纹不变 ⇒ 每轮重推同一行、每次同一条拒，**永远同步不过去**（用户报的那条 `[team-sync] 正文超长` 告警就是这么来的）。
+
+**没做什么**：不动 `status` 枚举 ∥ 迁移表 ∥ 终态门 ∥ `owner` 形校验（客户端有等价拒点，拆了就是单边放宽）∥ 不动 `MAX_BODY_BYTES` 32 MiB（传输层防滥用，非字段定义）∥ 不动 v20 段**结构**（append-only，只改注释）。
+
+**验证**：#215 单测 **6/6** ∥ `batch-gates-ledger` **6/6** ∥ `ledger-close-proof` 与上两档合跑 **tests 14 ∥ pass 14 ∥ fail 0** ∥ `doc_check --mode gate` **PASS** ∥ 递归复扫零残留 ∥ 三份 .mjs `Syntax: OK`。**未跑全量集成**（not integration-test verified——父侧收口轮是唯一集成面）。
+
+**部署**：本轮改动已于 2026-12-11 装箱生效并验到容器内源码——箱上 `10.0.0.5` HEAD `3d6fefc4` ∥ 镜像 `0c096625146f` ∥ 容器内 `TITLE_MAX`/`DETAIL_MAX` 命中 **0** ∥ `normalizeDetail` 只剩四行纯 String 化 ∥ 在册探针 4/4（`healthz=200` ∥ `client/me=401` ∥ `client/login=400` ∥ 负对照 `404`）。
+
+**评审**：advisor 实例 #2 · 轮次 1 报 🔴1 ∥ 🟡3 ∥ 🔵1（VERDICT: changes-required）。轮次 2 逐条核实后全部处置（#1 现状已追平 ∥ #2/#3/#4 换活拒因 ∥ #5 采第二选项），验证 14/14。该实例另有一轮 16:16 的失败重跑（`criterion=stale`——被审目标在飞行中变更所致，非缺陷）。
