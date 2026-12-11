@@ -8,9 +8,13 @@ import { takeExpiredTimers, injectTimerReminders, timerWakeEnabled } from "./tim
 import { isWebSearchTool, preferredWebSearchTool } from "./setup-reminders.mjs"
 import { DIAG_PROBE_TOOLS, isDiagnosticProbeCall, isToolResultError } from "./planning-step.mjs"
 import { advanceTaskUpdateTurns } from "./task-lifecycle.mjs"
-// 账目要求行续挂（§8.2「要求行的在场范围」）：静态 import 不成环——本档的唯一上游是 `turn-loop.mjs`，
-// 而 `digest-account.mjs` 不回指本档（链 = turn-loop → post-turn → digest-account ∥ turn-loop → run-stages → digest-account）。
-import { digestAccountLine } from "./digest-account.mjs"
+// 账目要求行续挂（§8.2「要求行的在场范围」）：静态 import 安全，但依据不是「不成环」——本档**已经在**
+// 一条既有静态环上：post-turn → digest-account → agent-tools/async-settle → agent/spawn-child →
+// agent.mjs → agent/turn-loop → post-turn（每一跳都是静态 import，逐跳已核，评审 #213 实测）。
+// 新增边不改变那条环的性质：ESM 容忍它，本档的运行期调用都在导出之后。下一个读者按这条判据判新增 import
+// ——**别读成「这里不存在环」**，它存在；安全的是「新增一条同性质边」，不是「保持无环」。
+import { carrierField } from "../agent-tools/async-settle.mjs"
+import { digestAccountLine, settleDigestedNow } from "./digest-account.mjs"
 import { pushInject } from "../context.mjs"
 
 export const STALL_WINDOW_SIZE = 5
@@ -130,7 +134,19 @@ export function injectPostTurn(agent, results, recentCallSigs, callbacks, turn, 
   // 给 `null` ⇒ 自然停，不需要另立停止条件。投的是要求行、不是报告：只含 id 清单，
   // 「同一报告只投一次」（§9.1）与本条无关。同一时刻只有一份在场——下一条请求发出后，
   // 本条即进 `_sentInjectRefs` 被上方剔除。
-  if (agent._digestAccountRound === true) {
+  //
+  // **先销账、再算清单**（§8.2「签收即时可见」· 台账 #213 重开轮）：顺序不能反。销账原先只在
+  // run 收尾跑一次，于是模型本轮已写的 `[digest-ack #id] digested` 留在落痕里、条却仍在容器里 ⇒
+  // 本处按容器算出的清单仍含它 ⇒ 续挂同一条 ⇒ 模型再签一次。实测该形态 = 同一 id 的 ack 在
+  // 一个会话里刷到几十次（#1×69 ∥ #4×56 ∥ #5×42），而末尾 `Still open` 仍是那条。模型每轮都在
+  // 照要求行办事，错的是机器没把签收结果回给它。`settleDigestedNow` 只销 `digested` 一支、
+  // 不计数不升级（未签收计数与升级仍归 run 收尾的 `accountDigestRound`，口径 = 消化轮不是工具批）。
+  // **会话态门**（评审 #213 🟡 · 与见账 pass 同判据）：`_daSession` 缺席的那一支（headless / 直连
+  // `runAgent`）上 `accountDigestRound` 根本不跑（`run-stages.mjs` 的会话态门），条永无可能被签收——
+  // 在那里续挂要求行就是开一张永远关不掉的账，每个请求都在场且指向一份永不结算的清单。旗标只看轮型、
+  // 不看会话态，所以这道门必须由本处补：让「有要求行」与「有账目 pass 会消费它」两处同判。
+  if (agent._digestAccountRound === true && carrierField(agent, "_daSession") === true) {
+    settleDigestedNow(agent)
     const line = digestAccountLine(agent)
     if (line) pushInject(agent, { role: "user", content: line })
   }

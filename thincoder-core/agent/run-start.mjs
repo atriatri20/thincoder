@@ -84,7 +84,9 @@ async function deliverSettledAsync(agent, { autoTurn, upstreamTurn, timerTurn })
     if (pendingAsync?.length) {
       const { injectAsyncResult } = await import("../agent-tools/subagent.mjs")
       const { injectConsultResult } = await import("../agent-tools/consult.mjs")
-      const digestRound = isDigestRound({ autoTurn, upstreamTurn, timerTurn })
+      // 单点判据（评审 #213 🔵）：本处不自算轮型——起跑期已无条件写过 `agent._digestAccountRound`
+      // （同一纯函数、同一入参），读它而非再调一次 `isDigestRound`，两个局部值就不会长得像两套判据。
+      const digestRound = agent._digestAccountRound === true
       // 投递门控单门（§6.31.4 · 投递恒一次）：首投**仅系统轮**（`autoTurn`——用户回合零注入），
       // 已投递的条恒跳过；注入后**留容器**（不 splice）。
       // 注入抛错 ⇒ 未投条目（`_daDelivered` 未置）留容器待下轮——

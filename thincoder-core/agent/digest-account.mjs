@@ -128,6 +128,41 @@ export function digestAccountLine(carrier) {
 }
 
 /**
+ * 即时销账（§8.2「签收即时可见」· 台账 #213 重开轮）：工具批收尾就地销掉本轮已签收的条。
+ *
+ * 为什么必须有这一件：要求行按**容器**现算未签收清单，而销账原先只在 run 收尾跑一次——于是
+ * 「签了字」与「销了账」之间隔着整个 run。模型第 N 轮写了 `[digest-ack #id] digested`，落痕里
+ * 有了、容器里却还在 ⇒ 同一个批的收尾照旧续挂同一条 ⇒ 下一个请求仍说「还欠签收」⇒ 模型再签一次。
+ * **模型每一轮都在照要求行办事，错的是机器没把签收结果回给它**（实测形态 = 同一 id 的 ack 刷屏）。
+ * 此处先销账，续挂点再按容器算清单 ⇒ 清单已空 ⇒ 自然停，不需要另立停止条件。
+ *
+ * **只走 `digested` 一支，不计数、不升级**：未签收计数与升级仍归 run 收尾的 `accountDigestRound`。
+ * 一起提前会让「未签收轮」随工具批次数增长，`DA_MISS_LIMIT` 的含义就从「4 个消化轮」变成
+ * 「4 个工具批」——稍长的 run 就假升级。计数是 run 级语义，销账才是本轮事实。
+ *
+ * 与 run 收尾那一次不重复：已销的条已 `splice` 出容器，`accountDigestRound` 遍历不到它。
+ *
+ * @param {object} carrier 载体
+ * @returns {number} 本次销掉的条数（0 = 本轮没有新签收，什么都没动）
+ */
+export function settleDigestedNow(carrier) {
+  const pending = carrierField(carrier, "_pendingAsyncResults")
+  if (!Array.isArray(pending)) return 0
+  const output = harvestAccountOutput(carrier)
+  if (output == null) return 0 // 缺痕 = 本批没有正文（零模型轮 / 纯工具轮）⇒ 无从判签收，零动作
+  let settled = 0
+  for (const entry of [...pending]) {
+    if (entry?._daDelivered !== true) continue // 未投递条谈不到签收（与见账 pass 同判据）
+    if (digestDisposition(output, entry.id) !== "digested") continue // `deferred` 与沉默都不在此支
+    const i = pending.indexOf(entry)
+    if (i >= 0) pending.splice(i, 1)
+    releaseSettledEntry(entry)
+    settled += 1
+  }
+  return settled
+}
+
+/**
  * 见账 pass（§8.3——消化轮收尾 `finalizeAgentTurn` 单点调用；调用方已判 `isDigestRound ∧
  * `_daSession` ∧ 非会话停止径）：
  * - 投递账 = pending ∩ `_daDelivered`；处置词 `digested` ⇒ 离容器（splice）+ `releaseSettledEntry`（含 report 释放）；
