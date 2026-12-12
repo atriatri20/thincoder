@@ -12,10 +12,16 @@ export function edgeLabel(e) {
   return label ? ` [${label}]` : ""
 }
 
-export function formatOtherCandidatesNote(otherCandidates) {
+/**
+ * `truncated` = 生产端报出的「还有几条没列进来」。本函数自己只列 5 条，报数交给生产端 —— 它才知道
+ * 排序后总共命中几档；这里只负责把那个数说出来（P1-5 输出诚实性：截断必报数，绝不静默丢弃）。
+ */
+export function formatOtherCandidatesNote(otherCandidates, truncated = 0) {
   if (!Array.isArray(otherCandidates) || otherCandidates.length === 0) return ""
   const items = otherCandidates.slice(0, 5).map((c) => `${c.path}${c.symbol ? ` [${c.symbol}]` : ""}${c.lines ? ` (${c.lines}行)` : ""}`)
-  return `> 已自动展开最优先候选；其他同名候选（如需查其他项请传精确路径）：${items.join(" · ")}`
+  const rest = Math.max(0, Number(truncated) || 0)
+  const tail = rest > 0 ? `；另有 ${rest} 档未列出，可收窄 query 重查` : ""
+  return `> 已自动展开最优先候选；其他同名候选（如需查其他项请传精确路径）：${items.join(" · ")}${tail}`
 }
 
 /**

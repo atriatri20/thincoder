@@ -11,8 +11,14 @@
  *
  * 第 5 级服务配置键 / 字段路径这一类字面量：它们既不是导出符号也不是章节标题，前面四级必然落空。
  *
- * 同一级里多候选一律走 `sortCandidates`：过程档垫底、源码 > 设计 > 需求 > 标准 > 测试、
+ * 除第 5 级外，同一级里多候选一律走 `sortCandidates`：过程档垫底、源码 > 设计 > 需求 > 标准 > 测试、
  * 同级取更短路径 —— 排序是确定性的，同一次查询两次跑必须给同一个答案。
+ *
+ * 第 5 级是例外，它答的是「哪份档在谈这个词」而不是「哪一层该先读」，所以主命中按证据密度选：
+ * 命中 token 种类数 → 该档在 `doc-sym` 面的变体 token 行数 → 才落 `sortCandidates` 兜底
+ * （2026-12-12，设计 §4 专段）。第二级读的是**变体 token 行数**、不是同一 token 的出现次数 ——
+ * `parseMarkdownDoc` 的 `seenSym` 让同档同一 token 只落一行，写「出现次数」会许下一个取不到的量。
+ * 打分面 = `doc-sym` ∥ `headings` 两面（中文概念词只进得了后者），候选集仍只取 `doc-sym` 命中。
  */
 import { basename } from "node:path"
 
@@ -161,36 +167,18 @@ export function resolveTargetInDb(db, rawQuery, isProc, opts = {}) {
   // 会丢掉单字符 query 的既有命中行为。
   const docTokens = splitQueryTokens(q)
   const docTokenQueries = docTokens.length >= 2 ? docTokens : [q]
-  const docTokenHits = []
-  for (const t of docTokenQueries) {
-    const hit = resolveByDocTokens(db, t, byPath, isProc, layerTable)
-    if (hit) docTokenHits.push(hit)
-  }
-  if (docTokenHits.length > 0) {
-    // 主命中 = 排序最优先的一条（复用既有单源 `sortCandidates`，不另写比较式）；
-    // 其余 token 的命中并入 otherCandidates（按 path 去重、沿用既有 ≤6 条上限）。
-    const best = sortCandidates(docTokenHits.map((h) => h.file), isProc, layerTable)[0]
-    const merged = []
-    const seenPaths = new Set([best.path])
-    for (const h of docTokenHits) {
-      const hPath = h.file.path
-      if (!seenPaths.has(hPath)) {
-        seenPaths.add(hPath)
-        merged.push({ path: hPath, lines: h.file.lines, symbol: h.matchedDocToken?.token })
-      }
-      for (const c of h.otherCandidates ?? []) {
-        if (seenPaths.has(c.path)) continue
-        seenPaths.add(c.path)
-        merged.push(c)
-      }
-    }
-    const bestHit = docTokenHits.find((h) => h.file.path === best.path)
+  const docRanked = resolveByDocTokens(db, docTokenQueries, byPath, isProc, layerTable)
+  if (docRanked.length > 0) {
+    const best = docRanked[0]
     return {
       kind: "file",
-      file: best,
+      file: best.file,
       matchTier: "doctoken",
-      matchedDocToken: bestHit?.matchedDocToken,
-      otherCandidates: merged.slice(0, 6),
+      matchedDocToken: { token: best.raw, line: best.line },
+      otherCandidates: docRanked.slice(1, 6).map((x) => ({ path: x.file.path, lines: x.file.lines, symbol: x.raw })),
+      // 超出列示上限的条数照实带出（与 `refs` ∥ `context` 同口径）：静默截断会让「这里还有几档」变成一个
+      // 看不见的数，而调用方正是靠这个数决定要不要收窄查询。
+      otherCandidatesTruncated: docRanked.length > 6 ? docRanked.length - 6 : 0,
       byPath,
       files: [...byPath.values()],
     }
@@ -216,48 +204,91 @@ const CJK_4PLUS_RE = /^[\u4e00-\u9fff]{4,}$/
  * 只认 `.` 分段边界：`raw = q` ∥ `q.…` ∥ `….q` ∥ `….q.…`。**不做无限子串** —— 「含这个子串」会把
  * `planningNextMovesXyz` 也算命中，那等于把拼写错误当成答案交付。
  *
- * 命中多个文档时沿用全局 `sortCandidates`（设计档 > 需求档 > 标准 > 其他，同级取更短路径），
- * 不另行发明一套排序。
+ * 命中多个文档时**按证据密度选主命中**（2026-12-12）：命中 token 种类数 → 候选词面的变体 token 行数 →
+ * `sortCandidates`。前两级是这个问题自己的判据，第三级只负责把并列的部分排成确定性顺序 —— 层级回答的是
+ * 「哪一层该先读」，本面回答的是「哪份档在谈这个词」，拿前者的答案交后者的卷就是选错（实测：`evidence` 在
+ * `TOOLS.md` 落 1 行、在 `TEAM-LEDGER.md` 落 4 行，层级排序把前者排到了第一位）。收全部 token 按档聚合，
+ * 于是一句「台账 evidence」里真正多词命中的那份档会自己浮上来，不再依赖调用方只传一个词。
+ *
+ * 第二级读的是**变体 token 行数**、不是同一 token 的出现次数：`parseMarkdownDoc` 的 `seenSym` 让同档
+ * 同一 token 只落一行，差额的真实来源是同一 token 的变体（点分路径 ∥ 带前缀路径）与不同 token 的种类。
+ * 两面打分对单 token 查询同样生效（2026-12-12 契约修订）：中文概念词从来不在反引号里，把它们限在多词
+ * 分支上等于让 `台账` 单独查时永远落空。
  */
-function resolveByDocTokens(db, q, byPath, isProc, layerTable = null) {
-  const qLow = q.toLowerCase()
-  let rows = []
-  try {
-    rows = db.prepare(
-      "SELECT file, line, raw FROM raw_refs WHERE kind = 'doc-sym' " +
-      "AND (LOWER(raw) = ? OR LOWER(raw) LIKE ? || '.%' OR LOWER(raw) LIKE '%.' || ? OR LOWER(raw) LIKE '%.' || ? || '.%')",
-    ).all(qLow, qLow, qLow, qLow)
-  } catch {
-    return null
-  }
-  if (rows.length === 0) return null
+function resolveByDocTokens(db, queries, byPath, isProc, layerTable = null) {
+  const qs = queries.map((t) => String(t ?? "").toLowerCase()).filter(Boolean)
+  if (qs.length === 0) return []
 
-  // 同档多行取最早那行：提示里的行号要对得上人翻档第一眼看到的位置。
-  const byFile = new Map()
-  for (const r of rows) {
+  // 两张表各扫**一次**、在内存里逐 token 匹配：按 token 数线性查库会让多词查询在仓大时多打几次全表扫描，
+  // 而同一个函数下方的 `headings` 面本来就是「一次扫完再内存聚合」。两张表都扫全量，不按 token 下推 WHERE。
+  const agg = new Map()
+  let refRows = []
+  try {
+    refRows = db.prepare("SELECT file, line, raw FROM raw_refs WHERE kind = 'doc-sym'").all()
+  } catch {
+    refRows = []
+  }
+  for (const r of refRows) {
     const f = byPath.get(r.file)
     if (!f || isNonAuthDocPath(f.path, isProc)) continue
-    const cur = byFile.get(f.path)
-    if (!cur || r.line < cur.line) byFile.set(f.path, { file: f, line: r.line, raw: r.raw })
+    const raw = String(r.raw ?? "").toLowerCase()
+    if (!raw) continue
+    // 命中判据与本面单条查询逐字同形：只认 `.` 分段边界，不做无限子串（见函数头注）。
+    const hit = qs.find((t) => raw === t || raw.startsWith(`${t}.`) || raw.endsWith(`.${t}`) || raw.includes(`.${t}.`))
+    if (!hit) continue
+    const cur = agg.get(f.path)
+    if (!cur) {
+      // 同档多行取最早那行：提示里的行号要对得上人翻档第一眼看到的位置。
+      agg.set(f.path, { file: f, line: r.line, raw: r.raw, tokens: new Set([hit]), rows: 1 })
+      continue
+    }
+    cur.tokens.add(hit)
+    cur.rows += 1
+    if (r.line < cur.line) {
+      cur.line = r.line
+      cur.raw = r.raw
+    }
   }
-  const ranked = sortCandidates([...byFile.values()].map((x) => x.file), isProc, layerTable)
-  if (ranked.length === 0) return null
+  if (agg.size === 0) return []
 
-  const top = ranked[0]
-  const topHit = byFile.get(top.path)
-  return {
-    kind: "file",
-    file: top,
-    matchTier: "doctoken",
-    matchedDocToken: topHit ? { token: topHit.raw, line: topHit.line } : undefined,
-    otherCandidates: ranked.slice(1, 6).map((f) => ({
-      path: f.path,
-      lines: f.lines,
-      symbol: byFile.get(f.path)?.raw,
-    })),
-    byPath,
-    files: [...byPath.values()],
+  // 候选集仍只取 doc-sym 命中（回执「命中文档候选词」对这句话说实话），但**打分**要把标题面并进来：
+  // 中文概念词（台账 ∥ 记账 ∥ 签收）从来不在反引号里，`doc-sym` 面对它们永远零行；不并进来就是
+  // 「台账 evidence」里真正双词命中的 TEAM-LEDGER.md 永远比不过只在 doc-sym 面出现三次的邻近档。
+  // 谓词与上面那张表用同一个（`isNonAuthDocPath` ∥ `isProc`）—— 同一张表两处过滤口径不同，一旦入库口径
+  // 变化，过程档标题会静默参与主命中打分。
+  const headHits = new Map()
+  let headingRows = []
+  try {
+    headingRows = db.prepare("SELECT file, title FROM headings").all()
+  } catch {
+    headingRows = []
   }
+  for (const r of headingRows) {
+    const f = byPath.get(r.file)
+    if (!f || isNonAuthDocPath(f.path, isProc)) continue
+    const low = String(r.title ?? "").toLowerCase()
+    if (!low) continue
+    let set = headHits.get(r.file)
+    if (!set) {
+      set = new Set()
+      headHits.set(r.file, set)
+    }
+    for (const t of qs) if (low.includes(t)) set.add(t)
+  }
+  for (const x of agg.values()) {
+    const head = headHits.get(x.file.path)
+    x.allTokens = new Set(x.tokens)
+    for (const t of head ?? []) x.allTokens.add(t)
+  }
+
+  const list = [...agg.values()]
+  // 并列时的兜底序复用既有单源，不另写一份比较式：先按它排一遍，再按证据密度稳定排。
+  const order = new Map(sortCandidates(list.map((x) => x.file), isProc, layerTable).map((f, i) => [f.path, i]))
+  return list.sort((a, b) => {
+    if (b.allTokens.size !== a.allTokens.size) return b.allTokens.size - a.allTokens.size
+    if (b.rows !== a.rows) return b.rows - a.rows
+    return order.get(a.file.path) - order.get(b.file.path)
+  })
 }
 
 function splitQueryTokens(raw) {

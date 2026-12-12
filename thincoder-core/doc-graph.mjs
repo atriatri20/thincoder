@@ -139,7 +139,7 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
       return { ok: false, ambiguous: true, readingPack: [], text: ambiguousText("context", query, resolved) }
     }
 
-    const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates } = resolved
+    const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates, otherCandidatesTruncated } = resolved
     const pack = file.kind === "doc"
       ? buildDocContextPack(db, file, byPath, isProc, await resolveLayerContext(absRoot))
       : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc, await standardsDocsForAsync(absRoot, byPath), await resolveLayerContext(absRoot))
@@ -148,7 +148,7 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
     // 候选词命中必须自报身份：它答的是「哪份文档谈到这个词」，**不是**「符号定义在这里」。
     // 两者混作一谈会让人拿文档当定义档去改代码。
     if (matchedDocToken) notes.push(`> 命中文档候选词：${matchedDocToken.token}（${file.path} L${matchedDocToken.line}）—— 这是反引号里的候选 token，不是符号定义档`)
-    const candNote = formatOtherCandidatesNote(otherCandidates)
+    const candNote = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     if (candNote) notes.push(candNote)
     if (notes.length > 0) {
       const nl = pack.text.indexOf("\n")
@@ -179,7 +179,7 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
     if (resolved.kind !== "file") {
       return `repo_graph(impact)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
     }
-    const { file, byPath, otherCandidates } = resolved
+    const { file, byPath, otherCandidates, otherCandidatesTruncated } = resolved
     const visited = new Set([file.path])
     let frontier = [file.path]
     const impactedCode = []
@@ -214,7 +214,7 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
       if (frontier.length === 0) break
     }
 
-    const note = formatOtherCandidatesNote(otherCandidates)
+    const note = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     const lines = [
       `[Impact · depth=${maxDepth}] ${file.path} (${file.lines} 行)`,
       ...(note ? [note] : []),
@@ -400,7 +400,7 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
     if (resolved.kind !== "file") {
       return `repo_graph(refs)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
     }
-    const { file, otherCandidates } = resolved
+    const { file, otherCandidates, otherCandidatesTruncated } = resolved
     const typeSql = wantType ? " AND kind = ?" : ""
     const typeArgs = wantType ? [file.path, wantType] : [file.path]
     const outEdges = db.prepare(`SELECT dst, kind, detail, line, state, symbol FROM edges WHERE src = ?${typeSql} ORDER BY kind, dst`).all(...typeArgs)
@@ -408,7 +408,7 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
     const docFiles = outEdges.some((e) => e.state === "missing")
       ? db.prepare("SELECT path, kind FROM files WHERE kind = 'doc'").all()
       : []
-    const note = formatOtherCandidatesNote(otherCandidates)
+    const note = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     const nextHint = (label, list) =>
       list.length > pageOffset + pageSizeN
         ? `续读：offset=${pageOffset + pageSizeN}${wantType ? ` · edgeType=${wantType}` : ""}（${label}）`
