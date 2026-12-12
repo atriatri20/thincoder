@@ -5,7 +5,7 @@
  * **为什么单独立档**：这一族是「哪些 token 算候选」的唯一落点，判据面（解析序 ∥ 节在盘 ∥ 环走查 ∥ 豁免谓词）
  * 住 `./anchors.mjs`；两族之间只通过本档的导出相接，所以它能整族搬走而不动判法一字。
  * `anchors.mjs` 再导出本档的导出面 ⇒ 既有消费面（`./line-refs.mjs` ∥ `./graph-tokens.mjs` ∥
- * `thincoder-core/doc-check/index.mjs` ∥ `scripts/prompt-refs-check.mjs`）的 import 行零改。
+ * `thincoder-core/doc-check/index.mjs`）的 import 行零改。
  *
  * 叶档：只 import `node:*`（无内部依赖——`ANCHOR_RE` 在模块求值时就要这份常量，反向 import 会成环）。
  */

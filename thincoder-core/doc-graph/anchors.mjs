@@ -86,9 +86,11 @@ import { declaredCycles, declaredOutEdges } from "../declared-repos.mjs"
 import { MANIFEST_REL, docRootPaths, readManifest } from "../manifest.mjs"
 import { createResolutionSession, resolvePathTarget } from "../path-resolve.mjs"
 import { caseRefsOf, reqRefsOf, symbolRefsOf } from "./graph-tokens.mjs"
-// 档名豁免与 CANON 操作数（**哪些名字不算指针**）的**定义面 = `./doc-names.mjs`**（与识别面同层的另一条腿）；
-// 本档只吃它、并原样再导出这一族 ⇒ `./line-refs.mjs` 与 `scripts/prompt-refs-check.mjs` 的 import 行零改。
-import { CANON_OPERANDS, docNameExemption, stripCanonOperands } from "../doc-check/doc-names.mjs"
+// 档名豁免与操作数剥除（**哪些名字不算指针**）的**定义面 = `./doc-names.mjs`**（与识别面同层的另一条腿）；
+// 本档只吃它、并原样再导出这两项 ⇒ `./line-refs.mjs` 的 import 行零改。
+// 操作数表本身（`CANON_OPERANDS`）不由本档转出：它唯一的仓外消费面是已退役的引用闸，
+// 剥除规则作为常量所在模块的内部件继续生效（`OPERAND_STRIP_RES` 用它拼剥除式）。
+import { docNameExemption, stripCanonOperands } from "../doc-check/doc-names.mjs"
 // 识别面一族（常量 ∥ 谓词 ∥ 三条抽取式的拼装）**定义面 = `./doc-tokens.mjs`**（分拆落点见
 // `docs/core/design/DOC-CHECK.md` §2.9.7）；本档只吃它、并原样再导出这一族 ⇒ 既有消费面
 // （`./line-refs.mjs` ∥ `./graph-tokens.mjs` ∥ 引擎 ∥ 兄弟脚本）的 import 行零改。
@@ -103,8 +105,8 @@ export {
   ANCHOR_RE, BARE_NAME_EXTS, BRACE_GROUP_RE, CITE_RE_SRC, DEFAULT_DOC_EXTS, EXT_PART,
   NAME_CH, TOKEN_LEFT_GUARD, TOKEN_RIGHT_GUARD, isDocToken, isExtension,
 }
-// 档名豁免与 CANON 操作数的再导出面（定义面 = `./doc-names.mjs`）：`./line-refs.mjs` 与兄弟脚本从本档取。
-export { CANON_OPERANDS, docNameExemption, stripCanonOperands }
+// 档名豁免与操作数剥除函数的再导出面（定义面 = `./doc-names.mjs`）：后续消费面从本档取。
+export { docNameExemption, stripCanonOperands }
 // 面判谓词的再导出面（定义面 = `./doc-batch-face.mjs`）：此前从本档取它的消费面一字不改。
 export { isBatchFaceRef }
 

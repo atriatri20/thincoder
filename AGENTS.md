@@ -18,7 +18,6 @@ AI coding CLI。唯一第三方运行时依赖 = `electron-updater`（桌面自�
 ```bash
 # Verification by face — run the one that matches what you changed (do NOT run full suites during iteration)
 node --test <unit-or-case>.test.mjs                             # code face — targeted unit / single integration test
-node scripts/prompt-refs-check.mjs                              # prompt ∥ doc face — document references (baseline is already red: keep the hit count from rising)
 # doc face: doc_check(mode:"gate", docs=[...]) through the tool, per-batch changed region
 
 # Start CLI

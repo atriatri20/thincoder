@@ -565,7 +565,7 @@ persona 里那一句只写时点、声明条件与键名，不复述层的构成
 
 **边界**：本条定判据与验收两处的形，不定判据正文该写什么；判据写得对不对，仍由读者判。机检只判形、配对与数字来源，不判判据在语义上是否完备。
 
-**机检件的落点**：`thincoder-core/agent-tools/judge-domain.mjs` 是新建件。已查无：`thincoder-core/agent-tools/` 全列（`doc-check.mjs` 只判一段太长、行号做锚、悬空指针；`batch-gate.mjs` 判批档门）与 `scripts/prompt-refs-check.mjs`（判提示词面与文档面的引用悬空），没有一件判判据与验收行的配对。调用件 = 验收对照表里跑本件的那些行（带 `--doc` 与 `--record`）与收口 `doc_check` gate。
+**机检件的落点**：`thincoder-core/agent-tools/judge-domain.mjs` 是新建件。已查无：`thincoder-core/agent-tools/` 全列（`doc-check.mjs` 只判一段太长、行号做锚、悬空指针；`batch-gate.mjs` 判批档门），没有一件判判据与验收行的配对。调用件 = 验收对照表里跑本件的那些行（带 `--doc` 与 `--record`）与收口 `doc_check` gate。
 
 **判决行的标签**：`JUDGE-DOMAIN: PASS` 与 `JUDGE-DOMAIN: REFUSED` 沿用既有件 `thincoder-core/agent-tools/doc-check.mjs` 的首行判决形，即件名大写、冒号、判决词；本件的名取 `JUDGE-DOMAIN`。依据 `thincoder-core/agent-tools/doc-check.mjs`「the first line is DOC-CHECK GATE: PASS or REFUSED.」
 ## 11. 术语：模型轮与会话轮
