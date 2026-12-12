@@ -10,7 +10,7 @@ import { scanVectors, createTopK } from "./scan.mjs"
 import { normalizeOrigin } from "./origin.mjs"
 import { declaredPublicRoots } from "../conventions.mjs"
 import { createReadGate } from "./read-gate.mjs" // 面⑥∪面⑦ 读面准入单源（#1372 抽件——两档原各持一份逐字相同的 rowHidden）
-import { buildFtsQuery, ensureEmbeddings, EMBED_TEXT_MAX_LEN } from "./core.mjs"
+import { buildFtsQuery, ensureEmbeddings, EMBED_TEXT_MAX_LEN, appendSearchAttribution } from "./core.mjs"
 import { safeSliceUTF16 } from "../text-budget.mjs"
 import { DESC } from "../tools/shared.mjs" // #15 描述外置：文本单点 = tool-docs/code_search.md
 
@@ -88,8 +88,10 @@ export async function codeSearch(memory, query, { limit = 5 } = {}) {
   ftsList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
   vecList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
 
+  // origin 是必选列：code_search 回执的图谱归属段必须按命中行自己的 origin 落根（评审 #3）——
+  // 声明公共仓命中时按项目根落根会给错。单 origin 快径由这里补回。
   const fetchChunk = memory.db.prepare(`
-    SELECT path, language, symbol_name, content, line_start, line_end FROM code_chunks WHERE rowid = ?
+    SELECT path, language, symbol_name, content, line_start, line_end, origin FROM code_chunks WHERE rowid = ?
   `)
   const sorted = [...scores.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -151,9 +153,12 @@ export function codeSearchTool(memory) {
     async execute(args) {
       const results = await codeSearch(memory, args.query, { limit: args.limit ?? 5 })
       if (results.length === 0) return "(no matching code)"
-      return results.map((r) =>
+      const body = results.map((r) =>
         `${r.path}${r.symbol_name ? ` :: ${r.symbol_name}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${r.content.slice(0, 2000)}`
       ).join("\n\n---\n\n")
+      // 归属段（F10）：命中文本一字不动，只在末尾追加图谱归属。取回列已携 origin（评审 #3）——
+      // 逐档按行自身的 origin 落根；`memory.codeOrigin` 只作缺值/旧空值的回落根。
+      return appendSearchAttribution(body, results.map((r) => ({ path: r.path, origin: r.origin })), memory.codeOrigin)
     },
   }
 }

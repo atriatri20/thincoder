@@ -10,13 +10,33 @@
  *  - `symbol`：单个导出符号的定义档与全部引用方（按边 kind 分组），便于查「这个符号还有谁在用」。
  *
  * 导出 `repoGraphTool` / `repoGraphReadTool` 及向后兼容别名 `docGraphTool` / `docGraphReadTool`（同体全只读）。
- * W8 契约②：本档仅动态 import `../doc-graph.mjs` 与 `../doc-graph/outline.mjs`，端壳静态闭包零命中 `node:sqlite`。
+ * W8 契约②：本档仅动态 import `../doc-graph.mjs`、`../doc-graph/outline.mjs` 与 `../memory.mjs`（context 落空
+ * 语义候选兜底段，§4），端壳静态闭包零命中 `node:sqlite`。
  */
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import { DESC, firstAbsoluteGlobPattern, absoluteGlobRejection, looksLikeGlob } from "../tools/shared.mjs"
 
 const ACTIONS = ["context", "impact", "overview", "outline", "refs", "symbol"]
+
+/**
+ * `context` 落空时的语义候选兜底段（需求 §3「落空语义兜底」∥ 设计 §4 · 2026-12-12）。
+ * 图谱本体仍零向量；这段答的是「图谱确无此目标，这里语义相近的有这些」—— 段尾显式声明
+ * 非图谱关系。无句柄 / 语义零命中 ⇒ 空串；取回抛错 ⇒ 一行降级说明（失败 ≠ 零命中）。
+ */
+async function semanticCandidates(memory, q) {
+  if (!memory?.db) return ""
+  try {
+    const { docSearch } = await import("../memory.mjs")
+    const hits = await docSearch(memory, q, { limit: 5 })
+    if (!Array.isArray(hits) || hits.length === 0) return ""
+    const rows = hits.map((r) => `  - ${String(r.path ?? "").replace(/\\/g, "/")} (L${r.line_start ?? 0}-L${r.line_end ?? 0})`)
+    return ["[语义候选 · 非图谱 · doc_search 同源]", ...rows, "图谱面确无此目标；以上为语义检索候选，未参与任何边计算。"].join("\n")
+  } catch (error) {
+    // 降级可见（设计 §4）：兜底段自身取回失败 ≠ 语义零命中，两者在输出上不得同形。
+    return `[语义候选 · 非图谱] 取回失败：${error?.message || String(error)}（图谱面落空结论不变）`
+  }
+}
 
 function resolveTargetInput(args, ctx) {
   const anchor = ctx?.agent?.cwd ?? ctx?.cwd
@@ -74,7 +94,7 @@ function rebaseWorkspacePath(value, name) {
  * 单仓查询抛错捕获为该组一行错误、不中断其余仓；全部空仓回一行汇总。
  * `context` 的 `ambiguous`（多候选需精化）不算空仓——它给候选清单，仍收录。
  */
-async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutlineImpl) {
+async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutlineImpl, ctx = null) {
   // outline 的 paths/glob/query 三者全空是「调用方用法错」，与具体哪个仓无关——进扇出循环前一次性抛出原生报错，
   // 不降级成 N 段「该子仓查询失败」。queryOutline 不走图谱库、零输入在扫盘前即抛，成本低。
   if (action === "outline") {
@@ -142,7 +162,10 @@ async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutline
     const baseNote = action === "outline"
       ? "`paths`/`glob`/`query` 按各子仓根解析；从会话锚写的 `<子仓名>/...` 会落到它点名的那个子仓。"
       : "`query` 按各子仓根解析。"
-    return `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查；不确定答案在哪个子仓时继续不传 \`target\`，只有确知在某子仓才用 \`target\` 指过去。回执只有子仓个数、没有每仓命中数，无法据它区分「该子仓没有」与「关键词没命中」。`
+    const summary = `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查；不确定答案在哪个子仓时继续不传 \`target\`，只有确知在某子仓才用 \`target\` 指过去。回执只有子仓个数、没有每仓命中数，无法据它区分「该子仓没有」与「关键词没命中」。`
+    if (action !== "context") return summary
+    const semantic = await semanticCandidates(ctx?.agent?.memory, q)
+    return semantic ? `${summary}\n\n${semantic}` : summary
   }
   return sections.join("\n\n")
 }
@@ -253,13 +276,19 @@ function makeRepoGraphTool(docName) {
 
       if (action === "context") {
         if (explicitTarget) {
-          if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, q, args, mod, null)
+          if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, q, args, mod, null, ctx)
         } else if (effectiveRoot === targetAbs) {
           const d = resolveQueryRootFanout(targetAbs, action, mod)
-          if (d.fanout) return runWorkspaceFanout(action, d.candidates, q, args, mod, null)
+          if (d.fanout) return runWorkspaceFanout(action, d.candidates, q, args, mod, null, ctx)
           effectiveRoot = d.root
         }
         const res = await mod.queryContextPack(effectiveRoot, q)
+        // 落空兜底（需求 §3 ∥ 设计 §4）：单仓 missing ⇒ 原文案后附语义候选段；
+        // ambiguous / 冷仓跳过不兜（前者该被精化重查，后者的降级说明已给 overview 出口）。
+        if (!res?.ok && !res?.ambiguous && !res?.skippedCold) {
+          const semantic = await semanticCandidates(ctx?.agent?.memory, q)
+          if (semantic) return `${res.text ?? ""}\n\n${semantic}`
+        }
         if (res?.ok && Array.isArray(res.readingPack) && ctx?.agent) {
           if (!Array.isArray(ctx.agent._graphReadingPack)) ctx.agent._graphReadingPack = []
           for (const item of res.readingPack) {

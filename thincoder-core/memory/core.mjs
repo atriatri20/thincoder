@@ -319,3 +319,24 @@ export function clearPersonal(memory) {
   const { changes } = memory.db.prepare(`DELETE FROM entries`).run()
   return changes
 }
+
+/**
+ * `doc_search` ∥ `code_search` 回执尾的图谱归属段（需求 F10 · 设计 §4.2 · 2026-12-12）。
+ * 两个工具工厂共用这一处 —— 归属判据单源在 `doc-graph/search-augment.mjs` 的 `annotateSearchHits`，
+ * 与 `grep` 就地注记同一套边查询。本档只做「动态 import + 降级」的壳：`search-augment` 的静态
+ * 闭包经 `store.mjs` 达 `node:sqlite`，不得被端壳静态引用（W8 契约②），故走 `await import`。
+ * `hits` = 命中行数组 `[{ path, origin? }]`（路径相对命中行 origin；取回面已携 origin，评审 #3）；
+ * `fallbackRoot` 只兜缺值/旧空值（`codeOrigin`）。
+ * 零命中 ∥ 冷仓 ∥ 未入图 ∥ 异常 ⇒ 空串或一行降级说明，原回执照常返回。
+ */
+export async function appendSearchAttribution(text, hits, fallbackRoot) {
+  if (!text || !Array.isArray(hits) || hits.length === 0) return text
+  try {
+    const { annotateSearchHits } = await import("../doc-graph/search-augment.mjs")
+    const section = annotateSearchHits({ hits, fallbackRoot: fallbackRoot ?? null })
+    return section ? `${text}\n\n${section}` : text
+  } catch (error) {
+    // 需求 F10 逐字「图不可用降级为原回执加一行说明」——import 失败 ≠ 零命中，两者在输出上不得同形（评审 #1）。
+    return `${text}\n\n[Knowledge · repo_graph] 归属段加载失败：${error?.message || String(error)}；原始检索结果不受影响。`
+  }
+}

@@ -7,7 +7,7 @@ import { embed, embedTolerant, cosine, toBlob, fromBlob } from "../embedding.mjs
 import { scanVectors, createTopK, SCAN_YIELD_MS } from "./scan.mjs"
 import { normalizeOrigin } from "./origin.mjs"
 import { MAX_DOC_FILE_BYTES } from "./schema.mjs"
-import { buildFtsQuery, invalidateStaleEmbeddings, EMBED_TEXT_MAX_LEN } from "./core.mjs"
+import { buildFtsQuery, invalidateStaleEmbeddings, EMBED_TEXT_MAX_LEN, appendSearchAttribution } from "./core.mjs"
 import { _upsertDocFile, yieldTick } from "./code-index.mjs"
 import { markIndexedCommit, listProjectFiles, indexExtensions, declaredRootEntries } from "./code-sync.mjs"
 import { searchOrigins } from "./code-search.mjs"
@@ -269,9 +269,11 @@ export function docSearchTool(memory) {
     async execute(args) {
       const results = await docSearch(memory, args.query, { limit: args.limit ?? 5 })
       if (results.length === 0) return "(no matching documentation)"
-      return results.map((r) =>
+      const body = results.map((r) =>
         `[${r.layer}] ${r.path}${r.heading ? ` > ${r.heading}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${r.content.slice(0, 2000)}`
       ).join("\n\n---\n\n")
+      // 归属段（F10）：命中文本一字不动，只在末尾追加图谱归属（需求 REPO-GRAPH F10 ∥ 设计 §4.2）。
+      return appendSearchAttribution(body, results.map((r) => ({ path: r.path, origin: r.origin })), memory.codeOrigin)
     },
   }
 }
