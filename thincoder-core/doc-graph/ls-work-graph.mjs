@@ -326,7 +326,7 @@ function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, te
 }
 
 function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = false) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: 2500 })
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: 2500 })
   // 列出目录归一到仓内相对形，并去重到「最浅的那几个」：一次 walkDirCounts 已覆盖整棵子树，
   // 逐个 hitDir 再走一遍只是把同一棵树数 N 遍（`recursive` 与多层子目录同时列出时尤其明显）。
   const relDirs = []
@@ -361,6 +361,12 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
     return walkInto({ relDir, abs }).get(relDir) ?? null
   }
 
+  if (notProject) {
+    // 项目闸（批 #245）：**静默**，不出拒因行 —— 本档是被动通道，无开关、每次 ls 都跑，而非项目目录
+    // 是常态不是故障。清单（条目行 + 尺寸 + 时间）本来就是完整交付物，图只是注记。
+    // 拒因只给显式调用六动作；同族先例 = `read` 的图谱头对落 `unlayered` 的文档档不出头。
+    return { notes: new Map(), relations: "" }
+  }
   if (skippedCold || !db) {
     // 冷仓拿不到图关系，但磁盘侧的档数是现成的。整段融合塌成一行会让「只有过程档的目录」
     // 与真空目录在超大仓上永远分不开 —— 需求验收 12 不因仓库大小失效。
@@ -476,7 +482,9 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
 }
 
 function buildWorkspaceProjectSummary(sub, sync) {
-  const { db, fileCount, skippedCold } = sync(sub.root, { maxColdFiles: 2500 })
+  const { db, fileCount, skippedCold, notProject } = sync(sub.root, { maxColdFiles: 2500 })
+  // 项目闸（批 #245）：与单仓支同判、同样**静默**（理由见 `buildSingleRootLsGraph`）。
+  if (notProject) return `Project: ${sub.name}/ — graph not built (not a declared project)`
   if (skippedCold || !db) {
     // 工作区下每个子仓的冷仓分支**不回磁盘递归**：一次 `ls` 把五个子仓各自走一遍是纯代价，
     // 而工作区行只报子仓级总数，给不出逐目录注记。

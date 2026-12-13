@@ -152,7 +152,17 @@ runGit 在单点设置非交互环境、pager 抑制、超时和错误。发现�
 
 bash async 使用当前后台池、日志与统一 digest。Windows 下同步（`tools/bash.mjs`）与后台（`agent-tools/bash-async.mjs`）共用 `wrapShellCommandForUtf8` 按执行器族（`resolveShellIdentity`）保 UTF-8 输出：`cmd` 族加 `chcp 65001 >nul &&`，`powershell` 族设 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` 为无 BOM UTF-8（防原生命令经 PowerShell 管道被 OEM 代码页转码成乱码）。process kill 定向杀树；会话中止与单轮中断按当前不同生命周期。
 
-`execute` 起的是真实 `node` 子进程（`thincoder-core/tools/execute.mjs` 的 `spawn(process.execPath, childArgs, …)`），与 `bash` 同一权限边界，不是伪沙箱。
+**`filter` 只缩窄输出，不缩窄结论。** 命令输出的两半在过滤前后分开：`runBash` 返回 `{ body, status }` —— `body` 是 `[stdout]:` ∥ `[stderr]:` 两段（可过滤），`status` 是终止状态面（状态位 ∥ 后台警告 ∥ 截断注，**不进过滤器**）。理由是状态位是失败判据族的输入（`thincoder-render-core/lib.mjs` 的 `toolFailureStatus` 逐行扫 `(exit code N≠0)` ∥ `(killed: …)` ∥ `(spawn failed)`）：把它滤掉，`isToolFailure` 就判不出失败，一次失败的命令会被工具卡渲染成成功，模型也就看不出自己刚踩了什么。改前的形是整份文本一起进过滤器，于是「命令 `exit 3`、`filter` 只命中 stdout 一行」这条最常见的组合会把 `(exit code 3)` 与 stderr 一起吞掉；零命中更坏 —— 整份回执塌成一行占位，连命令本身怎么了都没了。次序仍是 **过滤 → 打标 → 汇总 → 外包装**，所以状态面在打标之前拼回：它既不进过滤器、也不打自己的过程档标，汇总行仍落在最末行。同族先例 = `tools/execute.mjs` 的 `ok && args.filter`（它选「失败径整段不过滤」）；本处多走一步，让失败径也能过滤，代价只是状态面多一段拼装。零命中的占位行同样只是 `body`，状态面照旧跟在后面。
+
+**端侧第二份副本已对齐（台账 `#244`）**：`thincoder-vscode/src/tools/shell.mjs` 同为两面返回 —— 10 处生产方（visible 出口 4 ∥ 子进程出口 6）各回 `{ body, status }`，由 `rejoin` 重组：过滤只作用输出面，终止状态面按**原位**拼回。
+
+与核端差两处，都是端侧形保真：① 端侧多一个 `statusFirst` 标记 —— visible 出口的 timeout/abort 面预存形是状态位在**首行**（子进程出口在末行），而核端没有 visible 出口、故无此分支；② 端侧 `collectedResult` 的截断注随状态面同行，与核端同一口径。
+
+后台警告的前导换行两端不同：端侧一个、核端两个。端侧改前就是单换行（`collectedResult(...) + "\n[background] …"`），本批以形保真为先，不跟核端补第二个。该字面在仓内共三处副本（核 `runBash` ∥ 端 `child.once("exit")` ∥ 本段），提取常量属另一件活。
+
+`body` 为空的 status-only 路径（超时 ∥ 中止 ∥ spawn 失败 ∥ `Error:` 面）跳过过滤 —— 失败必须可见。
+
+守卫契约：`thincoder-vscode/test/2026-12-14-vsc-bash-filter.test.mjs`（五例，含「位置即形」断言——状态位跑位就红）。
 
 **辅助 PowerShell 路径的宿主选择**：Windows 上运行期有三处「借 PowerShell 干活」的辅助路径——TUI 剪贴板（`thincoder-cli/src/tui/clipboard.mjs`）、进程 cmdline 枚举（`thincoder-core/process-probe-exec.mjs`）、浏览器进程列表（`thincoder-core/browser/launch.mjs`）；打包签名脚本（`thincoder-desktop/scripts/win-sign.mjs`）不在运行期，不在这条链上。
 

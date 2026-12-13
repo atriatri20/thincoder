@@ -7,7 +7,7 @@
  * 增量同步与「只重建边表」两条路径共用它，谁的边界谁负责 COMMIT。
  */
 import { existsSync } from "node:fs"
-import { basename, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 import {
   buildFileLookup,
@@ -20,6 +20,7 @@ import {
   resolvePyImport,
   resolveRustImport,
 } from "./resolvers.mjs"
+import { anchorValid, decodeDocPathDetail } from "./md-parsers.mjs"
 
 const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时才建 doc-symbol 边（彻底消除噪音）
 
@@ -102,6 +103,14 @@ export function rebuildEdgesInTx(db, root) {
   const insEdge = db.prepare(
     "INSERT OR IGNORE INTO edges (src, dst, kind, detail, line, state, symbol) VALUES (?, ?, ?, ?, ?, ?, ?)",
   )
+
+  // 标题索引（doc → 标题集）：节级断链的判据面。与既有 SQL / Java / C# 索引同一形态 —— 靠全体行
+  // 才建得起来，所以住在落边层；`headings` 表只收 H1–H4，指向更深层级的锚点会被验不到（已知限制，设计档 §2）。
+  const headingTitles = new Map()
+  for (const h of db.prepare("SELECT file, title FROM headings").all()) {
+    if (!headingTitles.has(h.file)) headingTitles.set(h.file, [])
+    headingTitles.get(h.file).push(h.title)
+  }
 
   for (const r of rawRefs) {
     const srcFile = fileByPath.get(r.file)
@@ -201,13 +210,24 @@ export function rebuildEdgesInTx(db, root) {
       // `doc-path` 是「文档 → 代码 / 文档」，本分支是「代码 → 文档」，两向不同族。
       // 断链与 `doc-path` 同判据（#65-5）：含目录分隔符、不越根、盘上真没有 ⇒ 落 `missing`，
       // 否则 `refs` 查不到「头注里的设计档名写错了」。示意路径（含 `...`）在抽取层已过滤，不进这里。
+      // 锚点镜像（批 #238）：detail 携带 `anchor:<a>`（与 doc-path 同一编解码），
+      // 目标档在、节漂了同样是断链 —— `anchor-missing` 只验 `.md` 目标 ∥ 有锚点，与 doc-path 支同形。
+      const { anchor } = decodeDocPathDetail(r.detail)
       const resolved = resolveDocPath(r.file, r.raw, lookup)
       if (resolved && resolved !== r.file) {
         const dstInfo = fileByPath.get(resolved)
-        if (dstInfo?.kind === "doc") insEdge.run(r.file, resolved, "code-cites", r.raw, r.line, "ok", "")
+        if (dstInfo?.kind === "doc") {
+          let state = "ok"
+          if (anchor && r.raw.toLowerCase().endsWith(".md")) {
+            state = anchorValid(headingTitles.get(resolved) ?? [], anchor) ? "ok" : "anchor-missing"
+          }
+          insEdge.run(r.file, resolved, "code-cites", anchor, r.line, state, "")
+        }
       } else if (r.raw.includes("/")) {
         const rawDst = slash(r.raw)
-        const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../")
+        // 越根判据含中段 `/../`：形如「两层上溯」的写法 resolve 后落在仓外，
+        // 只看开头会漏（批 #238 评审 #7）。doc-path 支同形同判。
+        const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../") || rawDst.includes("/../") || rawDst.endsWith("/..")
         if (!escapes && !existsSync(resolve(root, rawDst))) {
           insEdge.run(r.file, rawDst, "code-cites", r.raw, r.line, "missing", "")
         }
@@ -216,21 +236,53 @@ export function rebuildEdgesInTx(db, root) {
     }
 
     if (r.kind === "doc-path") {
+      // detail 编码（`link` ∥ `anchor:<a>`，编解码同居 md-parsers.mjs）从抽取层一路带到这里；
+      // 旧库行 detail 为空串 ⇒ 读作无锚点无标记，天然向后兼容。
+      const { link, anchor } = decodeDocPathDetail(r.detail)
       const resolved = resolveDocPath(r.file, r.raw, lookup)
       if (resolved) {
         if (resolved === r.file) continue
         const dstInfo = fileByPath.get(resolved)
         const edgeKind = dstInfo?.kind === "doc" ? "doc-cites" : "doc-covers"
-        insEdge.run(r.file, resolved, edgeKind, "", r.line, "ok", "")
+        // 节级断链（只验 .md 目标 ∥ 有锚点）：目标档在盘上、只是锚点在它的 H1–H4 标题表里验不到
+        // ⇒ `anchor-missing`（与 `missing` 互斥：那一级在解析落空分支里）。边 detail 携带**锚点原文**
+        // 而不是编码形 —— `refs` 行经 `edgeLabel` 直接渲染成 `[§2]` 形标签，不需额外渲染代码。
+        let state = "ok"
+        if (anchor && dstInfo?.kind === "doc" && r.raw.toLowerCase().endsWith(".md")) {
+          state = anchorValid(headingTitles.get(resolved) ?? [], anchor) ? "ok" : "anchor-missing"
+        }
+        insEdge.run(r.file, resolved, edgeKind, anchor, r.line, state, "")
+      } else if (link && !r.raw.includes("/")) {
+        // 裸文件名**链接**（无目录段）的报缺：两道判据同时成立才落 missing。
+        // ① `lookup.byBase` 零命中（没有任何**入图**档叫这个名字）；
+        // ② 盘上（按 src 所在目录与仓根各试一次）也没有同名档。
+        // ② 不可省：被过程档判据挡在图外的档仍在盘上，只靠 ① 会把它们误报成断链，而那正是 P1-4 分支
+        // 注释点名要防的东西（「把它们记成 missing 会把『已排除』误报成『断链』」）。
+        // **限定**：裸名只看 src 所在目录与仓根这两处，不看任意子目录 —— 所以「链接方与被指档不同子包、
+        // 且那个档只在子包里」的形本支管不到（它落不到这里，因为带目录段的形走下一支）。
+        // 重名歧义与「盘上存在但在别处、解析不到」仍不报 —— 那不是断链。
+        // 普通**提及**形一律不报：散文里的档名不是承诺，报缺会拿文件名刷噪音（设计档 §3）。
+        if ((lookup.byBase.get(r.raw.toLowerCase()) ?? []).length === 0) {
+          const rawDst = slash(r.raw)
+          const fromDir = dirname(r.file)
+          const onDisk =
+            existsSync(resolve(root, rawDst)) ||
+            existsSync(resolve(root, fromDir === "." ? rawDst : join(fromDir, rawDst)))
+          if (!onDisk) {
+            const edgeKind = r.raw.toLowerCase().endsWith(".md") ? "doc-cites" : "doc-covers"
+            insEdge.run(r.file, rawDst, edgeKind, anchor, r.line, "missing", "")
+          }
+        }
       } else if (r.raw.includes("/")) {
         // P1-4 断链判别：只有「盘上真没有这个档」才算断链。被过程档排除 ∥ 被扩展名过滤出图的档
         // 仍在盘上，把它们记成 missing 会把「已排除」误报成「断链」（实测 61 条里 8 条如此）。
         // 越根 dst（`../x`、`/x`）不落：它指不到本图的任何真实位置，`refs` 也反查不到。
         const rawDst = slash(r.raw)
-        const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../")
+        // 越根判据含中段 `/../`（批 #238 评审 #7 同批修）：只看开头会漏两层上溯那一类形。
+        const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../") || rawDst.includes("/../") || rawDst.endsWith("/..")
         if (!escapes && !existsSync(resolve(root, rawDst))) {
           const edgeKind = r.raw.toLowerCase().endsWith(".md") ? "doc-cites" : "doc-covers"
-          insEdge.run(r.file, rawDst, edgeKind, "", r.line, "missing", "")
+          insEdge.run(r.file, rawDst, edgeKind, anchor, r.line, "missing", "")
         }
       }
       continue

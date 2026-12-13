@@ -183,7 +183,16 @@ export async function runCommandTable(command, args, ctx) {
         if (code) exitSoon(code)
         break
       }
-      console.error("Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--keep <key>] [--dir <path>] | thincoder graph rebuild [--root <dir>]")
+      // `graph golden [--root <dir>]`：跑图谱回归面（`doc-graph/golden-set.mjs` 的判据）。
+      // 它是那批判据此前唯一的可跑出口——此前零调用方，回归面只是注释里的一句话。
+      // 失败退出码非零，所以它既能手工跑，也能直接进发布门。
+      if (args[0] === "golden") {
+        const { runGraphGolden } = await import("@thincoder/core/doc-graph/golden-cmd.mjs")
+        const code = await runGraphGolden(args.slice(1))
+        if (code) exitSoon(code)
+        break
+      }
+      console.error("Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--max-db-mb <N>] [--max-total-mb <N>] [--keep <key>] [--dir <path>] | thincoder graph rebuild [--root <dir>] | thincoder graph golden [--root <dir>]")
       exitSoon(1)
       break
     }

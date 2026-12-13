@@ -276,6 +276,12 @@ async function loadDirSignals(root) {
     return { available: false, reason: `判根失败：${error?.message || String(error)}` }
   }
   if (!resolved.ok) {
+    // 项目闸（批 #245）：`no-manifest` 不是「判不了」，是「根本不在任何项目里」——两种情形不得混说。
+    // 图列标 n/a 并在顶部说明原因即可（与其余失败形同一形态），不讲出路：tree 是被动通道，
+    // 拒因与出路只给显式调用六动作（`doc-graph/format.mjs` 的 `notProjectText` 只服务那一面）。
+    if (resolved.reason === "no-manifest") {
+      return { available: false, reason: "该目录未被声明为项目（祖先链与直接子目录都没有 PROJECT-MANIFEST.json）" }
+    }
     return {
       available: false,
       reason: resolved.reason === "workspace"

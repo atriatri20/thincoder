@@ -18,11 +18,13 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { parseCodeFile, parseMarkdownDoc } from "./code-parsers.mjs"
+import { parseCodeFile } from "./code-parsers.mjs"
+import { encodeDocPathDetail, parseMarkdownDoc } from "./md-parsers.mjs"
 import { rebuildEdgesInTx } from "./edges.mjs"
 import { PRUNE_INTERVAL_MS, STALE_GRAPH_MS, graphGc } from "./gc.mjs"
 import { graphDbPath, graphDirPath, graphKey, openGraphDb } from "./schema.mjs"
 import { countLines, walkRepoFiles } from "./walk.mjs"
+import { hasProjectMarker } from "./roots.mjs"
 
 export {
   _resetGraphDirForTest,
@@ -39,6 +41,9 @@ export {
 // 改了判据却复用旧图（`#65-2` 的原始病灶）。
 const PARSER_SOURCES = [
   "code-parsers.mjs",
+  "md-parsers.mjs",
+  "comment-parsers.mjs",
+  "anchor-tokens.mjs",
   "process-docs.mjs",
   "walk.mjs",
   "resolvers.mjs",
@@ -73,10 +78,21 @@ function parserSignature() {
  * 按 `mtime_ms` + `size` 自动懒增量同步知识图谱，并重建受影响边。
  * 未改动项目仅做目录 stat 对比，~5–15ms 返回；改动后只重解析变更文件并原子重建边表。
  * **对外建议入口**：内部经 `openGraphDb`（裸库面，`schema.mjs`）开库——不解析只开库的直调请走那边；
- * 返回形 `{ db, changedCount, deletedCount, fileCount }`（冷仓限额命中 ⇒ `{ db: null, skippedCold: true, … }`）。
+ * 返回形 `{ db, changedCount, deletedCount, fileCount }`（冷仓限额命中 ⇒ `{ db: null, skippedCold: true, … }`；
+ * **不在任何项目里 ⇒ `{ db: null, notProject: true, … }`**）。
+ *
+ * **项目闸（2026-12-13 用户裁定，批 #245）**：不在任何 `PROJECT-MANIFEST.json` 项目里的目录一律不建图。
+ * 这一道是**全链路的唯一收口点** —— 六动作 ∥ grep ∥ glob ∥ ls ∥ 检索归属 ∥ Turn 0 预热八条链都从这里取库，
+ * 只在各判根点分别拦会漏掉 `resolveProjectRootForFile` 的回退根那一条（它判不出时回 `fallbackRoot`，
+ * 看起来仍是个可用的根）。实测代价在案：无闸时一个既无 manifest 也无 `.git` 的容器目录长出了
+ * 128.5MB 的图，工作区根又长出一张 72.4MB 的重复图（与子仓自己那张图存了同一批档两遍）。
+ * 判据不在这里另写一份：走 `roots.mjs` 的 `hasProjectMarker`（只认 `PROJECT-MANIFEST.json`）。
  */
 export function syncGraph(root, { maxColdFiles = 0, forceRebuild = false } = {}) {
   const absRoot = resolve(root)
+  if (!hasProjectMarker(absRoot)) {
+    return { db: null, notProject: true, root: absRoot, changedCount: 0, deletedCount: 0, fileCount: 0 }
+  }
   const hadDb = existsSync(graphDbPath(absRoot))
   if (!hadDb && maxColdFiles > 0) {
     const diskFiles = walkRepoFiles(absRoot)
@@ -142,7 +158,10 @@ export function syncGraph(root, { maxColdFiles = 0, forceRebuild = false } = {})
         if (info.kind === "doc") {
           upsertFile.run(rel, info.kind, info.lang, info.mtimeMs, info.size, lines, null)
           const parsed = parseMarkdownDoc(text)
-          for (const pr of parsed.pathRefs) insRef.run(rel, "doc-path", pr.raw, "", pr.line)
+          // `doc-path` 的 detail 带两个可选位（`link` ∥ `anchor:<a>`，编码见 md-parsers.mjs）：
+          // 锚点供落边面验节级断链，link 供裸文件名报缺 —— 两者都从抽取层一路带到落边层，
+          // 不在落边面重算（那一层只看得到 raw 串，看不到当时的行内上下文）。
+          for (const pr of parsed.pathRefs) insRef.run(rel, "doc-path", pr.raw, encodeDocPathDetail(pr), pr.line)
           for (const sc of parsed.symbolCandidates) insRef.run(rel, "doc-sym", sc.symbol, "", sc.line)
           for (const h of parsed.headings) insHeading.run(rel, h.title, h.level, h.line)
         } else {
@@ -158,8 +177,10 @@ export function syncGraph(root, { maxColdFiles = 0, forceRebuild = false } = {})
           for (const t of parsed.tables ?? []) insRef.run(rel, "sql-table", t, "", 0)
           for (const v of parsed.views ?? []) insRef.run(rel, "sql-view", v, "", 0)
           // P0-2 源面（落边面见 edges.mjs）：代码头注 / 行注释引 `docs/**/*.md` 的设计档指路，落成 `code-cite` raw_ref。
+          // detail 与 doc-path 面同一编码（批 #238 起带锚点）：`anchor:<a>` 供落边面验节级断链，
+          // 旧库行 detail 为空串 ⇒ 读作无锚点，天然向后兼容。
           for (const dc of parsed.docCites ?? []) {
-            insRef.run(rel, "code-cite", dc.raw, "", dc.line)
+            insRef.run(rel, "code-cite", dc.raw, encodeDocPathDetail({ anchor: dc.anchor }), dc.line)
           }
           if (info.lang === "cs" && parsed.refs.length > 0) {
             insRef.run(rel, "cs-refs", "", parsed.refs.join(","), 1)

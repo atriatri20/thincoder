@@ -258,7 +258,15 @@ function codeHitRecs(db, rel, byPath, isProc, layerContext) {
  * 与「有没有被展开」无关。一次 `fileInbound` 取全表，不按档逐次查库。
  */
 function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syncGraph) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
+  // 项目闸（批 #245）：**静默** —— 本档是被动通道（grep 就地注记 ∥ 检索归属段），无开关、每次搜索都跑，
+  // 而非项目目录是常态不是故障：在临时目录与草稿目录里每次搜索都讲一段「去声明它」，等于把讲座塞进
+  // 最普通的操作，还会改动那些目录的输出形（`grep-process-doc-mark` 31-2 锁的正是「判不了就不动输出」）。
+  // 拒因只给显式调用六动作，那里是用户主动问图谱要东西。同族先例：`read` 的图谱头对落 `unlayered`
+  // 的文档档就是静默不出头（`doc-graph/read-work-graph.mjs`）。
+  if (notProject) {
+    return { candidates: [], rowNotes: new Map(), docAnchors: [], notes: [] }
+  }
   if (skippedCold || !db) {
     return {
       candidates: [],
@@ -491,6 +499,8 @@ export function annotateSearchHits({ hits = [], fallbackRoot = null } = {}) {
       try {
         const synced = syncGraph(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
         db = synced.db
+        // 项目闸（批 #245）：与 grep 面同判、同样**静默**（理由见 `buildRootKnowledge` 那段）。
+        if (synced.notProject) continue
         if (synced.skippedCold || !db) {
           notes.push(`冷仓共 ${synced.fileCount} 档，超过 ${KNOWLEDGE_COLD_FILE_LIMIT}，已跳过图谱归属；需要时显式调用 repo_graph(action="overview")。`)
           continue

@@ -1,7 +1,7 @@
 /**
  * agent-tools/doc-graph.mjs — `repo_graph` 工具面（Context Graph v2，统一项目知识与架构图谱）。
  *
- * 六动作全只读、按 mtime 自动懒增量同步，无需手工 `scan`、不强绑 `PROJECT-MANIFEST.json`：
+ * 六动作全只读、按 mtime 自动懒增量同步，无需手工 `scan`；项目根判据 = `PROJECT-MANIFEST.json`（批 #245 闸）——不在任何项目里的目录不建图、显式六动作回可见拒因：
  *  - `context`：按文件路径/符号名/文档/关键词一键生成「动笔前必读上下文包」（需求/设计档 + 上游调用方 + 同级兄弟 + 下游依赖 + 关联测试 + 每档行数），并将核心必读清单记入 `agent._graphReadingPack` 供 Planning next moves 对账；
  *  - `impact`：改签名/删文件/重构前的 1–4 跳全仓反向影响面（源码 + 文档 + 测试）；
  *  - `overview`：全仓架构骨架（语言统计 + Top Hub + 目录依赖 + 入口文件）；
@@ -16,6 +16,8 @@
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import { DESC, firstAbsoluteGlobPattern, absoluteGlobRejection, looksLikeGlob } from "../tools/shared.mjs"
+// 项目闸拒因文本单源（`format.mjs` 零依赖纯函数档，静态引不破 W8 契约②）。
+import { notProjectText } from "../doc-graph/format.mjs"
 
 const ACTIONS = ["context", "impact", "overview", "outline", "refs", "symbol"]
 
@@ -63,6 +65,9 @@ function resolveQueryRootFanout(targetAbs, action, mod) {
   const r = mod.resolveQueryRoot(targetAbs)
   if (r.ok) return { root: r.root }
   if (r.reason === "missing") throw new Error(`repo_graph：target 不存在：${r.abs}`)
+  // 项目闸（批 #245）：非项目目录不扇出也不建图 —— 交各动作入口自己回拒因文本（与门面同一份措辞）。
+  // `notProject` 旗给不过图谱库的 `outline` 用（评审轮次 1 🟡#4：F3 要求六动作都回可见拒因）。
+  if (r.reason === "no-manifest") return { root: r.abs, notProject: true }
   if (action === "overview") return { root: r.abs }
   return { fanout: true, candidates: r.candidates }
 }
@@ -244,10 +249,12 @@ function makeRepoGraphTool(docName) {
         }
         if (explicitTarget) {
           if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, "", args, mod, queryOutline)
+          if (dr.notProject) return notProjectText(dr.root, "outline")
           return queryOutline(dr.root, outlineArgs)
         }
         const d = resolveQueryRootFanout(targetAbs, action, mod)
         if (d.fanout) return runWorkspaceFanout(action, d.candidates, "", args, mod, queryOutline)
+        if (d.notProject) return notProjectText(d.root, "outline")
         return queryOutline(d.root, outlineArgs)
       }
 
@@ -283,6 +290,8 @@ function makeRepoGraphTool(docName) {
           effectiveRoot = d.root
         }
         const res = await mod.queryContextPack(effectiveRoot, q)
+        // 项目闸（批 #245）：门面回的是结构化拒，工具入口映射成与其余动作同一份措辞（不让空串出去）。
+        if (res?.notProject) return notProjectText(effectiveRoot, "context")
         // 落空兜底（需求 §3 ∥ 设计 §4）：单仓 missing ⇒ 原文案后附语义候选段；
         // ambiguous / 冷仓跳过不兜（前者该被精化重查，后者的降级说明已给 overview 出口）。
         if (!res?.ok && !res?.ambiguous && !res?.skippedCold) {

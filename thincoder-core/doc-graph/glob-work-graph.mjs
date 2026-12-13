@@ -222,8 +222,14 @@ export function capGlobWorkGraph(text, maxChars = GLOB_WORK_GRAPH_BUDGET) {
 }
 
 function buildRootGraph(root, absoluteHits, sync, sink = null, base = null) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: 2500 })
-  if (skippedCold || !db) return `[graph] Cold graph skipped: ${fileCount} files exceed 2500; match list unchanged. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.`
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: 2500 })
+  // 项目闸（批 #245）：**静默** —— 本档是被动通道，无开关、每次 glob 都跑，而非项目目录是常态不是故障。
+  // 清单本来就是完整交付物，图只是它的注记；欠一段讲座不如不给。拒因只给显式调用六动作。
+  // 同族先例：`read` 的图谱头对落 `unlayered` 的文档档就是静默不出头。
+  if (skippedCold || !db) {
+    if (notProject) return ""
+    return `[graph] Cold graph skipped: ${fileCount} files exceed 2500; match list unchanged. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.`
+  }
   try {
     const files = db.prepare("SELECT path, kind FROM files").all()
     const byPath = new Map(files.map((file) => [file.path, file]))

@@ -29,7 +29,7 @@ import { existsSync, readFileSync, renameSync, statSync } from "node:fs"
 
 import { getSessionId, loadManifest, saveManifest, slotDigest, slotPath, writeSessionFile, sessionEnd } from "./session-slots.mjs"
 import { loadSlotFile, isLegacyTransient } from "./session.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：走核日志单一通道 `logEvent`。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：走核日志单一通道 `logEvent`。
 import { logEvent } from "./log.mjs"
 // token 形态单源（格式校验 + 到期时刻）——本档的保存面合并规则复用同一判定。
 import { tokenExpiryMs } from "./token-ttl.mjs"

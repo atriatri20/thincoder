@@ -136,7 +136,7 @@ export function executeAsyncSpawn(parent, ctx, role, args, child, input, childOp
       }
       return parentOnToken(t)
     }
-    // docs/cli/design/TUI.md §6.8.2 R23 D-R23c1：嵌套 wrapper 标记随镜像层透传（wrapChildCallbacks 产物带
+    // R23 D-R23c1（机制正文未进设计档——判据在实现与测试）：嵌套 wrapper 标记随镜像层透传（wrapChildCallbacks 产物带
     // _relayPrefix——本层重包后丢失会让异步子代理（默认 async——depth-0）内嵌 spawn
     // 的生成侧补发射失效（emitNestedChildEvent 判据）——同步复制标记保语义）。
     trackOpts.onToken._relayPrefix = parentOnToken._relayPrefix ?? null

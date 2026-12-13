@@ -22,7 +22,7 @@ import { RECORD_DIR_SUFFIX } from "./session-store.mjs"
 // 本进程端名（创建端取值链缺省值）——静态环：本档 ↔ session-slots.mjs（经 session.mjs，同
 // 两档头注：函数体内运行时使用、求值期零顶层调用 ⇒ 环安全）。
 import { sessionEnd } from "./session-slots.mjs"
-import { logEvent } from "./log.mjs" // 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：guard 侧轮转同报 `via=guard`。
+import { logEvent } from "./log.mjs" // 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：guard 侧轮转同报 `via=guard`。
 
 /** 轮转时随迁记录存储（.bak 路径联动）——本会话活动绑定面跳过（防拔掉活动存储）。 */
 function moveSidecar(src, dst, agent) {

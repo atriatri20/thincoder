@@ -189,7 +189,7 @@ export function stripEventTokensForCapture(text) {
  * - onUsage 不带前缀、原值上行：状态行计整会话总流量（TUI.md §4），usage 是载荷不是文本。
  *   父有则包，父没有就留 null。
  * 父回调缺省时不包装（headless 嵌入）。
- * docs/cli/design/TUI.md §6.8.2 R23 D-R23c1：包装产物在 onToken 上留 `_relayPrefix` 标记——同步收尾段据此
+ * R23 D-R23c1（机制正文未进设计档——判据在实现与测试）：包装产物在 onToken 上留 `_relayPrefix` 标记——同步收尾段据此
  * 判定"ctx.callbacks 已是嵌套 wrapper"（本 spawn 处于更深一层——eng-coder 内
  * explore）→ emitNestedChildEvent 补发射内层完成事件（T-R23c.2b 断言源）。
  */
@@ -220,7 +220,7 @@ export function wrapChildCallbacks(relayPrefix, parentCallbacks = {}) {
 }
 
 /**
- * §6.8.2 R23 D-R23c1（生成侧补发射——评审 #1 🅰）：sync spawn 同步收尾时若父回调已是
+ * R23 D-R23c1（生成侧补发射——评审 #1 🅰；机制正文未进设计档——判据在实现与测试）：sync spawn 同步收尾时若父回调已是
  * 嵌套 wrapper（onToken 带 `_relayPrefix` 标记——即本 spawn 的父本身是子代理，如
  * eng-coder 内 explore 审计）→ 发内层 done/stopped 事件（带完整嵌套前缀——wrapper
  * 链自动补外层前缀）→ 主 TUI routeSubToken 路由到子块定格。非嵌套（depth-0 直连主

@@ -9,8 +9,9 @@
  *   thincoder completion <sh> Shell completion: bash / zsh / fish
  *   thincoder session gc    Session dir GC: --dry-run report / --confirm delete cold projects (SESSION.md §6.12)
  *   thincoder session index  Derived session index: --status report / --rebuild (SESSION.md §6.19)
- *   thincoder graph gc      repo_graph cache GC: --dry-run report / --confirm delete stale DBs + optional --vacuum
+ *   thincoder graph gc      repo_graph cache GC: --dry-run report / --confirm delete stale or over-budget DBs + optional --vacuum
  *   thincoder graph rebuild  Recompute the graph edge table from what is already stored (no re-read of sources)
+ *   thincoder graph golden   Run the graph regression set (relations + invariants + parser contracts; exit 1 on any failure)
  *   thincoder acp             Agent Client Protocol server (stdio, for Zed/JetBrains/Paseo)
  *   thincoder -v              Print version
  *   thincoder --help          Print help
@@ -148,12 +149,17 @@ Usage:
   thincoder ledger audit                           Read-only ledger dir audit (classify every db + suggestions)
   thincoder ledger list --json [--full] [--family] [--cwd <dir>]
                             Read-only ledger export as single-segment JSON (--full adds evidence; --family exports the discovered family)
-  thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--keep <key>] [--dir <path>]
-                            repo_graph cache GC: report/delete graph DBs idle past the threshold (default 30d) and
+  thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--max-db-mb <N>] [--max-total-mb <N>]
+                            [--keep <key>] [--dir <path>]
+                            repo_graph cache GC: report/delete graph DBs that are idle past the threshold (default 30d)
+                            or over the size budget (default 256MB per DB / 2048MB total; 0 disables a budget), and
                             optionally VACUUM the ones kept (VACUUM is a write and needs ~2x free disk)
   thincoder graph rebuild [--root <dir>]
                             Recompute the edge table from files/exports/raw_refs already in the graph DB
                             (does not re-read sources; --root defaults to the project root found from cwd)
+  thincoder graph golden [--root <dir>]
+                            Run the graph regression set (relation queries + broken-link invariants + parser
+                            contracts); prints one line per case and exits 1 if any case fails
   thincoder stats [--json]  Local token usage across saved sessions: per-model prompt / completion / cache
                             hit-miss / calls (aggregated into each session's manifest as usage is saved)
   thincoder upgrade         Update to the latest version from npm

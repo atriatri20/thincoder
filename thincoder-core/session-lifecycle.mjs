@@ -48,7 +48,7 @@ import { normalizeCheckpoint, normalizeSlotTurns } from "./agent/turn-projection
 import { historyPercent, restoreTokenSample, sampleRatio } from "./token-window.mjs"
 import { scheduleSessionGC } from "./session-gc.mjs"
 import { restoreEngTokens, tokenExpired } from "./token-ttl.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：`slot:new` 走核日志单一通道。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：`slot:new` 走核日志单一通道。
 import { logEvent } from "./log.mjs"
 import { clearPlanMode } from "./agent-tools/plan.mjs"
 import { bindRecordStore, unbindRecordStore, RECORD_WINDOW_MESSAGES } from "./session-store.mjs"

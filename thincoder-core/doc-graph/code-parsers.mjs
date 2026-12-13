@@ -9,6 +9,7 @@
  * 表外扩展名在扫档阶段静默丢弃，改表须同改需求档 F2 ∥ 验收 1 ∥ §3 真源行、设计档 §2 ∥ §6，
  * 以及模型可见面四处（`tool-docs/repo_graph*.md` ∥ `prompts/knowledge/tool-repo-graph*.md`）。
  */
+import { extractDocCites } from "./comment-parsers.mjs"
 
 const CODE_EXT_LANG = Object.freeze({
   ".mjs": "js", ".cjs": "js", ".js": "js", ".jsx": "js",
@@ -88,51 +89,9 @@ function extractJsImportSymbols(clause) {
   return [...new Set(out)]
 }
 
-// 设计档指路：源码头注 / 行注释里写出的 `docs/.../*.md` 路径，抽成本档 docCites 面（P0-2 落点）。
-const DOC_CITE_PATH_RE = /docs\/[A-Za-z0-9_.\-/]+\.md/g
-
-/** 从原始 `text`（未去注释）抽块注释与行注释里的 `docs/*.md` token。 */
-function extractJsDocCites(text) {
-  const src = String(text ?? "")
-  const out = []
-  const seen = new Set()
-  const push = (raw, line) => {
-    if (!raw) return
-    if (raw.includes("...")) return // 示意性路径（`docs/.../design/foo.md`）：盘上不存在，落了也是悬空
-    if (/^https?:\/\//i.test(raw)) return // 绝对 URL
-    // 大小写保留：`store` 的断链探针要拿它做 `existsSync`，小写化会在大小写敏感文件系统上
-    // 把「盘上存在、只是被挡在图外」的档误报成断链（`doc-path` 面同样保留原文）。
-    const norm = raw.replace(/^\.\//, "")
-    const key = `${norm.toLowerCase()}\0${line}` // 去重仍按忽略大小写的形
-    if (seen.has(key)) return
-    seen.add(key)
-    out.push({ raw: norm, line })
-  }
-  let m
-  // 块注释（含头注 `/** ... */`）：设计档指路的常见位置。
-  const blockRe = /\/\*\*?[\s\S]*?\*\//g
-  while ((m = blockRe.exec(src)) !== null) {
-    const blockStart = lineNumberAt(src, m.index)
-    const inner = m[0]
-    DOC_CITE_PATH_RE.lastIndex = 0
-    let lm
-    while ((lm = DOC_CITE_PATH_RE.exec(inner)) !== null) {
-      const before = inner.slice(0, lm.index)
-      const offsetLines = (before.match(/\n/g) ?? []).length
-      push(lm[0], blockStart + offsetLines)
-    }
-  }
-  // 行注释：`// ... docs/...md`（与块注释同形取全部 token —— 一行写两条指路时不得只取第一条，
-  // 否则第二条永远不会成为 `code-cites` 边，断链面也跟着看不到它）
-  const lineRe = /\/\/[^\n]*/g
-  while ((m = lineRe.exec(src)) !== null) {
-    const line = lineNumberAt(src, m.index)
-    DOC_CITE_PATH_RE.lastIndex = 0
-    let lm
-    while ((lm = DOC_CITE_PATH_RE.exec(m[0])) !== null) push(lm[0], line)
-  }
-  return out
-}
+// 注释里的文档指路抽取住 `doc-graph/comment-parsers.mjs`（2026-12-13 批 #238 搬出）：
+// 八支语言各写一遍会漂，且那一档越本档的设计时长度线（CODE-TIER §2.1 的 500）。
+// 本档只声明每支语言的注释面调用，判据单源在彼处。
 
 /** 解析 JS / TS (ESM / CJS / 动态 import)。 */
 export function parseJsTs(text) {
@@ -196,7 +155,7 @@ export function parseJsTs(text) {
   const cjsNamedRe = /\b(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=/g
   while ((m = cjsNamedRe.exec(clean)) !== null) exports.add(m[1])
 
-  return { imports, exports: [...exports], namespace: null, refs: [], docCites: extractJsDocCites(text) }
+  return { imports, exports: [...exports], namespace: null, refs: [], docCites: extractDocCites("js", text) }
 }
 
 /** 解析 Python。 */
@@ -229,7 +188,7 @@ export function parsePython(text) {
     const defM = /^(?:async\s+)?(?:def|class)\s+([A-Za-z_]\w*)/.exec(line)
     if (defM && !defM[1].startsWith("_")) exports.add(defM[1])
   }
-  return { imports, exports: [...exports], namespace: null, refs: [] }
+  return { imports, exports: [...exports], namespace: null, refs: [], docCites: extractDocCites("py", text) }
 }
 
 /** 解析 C# (.NET)。 */
@@ -263,7 +222,7 @@ export function parseCSharp(text) {
   while ((m = identRe.exec(clean)) !== null) {
     if (!exports.has(m[1])) refs.add(m[1])
   }
-  return { imports, exports: [...exports], namespace, refs: [...refs] }
+  return { imports, exports: [...exports], namespace, refs: [...refs], docCites: extractDocCites("cs", text) }
 }
 
 /** 解析 Go。 */
@@ -298,7 +257,7 @@ export function parseGo(text) {
   const expRe = /(?:^|\n)\s*(?:func\s+(?:\([^)]*\)\s*)?|type\s+|const\s+|var\s+)([A-Z][A-Za-z0-9_]*)\b/g
   while ((m = expRe.exec(clean)) !== null) exports.add(m[1])
 
-  return { imports, exports: [...exports], namespace, refs: [] }
+  return { imports, exports: [...exports], namespace, refs: [], docCites: extractDocCites("go", text) }
 }
 
 /** 解析 Rust。 */
@@ -322,7 +281,7 @@ export function parseRust(text) {
   const expRe = /\bpub(?:\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type|const|static|mod)\s+([A-Za-z_]\w*)/g
   while ((m = expRe.exec(clean)) !== null) exports.add(m[1])
 
-  return { imports, exports: [...exports], namespace: null, refs: [] }
+  return { imports, exports: [...exports], namespace: null, refs: [], docCites: extractDocCites("rs", text) }
 }
 
 /** 解析 SQL（MySQL / T-SQL / PostgreSQL 共性子集）。
@@ -400,7 +359,7 @@ export function parseSql(text) {
     seenBare.add(key)
     imports.push({ raw: name, symbols: [], detail, line: lineNumberAt(refClean, m.index) })
   }
-  return { imports, exports: [...exports], namespace, refs: [], tables: [...tables], views: [...views] }
+  return { imports, exports: [...exports], namespace, refs: [], tables: [...tables], views: [...views], docCites: extractDocCites("sql", text) }
 }
 
 /** 去 SQL 注释；字符串字面量原样保留。行号与原文一致（块注释内的换行保留）。 */
@@ -459,7 +418,7 @@ export function parseCCpp(text) {
     exports.add(name)
   }
 
-  return { imports, exports: [...exports], namespace: null, refs: [] }
+  return { imports, exports: [...exports], namespace: null, refs: [], docCites: extractDocCites("c", text) }
 }
 
 /**
@@ -508,7 +467,7 @@ export function parseJava(text) {
   const typeRe = /^(?:(?:public|protected|private|abstract|final|static|sealed|non-sealed|strictfp)[ \t]+)*(?:class|interface|enum|record|@[ \t]*interface)[ \t]+([A-Za-z_][\w]*)/gm
   while ((m = typeRe.exec(clean)) !== null) exports.add(m[1])
 
-  return { imports, exports: [...exports], namespace, refs: [] }
+  return { imports, exports: [...exports], namespace, refs: [], docCites: extractDocCites("java", text) }
 }
 
 /** 按语言分派解析源码文件。 */
@@ -529,76 +488,6 @@ export function parseCodeFile(lang, text) {
   }
 }
 
-const DOC_PATH_RE = /(?:^|[\s`("'\[\u300c\u300a（【：:])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|sql|c|h|cc|cpp|cxx|hpp|hxx|java|md))(?=$|[\s`)"'\]#§\u300d\u300b）】。，,；;:?])/gu
-const BACKTICK_RE = /`([^`\n]+)`/g
-const IDENT_CANDIDATE_RE = /^[A-Za-z_][A-Za-z0-9_]{2,60}$/
-/** 点分属性路径：`agent.planningNextMoves`（配置键 / 字段路径的常见写法）。 */
-const PROP_PATH_RE = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/
-const KNOWN_EXT_LOWER = new Set([...CODE_EXTENSIONS, ...DOC_EXTENSIONS].map((e) => e.toLowerCase()))
-
-/**
- * 反引号内的点分属性路径（`agent.planningNextMoves`）——`IDENT_CANDIDATE_RE` 只认单词字符，
- * 带点整段被挡在候选面之外，`repo_graph(context)` 因此查不到 `planningNextMoves` 这类字面量。
- * 末段是已知文件扩展名时**排除**：`planning-step.mjs` 是档 token，归 `doc-path` 面；
- * 重复收进候选会让查询面用候选命中覆盖既有 suffix 语义。
- */
-function isPropPathToken(raw) {
-  if (raw.length > 80 || !PROP_PATH_RE.test(raw)) return false
-  const last = raw.slice(raw.lastIndexOf(".") + 1)
-  return !KNOWN_EXT_LOWER.has(`.${last.toLowerCase()}`)
-}
-const MD_HEADING_RE = /^\s*(#{1,4})\s+(.+?)\s*#*\s*$/
-
-/**
- * 解析 Markdown 文档：
- * - pathRefs：文档中明确提到的源码/文档路径 token（含行号）
- * - symbolCandidates：反引号内合法标识符候选与点分属性路径候选（最终仅与仓内真实代码导出表求交集后才成边，零噪音；点分路径必然查不到导出表，故只作候选面、不入边）
- * - headings：H1–H4 章节标题（含层级与行号），供 `repo_graph(context)` 支持中文概念与多词主题检索
- */
-export function parseMarkdownDoc(text) {
-  const lines = String(text ?? "").split("\n")
-  const pathRefs = []
-  const symbolCandidates = []
-  const headings = []
-  const seenPath = new Set()
-  const seenSym = new Set()
-  let inFence = false
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (/^\s*(?:```|~~~)/.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-
-    const hm = MD_HEADING_RE.exec(line)
-    if (hm) {
-      const title = hm[2].replace(/`+/g, "").trim()
-      if (title) headings.push({ title, level: hm[1].length, line: i + 1 })
-    }
-
-    DOC_PATH_RE.lastIndex = 0
-    let m
-    while ((m = DOC_PATH_RE.exec(line)) !== null) {
-      const raw = m[1].replace(/^\.\//, "")
-      if (raw.startsWith("http:") || raw.startsWith("https:")) continue
-      const key = `${raw}\0${i + 1}`
-      if (!seenPath.has(key)) {
-        seenPath.add(key)
-        pathRefs.push({ raw, line: i + 1 })
-      }
-    }
-
-    BACKTICK_RE.lastIndex = 0
-    while ((m = BACKTICK_RE.exec(line)) !== null) {
-      const raw = m[1].trim()
-      // 两支候选：单词形标识符（既有）∥ 点分属性路径（配置键 / 字段路径）。
-      if (!IDENT_CANDIDATE_RE.test(raw) && !isPropPathToken(raw)) continue
-      if (seenSym.has(raw)) continue
-      seenSym.add(raw)
-      symbolCandidates.push({ symbol: raw, line: i + 1 })
-    }
-  }
-  return { pathRefs, symbolCandidates, headings }
-}
+// Markdown 文档面的抽取（路径 token ∥ 反引号候选 ∥ 章节标题）住 `doc-graph/md-parsers.mjs`：
+// 它不参与 `parseCodeFile` 的语言分派、也不与任何语言的支共用判据，同居在这一档只让本档越过程序结构档位线。
+// `CODE_EXTENSIONS` ∥ `DOC_EXTENSIONS` 仍留在这里 —— 它们是语言支持面的唯一真源，md-parsers 反向依赖本档。

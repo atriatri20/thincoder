@@ -148,19 +148,37 @@ export function buildDocDistribution(docFiles, layerTable = null) {
     .sort((a, b) => a.root.localeCompare(b.root))
 }
 
+/** 文档根明细的行数预算（compact ∥ 完整两档）。
+ *  为什么需要预算：无 `docRoot` 声明的仓走 `docLocation` 的「按上级目录归并」路，**每个含文档的目录
+ *  都成一个根** —— 实测一个 500 档级仓的分布段因此长到 925 行、占整份 `overview` 输出的 92%
+ *  （53250 字符里的 48979 字符），而工具面宣称 `overview` 是「一屏看全仓」。
+ *  预算只裁**根明细行**：根总数与文档总数照给，需求验收 9「分域计数之和等于对应权威文档总数」不受影响。
+ *  与域明细同一口径（P1-5 输出诚实性：截断必报数，绝不静默丢弃）。 */
+const DISTRIBUTION_ROOT_CAP = Object.freeze({ compact: 6, full: 24 })
+
 export function formatDocDistribution(distribution, { compact = false } = {}) {
   if (distribution.length === 0) return compact ? [] : ["文档层分布：", "  - （无权威文档）"]
   const domainCap = compact ? 3 : 8
-  const rows = distribution.map((root) => {
-    const shown = root.domains.slice(0, domainCap)
-    const rest = root.domains.length - shown.length
-    const domains = shown.map((d) => `${d.name} ${d.count}`).join(" / ")
+  const rootCap = compact ? DISTRIBUTION_ROOT_CAP.compact : DISTRIBUTION_ROOT_CAP.full
+  const shownRoots = distribution.slice(0, rootCap)
+  const restRoots = distribution.length - shownRoots.length
+  const rowOf = (root) => {
+    const shownDomains = root.domains.slice(0, domainCap)
+    const rest = root.domains.length - shownDomains.length
+    const domains = shownDomains.map((d) => `${d.name} ${d.count}`).join(" / ")
     const rootLabel = root.root === "." ? "根级文档" : `${root.root}/`
     return `  - ${rootLabel} ${root.total} 档 · ${domains}${rest > 0 ? ` / …（尚有 ${rest} 域）` : ""}`
-  })
+  }
+  const rows = shownRoots.map(rowOf)
+  if (restRoots > 0) {
+    // 尾行同时报「未列出」与「共几个」：只报前者读者不知道总量，只报后者读者不知道还剩多少。
+    rows.push(compact
+      ? `…（尚有 ${restRoots} 个文档根未列出，共 ${distribution.length} 个）`
+      : `  - …（尚有 ${restRoots} 个文档根未列出，共 ${distribution.length} 个；根明细受 ${rootCap} 行预算，文档总数不受影响）`)
+  }
   return compact
-    ? rows.map((row) => row.trimStart())
-    : ["文档层分布（全部已入图非过程文档）：", ...rows]
+    ? rows
+    : [`文档层分布（全部已入图非过程文档 · 共 ${distribution.length} 个文档根）：`, ...rows]
 }
 
 

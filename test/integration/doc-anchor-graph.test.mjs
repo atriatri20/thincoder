@@ -28,6 +28,16 @@ import { removeTempDirBestEffort } from "../teardown.mjs"
 
 const REPO = resolve(import.meta.dirname, "../..")
 
+/**
+ * 项目闸夹具（2026-12-13 批 #245）：夹具目录本身现在**必须**是项目根。
+ * 判据单源 = `doc-graph/roots.mjs` 的 `hasProjectMarker`（只认 `PROJECT-MANIFEST.json`）；闸本体在
+ * `store.mjs` 的 `syncGraph`（不在任何项目里 ⇒ `{ db: null, notProject: true }`，不建库也不答）。
+ * 造这份声明不是为了让测试过，而是需求 F3 已改成「项目根由 manifest 定」—— 夹具跟着契约走。
+ */
+function declareProject(root) {
+  writeFileSync(join(root, "PROJECT-MANIFEST.json"), JSON.stringify({ version: 1 }, null, 2))
+}
+
 const graphDir = mkdtempSync(join(tmpdir(), "dag-v2-graph-"))
 const { _setGraphDirForTest, _resetGraphDirForTest } = await import("../../thincoder-core/doc-graph/store.mjs")
 _setGraphDirForTest(graphDir)
@@ -68,6 +78,7 @@ test("CLI 43-2 正常 · impact 反向追溯与 overview 骨架", async () => {
 test("CLI 43-3 边界 · 目标档移走后无需手工 scan：下次 refs 自动增量更新并标断链", async () => {
   const root = mkdtempSync(join(tmpdir(), "dag-v2-fx-"))
   tempRoots.push(root)
+  declareProject(root)
   mkdirSync(join(root, "docs/design"), { recursive: true })
   writeFileSync(join(root, "docs/design/CITE.md"), "# CITE\n\n参见 `docs/design/GONE.md`。\n")
   writeFileSync(join(root, "docs/design/GONE.md"), "# GONE\n\n正文。\n")
@@ -88,6 +99,7 @@ test("CLI 43-3 边界 · 目标档移走后无需手工 scan：下次 refs 自�
 test("CLI 43-4 边界 · 自引用不入边、新增依赖无需手工 scan 自动可见", async () => {
   const root = mkdtempSync(join(tmpdir(), "dag-v2-fresh-"))
   tempRoots.push(root)
+  declareProject(root)
   mkdirSync(join(root, "src"), { recursive: true })
   const aPath = join(root, "src/a.mjs")
   const bPath = join(root, "src/b.mjs")
@@ -162,6 +174,7 @@ test("CLI 43-6 边界 · W8 契约②：doc-graph.mjs 的静态 import 闭包不
   // 先见红 ②：两种静态写法（具名 from / 纯副作用）的边与命中都得看得见 —— 否则守不住将来。
   const probeRoot = mkdtempSync(join(tmpdir(), "dag-v2-closure-"))
   tempRoots.push(probeRoot)
+  declareProject(probeRoot)
   const entryPath = join(probeRoot, "entry.mjs")
   const sidePath = join(probeRoot, "side.mjs")
   writeFileSync(entryPath, "import './side.mjs'\nexport const x = 1\n")
@@ -177,6 +190,7 @@ test("CLI 43-7 边界 · 解析器签名用内容哈希：同尺寸同 mtime 改
   const { hashSourceFiles } = await import("../../thincoder-core/doc-graph/store.mjs")
   const dir = mkdtempSync(join(tmpdir(), "dag-v2-sig-"))
   tempRoots.push(dir)
+  declareProject(dir)
   const aPath = join(dir, "a.mjs")
   const bPath = join(dir, "b.mjs")
   const names = ["a.mjs", "b.mjs"]
@@ -201,4 +215,52 @@ test("CLI 43-7 边界 · 解析器签名用内容哈希：同尺寸同 mtime 改
 
   const withAbsent = hashSourceFiles(dir, [...names, "absent.mjs"])
   assert.notEqual(withAbsent, first, "档名缺席也要进摘要（否则删/增判据档时复用旧图）")
+})
+
+test("CLI 43-8 边界 · 项目闸：不在任何项目里的目录不建图，且给出可见拒因（2026-12-13 批 #245）", async () => {
+  // 判据单源 = `roots.mjs` 的 `hasProjectMarker`（只认 `PROJECT-MANIFEST.json`）；闸本体 = `store.mjs` 的
+  // `syncGraph`。本例锁的是**行为**：无声明 ⇒ 不落库文件、六动作给拒因而非空串。
+  const bare = mkdtempSync(join(tmpdir(), "dag-v2-bare-"))
+  tempRoots.push(bare)
+  mkdirSync(join(bare, "src"), { recursive: true })
+  writeFileSync(join(bare, "src/a.mjs"), "export const alpha = 1\n")
+
+  // ① 只有 `.git` 也不够（旧判据认它，新判据不认）——`.git` 答的是「这是个 git 仓」，不是「这是个被声明的项目」。
+  mkdirSync(join(bare, ".git"), { recursive: true })
+  const { syncGraph, graphDbPath } = await import("../../thincoder-core/doc-graph/store.mjs")
+  const { resolveQueryRoot } = await import("../../thincoder-core/doc-graph/roots.mjs")
+
+  assert.equal(resolveQueryRoot(bare).ok, false, "无 manifest 的目录不得被判为项目根")
+  assert.equal(resolveQueryRoot(bare).reason, "no-manifest", `拒因须点名是没 manifest，实得 ${JSON.stringify(resolveQueryRoot(bare))}`)
+
+  const synced = syncGraph(bare)
+  assert.equal(synced.db, null, "项目闸命中时不得开库")
+  assert.equal(synced.notProject, true, "闸命中的形态是 notProject，与冷仓跳过的 skippedCold 分开")
+  assert.equal(existsSync(graphDbPath(bare)), false, "闸命中时不得在图库目录留下库文件")
+
+  // ② 六动作给可见拒因 —— 空串会被读成「图谱里没有东西」，而事实是「这里根本没建图」。
+  const fx = { agent: { cwd: bare } }
+  const refs = await repoGraphTool.execute({ action: "refs", target: bare, query: "src/a.mjs" }, fx)
+  assert.ok(refs.includes("PROJECT-MANIFEST.json"), `refs 须点名项目闸与声明入口：${refs.slice(0, 400)}`)
+  const overview = await repoGraphTool.execute({ action: "overview", target: bare }, fx)
+  assert.ok(overview.includes("PROJECT-MANIFEST.json"), `overview 须点名项目闸：${overview.slice(0, 400)}`)
+  const symbol = await repoGraphTool.execute({ action: "symbol", target: bare, query: "alpha" }, fx)
+  assert.ok(symbol.includes("PROJECT-MANIFEST.json"), `symbol 须点名项目闸：${symbol.slice(0, 400)}`)
+  // F3 写的是**六动作**都回可见拒因 —— 上面三支之外，`context` ∥ `impact` ∥ `outline` 同样要锁。
+  // `outline` 尤其要锁：它不过图谱库（`queryOutline` 零 sqlite），闸走的是 `resolveQueryRootFanout`
+  // 的 `notProject` 旗这一条独立路径（评审轮次 1 🟡#4 修的那支），与其余五支的机制不同。
+  const contextOut = await repoGraphTool.execute({ action: "context", target: bare, query: "src/a.mjs" }, fx)
+  assert.ok(contextOut.includes("PROJECT-MANIFEST.json"), `context 须点名项目闸：${String(contextOut).slice(0, 400)}`)
+  const impactOut = await repoGraphTool.execute({ action: "impact", target: bare, query: "src/a.mjs" }, fx)
+  assert.ok(impactOut.includes("PROJECT-MANIFEST.json"), `impact 须点名项目闸：${impactOut.slice(0, 400)}`)
+  const outlineOut = await repoGraphTool.execute({ action: "outline", target: bare }, fx)
+  assert.ok(outlineOut.includes("PROJECT-MANIFEST.json"), `outline 须点名项目闸（六动作里唯一不过库的一支）：${String(outlineOut).slice(0, 400)}`)
+
+  // ③ 正对照：同一个目录声明成项目之后，同一批调用必须真的建图。
+  // 没这一条，①② 的绿可能只证明「闸恒拒」——那与「闸按声明放行」在输出上不可区分。
+  declareProject(bare)
+  assert.equal(resolveQueryRoot(bare).ok, true, "声明之后它就是项目根")
+  const after = await repoGraphTool.execute({ action: "symbol", target: bare, query: "alpha" }, fx)
+  assert.ok(!after.includes("PROJECT-MANIFEST.json"), `声明后须正常作答：${after.slice(0, 400)}`)
+  assert.ok(after.includes("alpha"), `声明后须查到那个符号：${after.slice(0, 400)}`)
 })

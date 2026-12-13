@@ -14,6 +14,8 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 
+import { rootReasonText } from "./roots.mjs"
+
 const USAGE = "Usage: thincoder graph rebuild [--root <dir>]"
 
 /**
@@ -46,7 +48,7 @@ export async function runGraphRebuild(args = []) {
       const mod = await import("../doc-graph.mjs")
       const r = mod.resolveQueryRoot(process.cwd())
       if (!r.ok) {
-        console.error(`[graph rebuild] 判不出项目根（${r.reason === "missing" ? "cwd 不存在" : "多项目父工作区"}）—— 传 --root <dir> 指名\n${USAGE}`)
+        console.error(`[graph rebuild] 判不出项目根（${rootReasonText(r)}）—— 传 --root <dir> 指名\n${USAGE}`)
         return 1
       }
       target = r.root

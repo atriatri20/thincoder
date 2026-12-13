@@ -112,7 +112,7 @@ export async function generateTitle(userContent, provider) {
         // Disable thinking so reasoning_content doesn't consume the whole output budget and
         // leave content empty (IK9UZ8). Providers that don't accept the field ignore it
         // (OpenAI-compatible convention). A 40-char title wants ~60–80 tokens, so 100 is
-        // ~2.5x headroom (design decision — docs/core/design/SESSION.md §6.7).
+        // ~2.5x headroom (design decision — not carried in any design doc; this comment is the record).
         // #363③：形自核单源（`thinkOffShape`——type 族 = `{type:"disabled"}`；无有效 off 路径
         // 族不发——见上方 offShape 取形）。
         ...(offShape !== null ? { thinking: offShape } : {}),

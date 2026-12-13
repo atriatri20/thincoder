@@ -306,7 +306,7 @@ async function runConsultChild(ctx, session, id, m, problem, ctrl) {
     // 发后即返）⇒ 父在飞可答——撞帽检查点的上行 ask 与 notify_parent 同源通道。
     child._upstream = { parent: agent, label, sync: false }
 
-    // Activity relay via the unified spawn-child pipeline (docs/cli/design/TUI.md §6.8 D3): `consult#<subId>/`
+    // Activity relay via the unified spawn-child pipeline (docs/cli/design/TUI.md §4): `consult#<subId>/`
     // prefix (same channel subagent uses — parallel consultants stay independent) +
     // onToolOutput passthrough so the consultant's tool output lands in its TUI block.
     relayPrefix = makeRelay(agent, "consult", ctx.callbacks?.onToken, provider.model ?? "")

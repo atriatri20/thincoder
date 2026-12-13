@@ -6,6 +6,24 @@
  * 「还有 N 条没列」，绝不静默丢弃（P1-5 输出诚实性）。这条口径集中在这里，改一次到处生效。
  */
 
+/**
+ * 项目闸的拒因文本（2026-12-13 用户裁定，批 #245）：不在任何 `PROJECT-MANIFEST.json` 项目里 ⇒ 不建图、也不答。
+ *
+ * **只服务显式调用**（六动作）。被动通道（grep ∥ glob ∥ ls ∥ 检索归属段 ∥ `read` 图谱头）对同一情形**静默**：
+ * 那条面无开关、每次搜索都跑，而「非项目目录」在每个临时目录与草稿目录上都是常态 —— 在那里讲一段「去声明它」
+ * 等于把讲座塞进最普通的操作，还会改动那些目录的输出形。同族先例 = `read` 的图谱头对落 `unlayered` 的文档档。
+ *
+ * 六动作各带动作名，让读者知道是哪一面拒的。两条出路都写进去：只说「不支持」等于没答。
+ * @param {string} root 被判为非项目的目录
+ * @param {string} action 动作名
+ */
+export function notProjectText(root, action = "") {
+  const head = action
+    ? `repo_graph(${action})：${root} 不在任何项目里 —— 祖先链与直接子目录都没有 \`PROJECT-MANIFEST.json\`，图谱不为它建图。`
+    : `${root} 不在任何项目里 —— 祖先链与直接子目录都没有 \`PROJECT-MANIFEST.json\`，图谱不为它建图。`
+  return `${head}两条出路：① 在该目录跑 manifest(action="init") 声明它是个项目；② 把 \`target\` 指到已有声明的那个项目根。`
+}
+
 /** P0-1 符号级边：输出优先用 `symbol` 列，非符号边退回 `detail`（`doc-cites` 的原文路径等）。 */
 export function edgeLabel(e) {
   const label = String(e?.symbol ?? "").trim() || String(e?.detail ?? "").trim()

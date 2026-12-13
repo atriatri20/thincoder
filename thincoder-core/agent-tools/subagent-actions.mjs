@@ -190,7 +190,7 @@ export async function executeEscalateAction(args, ctx) {
       // §2.5 #78 并入：escalate 子代理输出流式（VSC subagent-escalate 同款豁免）。
       streamOutput: true,
     }
-    // Continue 经 runWithContinue（docs/cli/design/TUI.md §6.8 D3，主会话同等 y/n 面板）：resume:true 不重注入
+    // Continue 经 runWithContinue（docs/cli/design/TUI.md §3，主会话同等 y/n 面板）：resume:true 不重注入
     // task 文本（setup 跳 input）且保留 child history + mutation 记账，刷新 turn 预算；
     // 无权限 handler（headless）或拒绝 → 部分工作返回；continue 次数无限（每轮可拒）。
     // 残环批（2026-09-16）：飞刀询问名同规包装（`escalate#<id>/<tool>`——端侧键形解析的
@@ -229,7 +229,7 @@ export async function executeEscalateAction(args, ctx) {
     discardSshSessions(child)
     if (escErr) logEvent("child:error", { role: "escalate", id: escId, ms: Date.now() - escT0, err: errText(escErr.err, 200) })
     else logEvent("child:done", { role: "escalate", id: escId, ms: Date.now() - escT0, kind: String(report).includes(TURN_CAP_MARK) ? "partial" : "ok" })
-    // docs/cli/design/TUI.md §6.8（round1 #2）：escalate 与 spawn 同享 ctx._subagentKey——同步完成精确冻
+    // docs/cli/design/TUI.md §2（round1 #2）：escalate 与 spawn 同享 ctx._subagentKey——同步完成精确冻
     // （relayPrefix 去尾 = `escalate#N`）。仅成功路径（escErr = 运行中途失败——不设
     // key——TUI 回落 escalate 角色启发式：escalate 串行 + 角色限定，天然精确——legacy
     // 行为不变——错误路径不触发冻结 round1 #1）。

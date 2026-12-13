@@ -18,7 +18,13 @@ import { resolveShellIdentity } from "../shell-identity.mjs";
 /** Maximum buffer size per stream (stdout / stderr) before truncation */
 const MAX_STREAM_BUF = 2_000_000
 
-/** Keep only output lines matching a regex (bash filter, case-insensitive). */
+/**
+ * Keep only output lines matching a regex (bash filter, case-insensitive).
+ *
+ * 入参只收**输出面**（`runBash` 的 `body`）—— 终止状态面永不传进来。它不是“可能也会被滤掉的一行”，
+ * 而是失败判据族的输入（`render-core/lib.mjs` 的 `toolFailureStatus` 逐行扫状态位）：滤掉它等于把
+ * 「命令失败」读成「命令成功」。零命中时返回的占位行仍只是 body，状态面由调用方原样拼回。
+ */
 function applyLineFilter(output, filter) {
   let re
   try { re = new RegExp(filter, "i") } catch (e) { return `Error: filter regex invalid: ${e.message}` }
@@ -139,12 +145,6 @@ async function gitGuardSnapshot(command, cwd) {
 }
 
 /**
- * Run a bash command: spawn, stream stdout/stderr with buffering and decoding,
- * enforce timeout and signal abort, return formatted result.
- *
- * Returns a promise that resolves to the formatted output string (stdout + stderr + status + truncation note).
- */
-/**
  * Windows UTF-8 命令行包装单源（同步 `bash.mjs` 与后台 `bash-async.mjs` 共用）：
  * - `cmd` 族：前缀 `chcp 65001 >nul &&` 切 UTF-8 代码页；
  * - `powershell` 族（Windows PowerShell 5.1 / pwsh）：前缀设置无 BOM UTF-8 控制台与管道编码，
@@ -161,6 +161,21 @@ export function wrapShellCommandForUtf8(command, shell = null, platform = proces
   return command
 }
 
+/**
+ * Run a bash command: spawn, stream stdout/stderr with buffering and decoding,
+ * enforce timeout and signal abort.
+ *
+ * Resolves `{ body, status }` —— **两面分开返回**：
+ * - `body`   = 可过滤的输出面（`[stdout]:` ∥ `[stderr]:` 两段，含 spawn 失败行的诊断头）；
+ * - `status` = 终止状态面（状态位 ∥ 截断注 ∥ 后台警告），调用方**原样拼回、不进过滤器**。
+ *
+ * 分两面的唯一理由：状态位是失败判据的输入（同 `tools/execute.mjs` 那条 `ok && args.filter` 的口径），
+ * 滤掉它就是把失败的门变成成功。同族先例里 `execute` 选的是「失败径整段不过滤」，本处多走一步：
+ * 失败径也过滤（大输出下仍然有用），但状态照留。两处口径因此同源：**过滤缩窄输出，不缩窄结论**。
+ *
+ * 形保真：三段（`Command failed:` ∥ `[stdout]:` ∥ 状态位）的拼接次序与改前逐字一致；差别只在
+ * 截断现在只作用在 body 上，所以状态位再也不可能被截断吃掉（改前它会被一起截）。
+ */
 function runBash(command, cwd, { timeout, signal, onOutput, shell }) {
   return new Promise((resolve) => {
     const effectiveCommand = wrapShellCommandForUtf8(command, shell)
@@ -229,12 +244,13 @@ function runBash(command, cwd, { timeout, signal, onOutput, shell }) {
       // spawn 失败形态（2026-09-18 工具失败判据同族残项批）：进程未启动 ⇒ 无退出码（不伪造），
       // 尾附独占状态位 `(spawn failed)`（判据族第三成员——`webview/lib.js toolFailureStatus`）；
       // 诊断行 `Command failed: <errno>` 与 `[stdout]:` 段原样保留（诊断面不入判据）。
-      const parts = [
-        `Command failed: ${error.message}`,
-        `[stdout]:\n${outBuf || "(empty)"}`,
-        "(spawn failed)",
-      ]
-      finish(truncate(parts.join("\n\n")))
+      finish({
+        body: truncate([
+          `Command failed: ${error.message}`,
+          `[stdout]:\n${outBuf || "(empty)"}`,
+        ].join("\n\n")),
+        status: "(spawn failed)",
+      })
     })
 
     // Shell exited. Normally 'close' follows within milliseconds — but a BACKGROUND
@@ -250,9 +266,13 @@ function runBash(command, cwd, { timeout, signal, onOutput, shell }) {
         const status = exitSignal ? `killed: ${exitSignal}` : `exit code ${code}`
         const parts = [`[stdout]:\n${(outBuf + outFlush).trim() || "(empty)"}`]
         if ((errBuf + errFlush).trim()) parts.push(`[stderr]:\n${(errBuf + errFlush).trim()}`)
-        parts.push(`(${status})`)
-        parts.push("[background] the shell exited but a child process still holds the output pipe — output may be incomplete; the process may still be running")
-        finish(truncate(parts.join("\n\n") + truncatedNote))
+        // 状态面三件：状态位 ∥ 后台警告 ∥ 截断注。三件都**不进过滤器** —— 滤掉任一件都在宣称
+        // 「输出比你看到的完整」，那比少几行内容更坏。截断注自带前导 `\n`（单换行）—— 直接拼，
+        // 不走 `join("\n\n")`，多出的空行会把这一面的形状推离改前的逐字形态。
+        finish({
+          body: truncate(parts.join("\n\n")),
+          status: `(${status})\n\n[background] the shell exited but a child process still holds the output pipe — output may be incomplete; the process may still be running${truncatedNote}`,
+        })
       }, 1500)
     })
 
@@ -272,8 +292,7 @@ function runBash(command, cwd, { timeout, signal, onOutput, shell }) {
 
       const parts = [`[stdout]:\n${outBuf.trim() || "(empty)"}`]
       if (errBuf.trim()) parts.push(`[stderr]:\n${errBuf.trim()}`)
-      parts.push(`(${status})`)
-      finish(truncate(parts.join("\n\n") + truncatedNote))
+      finish({ body: truncate(parts.join("\n\n")), status: `(${status})${truncatedNote}` })
     })
   })
 }
@@ -333,17 +352,20 @@ export const bashTool = {
       const body = `${hint ? `${hint}\n` : ""}${launched.ack}${filterNote}`
       return guard ? `${guard.notice}\n\n${body}` : body
     }
-    const result = await runBash(args.command, ctx.cwd, {
+    const { body, status } = await runBash(args.command, ctx.cwd, {
       timeout: args.timeout ?? BASH_TIMEOUT_MS,
       signal: ctx.signal,
       onOutput: ctx.onOutput,
       shell: ctx.agent?.config?.shell ?? null,
     })
-    const filtered = args.filter ? applyLineFilter(result, args.filter) : result
-    // §6.28：顺序写死 = **过滤 → 打标 → 汇总 → 外包装**（filter 才照旧匹配原始行，前缀不吃
-    // 过滤命中；`guard.notice` ∥ `hint` 包在标之外）。解析基准 = 子进程 cwd（同步径 = `ctx.cwd`）。
-    const marked = markProcessDocLines(filtered, ctx.cwd)
-    const body = guard ? `${guard.notice}\n\n${marked}` : marked
-    return hint ? `${hint}\n${body}` : body
+    // 过滤只作用于输出面；状态面**在打标之前**原样拼回，所以它既不进过滤器、也不打自己的标，
+    // 且汇总行仍落在最末行（见 `runBash` 头注）。次序仍是 **过滤 → 打标 → 汇总 → 外包装**，
+    // filter 照旧匹配原始行、前缀不吃过滤命中；`guard.notice` ∥ `hint` 包在标之外。
+    // 解析基准 = 子进程 cwd（同步径 = `ctx.cwd`）。
+    const filtered = args.filter ? applyLineFilter(body, args.filter) : body
+    const whole = status ? `${filtered}\n\n${status}` : filtered
+    const marked = markProcessDocLines(whole, ctx.cwd)
+    const wrapped = guard ? `${guard.notice}\n\n${marked}` : marked
+    return hint ? `${hint}\n${wrapped}` : wrapped
   },
 }

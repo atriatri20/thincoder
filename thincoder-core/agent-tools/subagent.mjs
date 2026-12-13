@@ -344,14 +344,14 @@ export const subagentTool = {
       const cls = classifySyncAbort(ctx.signal, baseSignal, ctrl.signal, e)
       if (cls === "base") {
         // ① 整回合停（现状逐字保留——挂起场景 base 命中而 ctx.signal 未 abort——R2）：
-        // docs/cli/design/TUI.md §6.8.2 R23：外层 abort 传播的中断——内层开块随之外层冻结前先收尾定格
+        // docs/cli/design/TUI.md §2 R23：外层 abort 传播的中断——内层开块随之外层冻结前先收尾定格
         // （D-R23c1 stopped——T-R23c.2a 生成侧路径；TUI 冻结兜底仍在 freezeSubTaskLines）
         emitNestedChildEvent(ctx, relayPrefix, "stopped")
         throw e // 用户停——不落错误事件
       }
       if (cls === "error") {
         // ③ 其他错误（现状逐字保留——:249-253）：
-        // §6.8.2 R23 error-run 映射（实现批补一行）：run 错误（非 abort）→ 同样发 stopped
+        // §2 R23 error-run 映射（实现批补一行）：run 错误（非 abort）→ 同样发 stopped
         // ——内层子块定格不悬空（T-R23a.3——工具错/运行错误路径）。
         emitNestedChildEvent(ctx, relayPrefix, "stopped")
         logEvent("child:error", { role, id: child._logId, ms: Date.now() - blockT0, err: errText(deathLine(e, ctrl?.signal), 200) })
@@ -366,7 +366,7 @@ export const subagentTool = {
       // 块冻结标 stopped（R6——非 done）：⏹ 定向中止的 TUI 顶层块立即定格 stopped
       // （async settle cancelled 分支同款直发——async-settle.mjs settleAsyncEntry）；
       // 嵌套（eng-coder 内 explore 审计）经 emitNestedChildEvent 定格子块——stopped
-      // 幂等无害（重复/迟到 done 由 docs/cli/design/TUI.md §6.8.2 F2 done 子块定格丢弃兜底）。
+      // 幂等无害（重复/迟到 done 由 docs/cli/design/TUI.md §2 F2 done 子块定格丢弃兜底）。
       ctx.callbacks?.onToken?.(`${relayPrefix}⟦ev⟧stopped\x1e0\x1e0\x1estopped\x1e`)
       emitNestedChildEvent(ctx, relayPrefix, "stopped")
     } finally {
@@ -377,7 +377,7 @@ export const subagentTool = {
       // 阻塞路没有撞帽挂起（`registerTurnCapCheckpoint` 对 sync 族直接返 false）——不用判暂停。
       discardSshSessions(child)
     }
-    // §6.8.2 R23 D-R23c1（评审 #1 🅰——生成侧补发射）：sync spawn 同步收尾——若本 spawn
+    // §2 R23 D-R23c1（评审 #1 🅰——生成侧补发射）：sync spawn 同步收尾——若本 spawn
     // 处于嵌套上下文（ctx.callbacks 已是嵌套 wrapper——eng-coder 内 explore 审计）→
     // 发内层 ⟦ev⟧done（完整嵌套前缀——wrapper 链自动补外层）→ 主 TUI 路由子块定格
     // （T-R23c.1）。非嵌套（depth-0）零变化——冻结仍由 dispatch subKey 精确冻承接。
@@ -385,7 +385,7 @@ export const subagentTool = {
     // 冻结管线复用——迟到 done 对已定格 stopped 块被丢弃——幂等无害）。
     emitNestedChildEvent(ctx, relayPrefix, "done")
     logEvent("child:done", { role, id: child._logId, ms: Date.now() - blockT0, kind: String(pipelineReport).includes(TURN_CAP_MARK) || String(pipelineReport).includes(STOPPED_MARK) ? "partial" : "ok" })
-    // docs/cli/design/TUI.md §6.8 sync spawn 完成精确冻结（方案 e）：execute 返回前 ctx 留子代理 key
+    // docs/cli/design/TUI.md §2 sync spawn 完成精确冻结（方案 e）：execute 返回前 ctx 留子代理 key
     // （relayPrefix 去尾 = `role#N`）——dispatch runOne 读它作 onToolResult 第 4 参 →
     // TUI finishSubTaskKey 按 key 精确冻（async eng-coder 先启动时不再误冻其块——
     // T-F2）。仅成功/折叠路径设置：async 分支不设（round2 #2——ack 带 status:running 由

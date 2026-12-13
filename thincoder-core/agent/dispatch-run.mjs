@@ -182,7 +182,7 @@ export async function runPreparedItem(item, agent, depth, signal, callbacks) {
       error: (...a) => capturedPush("[err] " + a.map(String).join(" ")),
     }
     let rawResult
-    // ctx 对象提升为变量（docs/cli/design/TUI.md §6.8）：subagent 阻塞 execute 返回前在 ctx 上留
+    // ctx 对象提升为变量（docs/cli/design/TUI.md §2）：subagent 阻塞 execute 返回前在 ctx 上留
     // _subagentKey（relayPrefix 去尾）——runOne 在 execute 返回后读它作 onToolResult
     // 第 4 参（普通工具/错误路径无此字段——undefined 兼容既有签名）。每次工具调用
     // 独立 ctx——并行同名工具（批并行 runOne）各自带自己的 key，互不串扰。
