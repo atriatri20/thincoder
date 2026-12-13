@@ -159,7 +159,7 @@ export async function runPlanningStep(agent, {
   const driftWarnDue = turn >= PLAN_DRIFT_WARN_TURN && (lastDrift < 0 || turn - lastDrift >= PLAN_DRIFT_WARN_STRIDE)
   if (driftWarnDue) state.lastDriftWarnTurn = turn
   const promptMsg = buildPlanningPromptMessage({
-    trigger, searched: state.searched, preferredSearch, canAskUser, canSyncTask, pendingTimerCount,
+    trigger, searched: state.searched, turnsSinceSearch: state.turnsSinceSearch ?? 0, preferredSearch, canAskUser, canSyncTask, pendingTimerCount,
     goal, turn, tasks: agent?.tasks ?? [], turnsSinceTaskUpdate: agent?._turnsSinceTaskUpdate ?? 0,
     advisorReviewTypes, asyncDeliveredRoles, autoTurn: Boolean(cfg?.autoTurn), timerTurn: Boolean(cfg?.timerTurn),
     bashCodeReadCount: state.bashCodeReadCount ?? 0,

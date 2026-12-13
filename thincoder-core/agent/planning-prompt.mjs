@@ -30,6 +30,13 @@ export const PLAN_FAIL_NOTIFY_MAX_CHARS = 300
 export const PLAN_DRIFT_WARN_TURN = 8
 export const PLAN_DRIFT_WARN_STRIDE = 12
 
+/**
+ * searchHint 衰减重武装阈值（2026-12-12 批 #227 第二轮，用户裁定：搜索密度上升优先于防打扰）。
+ * 此前任一联网搜索调用后「联网查一手」提示行在本 run 永久消失；现在搜索之后距上次搜索
+ * 又过了该轮数的工具轮，该行重新出现 —— 长 run 里新的外部问题照样获得搜索推动。
+ */
+export const PLAN_SEARCH_HINT_REARM_TURNS = 6
+
 /** 将用户本回合原始诉求压成单行主任务锚点（用于长回合中后段与异步消化轮防偏航）。 */
 export function summarizeGoalForAnchor(input, maxChars = 160) {
   const clean = typeof input === "string" ? input.replace(/\s+/g, " ").trim() : ""
@@ -74,7 +81,7 @@ const TRIGGER_REASONS = Object.freeze({
   timerWake: "定时唤醒：先对照用户主目标核对最新状态与是否达到决策条件；任务仍在进行且无其他独立可并行动作时，继续按等待态收尾，让定时器唤醒。",
   advisor: "刚收到 advisor 评审结论：动手前先把每条高优先级发现映射到具体 `file:line` / 权威文档 / 实跑命令逐条核实，区分真实缺陷、误判与越界，不照单全收也不盲从返工。",
   engDesigner: "刚收到设计席（eng-designer）交付：实现前先审视设计有无过度设计（多余抽象层、新档、门禁、开关），能削薄的先减再落地。",
-  milestone: "刚收回子代理/后台任务/分叉调研结果：对照主目标与实盘核验关键结论后再定下一步。",
+  milestone: "刚收回子代理/后台任务/分叉调研结果：对照主目标与实盘核验关键结论后再定下一步；报告中对外部软件行为、版本、限额、报错码的断言，采信前用一手来源核验一次。",
   error: "同一方向已连续失败：先从报错原文判断是前提、状态还是用法问题，需要时用 `repo_graph` 的 `context` 动作核对文档约束，或上网查该报错的一手文档与已知 bug，再换路径。",
   probe: "已连续多轮跑探针仍未定根因：跳出命令链，用 `repo_graph` 的 `context` 动作核对项目约定、上网查已知 issue，并设计能区分竞争假设的对照实验。",
   compaction: "上下文刚压缩：重新对齐用户原始目标、已证伪的死路与尚未核查的文档，再定下一步。",
@@ -107,7 +114,7 @@ export function buildPlanningPromptMessage({
   advisorReviewTypes = [], asyncDeliveredRoles = [], autoTurn = false, timerTurn = false,
   bashCodeReadCount = 0, keyholeReadCount = 0,
   hasReadDocs = false, hasReadCode = false, hasMutatedFiles = false, mutatedCodeFiles = false, usedSsh = false,
-  graphMissing = null, checklist, shortCadence = false, driftWarnDue = null,
+  graphMissing = null, checklist, shortCadence = false, driftWarnDue = null, turnsSinceSearch = 0,
 }) {
   const reason = (trigger === "interval" && shortCadence)
     ? "先对照主任务检查自己是在推进核心交付还是被支线细节吸引走；只看自上次规划之后这 1–2 轮刚返回的新结果；非阻塞旁枝只记备忘，不偏离主目标。"
@@ -131,8 +138,10 @@ export function buildPlanningPromptMessage({
     ? `\n异步消化来源：刚收到后台任务结果（${asyncDeliveredRoles.join(" / ")}）——先核对其中与主目标直接相关的关键发现、报错或未闭环项，再定下一步动作。`
     : ""
   const taskHint = buildPlanningTaskHint(tasks, turnsSinceTaskUpdate, { trigger, canSyncTask })
-  const searchHint = !searched && preferredSearch
-    ? `\n联网查一手：外部系统/框架/引擎异常或排障，或对用法/行为/配置没把握、准备断言其行为时，下一步直接查一手来源并给出带组件名/版本/症状的具体查询词。`
+  // C 衰减重武装（2026-12-12 用户裁定）：搜过之后距上次搜索又过了 PLAN_SEARCH_HINT_REARM_TURNS 个
+  // 工具轮即再现 —— 长 run 里新的外部问题照样获得搜索推动，不再是「一搜整程静默」。
+  const searchHint = preferredSearch && (!searched || turnsSinceSearch >= PLAN_SEARCH_HINT_REARM_TURNS)
+    ? `\n联网查一手：训练记忆经常过时 —— 外部软件/框架/引擎的行为、版本、限额、默认值、报错码与排障，断言前先用一手来源核实，并给出带组件名/版本/症状的具体查询词。`
     : ""
   const askHint = canAskUser
     ? "\n可向用户提问：只有缺关键业务约束、指代影响写盘范围且无安全默认、或确需用户在互斥路线中裁定时才问。已裁定任务的落点路径、命名、标题层级、编号、导航文案和偏好差异按最小保真默认直接决定，不问。"

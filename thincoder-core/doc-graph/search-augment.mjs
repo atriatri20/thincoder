@@ -395,6 +395,9 @@ function renderRecLine(items, docAnchor = false) {
     // 文档档上这组是 `doc-cites` 的邻档（被本档引用），不是它的设计规格。
     group(items.filter((item) => item.rank <= 1), docAnchor ? "相关文档" : "设计（修改前整档 read）", { keepPaths: true }),
     group(items.filter((item) => item.rank === 2), "直接导入测试", { keepPaths: true }),
+    // rank 3 只在文档锚点上出（`docHitRecs` 的覆盖源码支）：grep 面从不传 rank 3（`recsByAnchor` 滤除）、
+    // `codeHitRecs` 只产 0/2 —— 两个既有调用方零影响。
+    group(items.filter((item) => item.rank === 3), "覆盖源码", { keepPaths: true }),
   ].filter(Boolean).join(" ｜ ")
 }
 
@@ -516,7 +519,13 @@ export function annotateSearchHits({ hits = [], fallbackRoot = null } = {}) {
   }
 }
 
-/** 文档命中档的归属候选：同主题配对 + `doc-cites` 入边（它本身就是权威档，没有「归属」那一层）。 */
+/** 文档命中档的归属候选：同主题配对 + `doc-cites` 入边（它本身就是权威档，没有「归属」那一层）
+ *  + **覆盖源码**（2026-12-12 批 #228：`doc-covers` ∥ `doc-symbol` 出边）。第三支补的是两条通道之间的
+ *  接缝：文档→源码的关系图里已有（`repo_graph(context)` 的文档包给它），但 `doc_search` 命中的是 chunk 文本、
+ *  回执原本不带「这段正文背后是哪几个源码档」——想知道落点得再调一次 `repo_graph` 把整份档拉进必读包。
+ *  它与另两支共用同一套边查询、同一份过程档排除与同一个降级口径，所以并入而不是另起一段。
+ *  测试档不收（`kind === "test"` 跳过）：与 `addPackCandidates` 的 `coveredCode` 同一条理由 ——
+ *  文档覆盖的测试不必然对应本节正文，留给精确 context 判读。 */
 function docHitRecs(db, rel, byPath, isProc, layerContext) {
   const items = []
   const seen = new Set()
@@ -531,5 +540,12 @@ function docHitRecs(db, rel, byPath, isProc, layerContext) {
   if (peer && peer !== rel) add(peer, 1, "相关文档", "同主题配对")
   const cites = db.prepare("SELECT DISTINCT src FROM edges WHERE dst = ? AND kind = 'doc-cites' AND state = 'ok'").all(rel)
   for (const { src } of cites) add(src, 1, "相关文档", "本档引用")
+  const covers = db.prepare(
+    "SELECT DISTINCT dst FROM edges WHERE src = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
+  ).all(rel)
+  for (const { dst } of covers) {
+    if (byPath.get(dst)?.kind === "test") continue
+    add(dst, 3, "覆盖源码", "本档路径或符号引用")
+  }
   return items
 }

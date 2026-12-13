@@ -32,6 +32,18 @@ safeSliceUTF16 截断嵌入正文；发送前 sanitizeLoneSurrogates；批次毒
 
 search 默认覆盖 personal、当前 project 和 team；其他项目行不混入。codeSearch/docSearch 返回 chunk 坐标和分数。
 
+**降级在回执里可见（2026-12-12 批 #228）**：向量通道的三种降级（未配 embedder ∥ 模型键失配 ∥ 本次取回失败）原本只落 console —— 而检索面的调用方是模型，它看不见 console，于是静默把词法结果当语义结果读（中文无分词下 BM25 召回是隐性天花板，正主可能压根不在候选窗口）。改法 = 检索函数在返回数组上挂 `_retrievalDegraded`（`markRetrievalDegraded`，`memory/core.mjs`），两个工具工厂各在回执头部出一行 `retrievalDegradationNote`。挂数组属性而不是改返回形状：`Array.isArray` 的调用方（注入面 `agent/setup.mjs` ∥ `repo_graph` 落空兜底的 `semanticCandidates`）与 map/filter 链零改。两件共享件（`CHUNK_RECEIPT_MAX` ∥ `retrievalDegradationNote` ∥ `markRetrievalDegraded`）住 `memory/core.mjs` —— `docs.mjs` 静态引 `code-search.mjs` 的 `searchOrigins`，常量住任一侧都会成环，而 `core.mjs` 是两者的共同下游。
+
+**`docSearch` 的权威层加权（2026-12-12 批 #228）**：RRF 原本只按两条腿的名次打分，`authority` 是 `stamp` 事后盖的标签、不进排序分 —— 于是字面命中强的一篇弱相关档可以把真正的设计档正主挤出 `limit` 名额。权威层保护此前只存在于注入面（`agent/setup.mjs` 的 `reservedTable`），而它只作用于主会话注入块，`doc_search` 工具回执本身没有任何层保护（调用方含 advisor）。改法 = `AUTHORITY_BOOST`（1.1，`memory/docs.mjs` 导出）乘在**原始 RRF 分**上，加权在候选窗口内的全候选集上做、截 `limit` 在加权之后。两条实现纪律：① 加权与取显示值分两步 —— 四舍五入到两位后 rank 0..9 全塌成 `0.02`，按舍入值排序会把「原始分严格递减 + 平分保持插入序」抹平，那恰好把本项要堵的形态反向引入；② 仅 `docSearch` —— 层是文档概念，`codeSearch` 的排序不动。**边界**：加成是启发式、不是判定；它只保证同关键词下正主不因字面强度被挤出名额，不承诺弱相关的权威档不会上移（需求侧同句写死这条边界，避免被读成「更准」）。
+
+**截断可辨（2026-12-12 批 #228）**：两个检索工具的每块正文原本都是 `slice(0, 2000)` 硬切、无任何标注 —— 「被截断的片段」与「这一节就这么短」在回执上同形。改法 = 截断处追加 `… [本节截断：全 N 字、已回 <预算>；完整内容 read <路径> L<起>-L<止>]`，预算单源 `CHUNK_RECEIPT_MAX`。给 `read` 入口而不只是报字数：模型要的是「去哪拿全的」，不是「少了多少」。
+
+**查询侧 CJK 短语化（2026-12-12 批 #229）**：索引侧逐字（`segmentCJK`）与用户不打空格的一整串中文在查询侧合成单条整串邻接短语 —— 文档里必须有一模一样的整串才命中，召回趋零。改法 = `fts-text.mjs` 的 `buildFtsQuery` 在逐字分段后对 ≥3 字 CJK 串追加相邻二字 bigram 短语并 OR（整串短语保留在 OR 里，bm25 词权使精确命中自然偏前；bigram 上限 `CJK_BIGRAM_MAX=24` 防超长段撑爆查询体）。CJK 字符类提为单源常量 `CJK_RUN`，索引侧与查询侧共用 —— 两处各写一份则改一处失配另一处。**只动查询侧的理由**：`segmentCJK` 是四张 FTS 表（entries ∥ files ∥ code_chunks ∥ doc_chunks）与两侧写读面的共同单源，改索引形 = 全库迁移；查询形不入库，改它零迁移。
+
+**长节切子块 + v11 升级边（2026-12-12 批 #229）**：`chunkMarkdown` 原本每节一块，超嵌入预算的长节正文被 `safeSliceUTF16` 硬取前 2000 —— 后半段对向量通道根本不可见且无标记。改法 = 超预算节在**空行段落边界**切子块（`splitSectionForEmbed`：切点只取空行之后，子块共享节 heading、行区间连续；无空行可切的单段超长整块保留 —— 宁可留嵌入截断也不切碎句子）；`EMBED_TEXT_MAX_LEN` 单源移住 `schema.mjs`（分块器与迁移同读，core 只 re-export 保旧导入面）；schema v11 升级边 `DELETE FROM doc_chunks WHERE length(content) > 预算` —— 存量长块必须清一次，否则 mtime 增量同步永远不会重切它们；只清超预算块，预算内块保留既有 embedding（成本 ∝ 长节数，不是全库）。顺带修 `chunkMarkdown` 重构时引入的行区间 off-by-one（`pushSection(start, i - 1)` 丢节尾正文行），旧语义「块含自己的 heading 行、行区间连续覆盖」逐字恢复。
+
+**超大档缺席行（2026-12-12 批 #229）**：`docSync` 跳过 > `MAX_DOC_FILE_BYTES` 的档时只计数不入索引，检索面零痕迹 —— 模型把「查不到」读成「语料里没有」。改法 = 同步时按 origin 在 `meta` 落 `doc_oversize:<origin>` 计数（>0 写 / =0 清 —— 残留计数会让零命中永远带缺席行）；`docSearch` 在**实际执行过查询的零命中路径**上读出并挂 `_oversizeAbsent`（与 #228 降级标记同机制 —— `reservedTable` 产新数组，注入面天然看不到）。「低命中」无可机判定义，只零命中带行；未执行查询的早退路径不带（降级头行已在场）。
+
 ## 4. 文件发现与范围
 
 listProjectFiles 优先 git ls-files，非 git 使用有界 walk。扩展名、大小和 SKIP 规则统一。

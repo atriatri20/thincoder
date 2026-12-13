@@ -24,19 +24,25 @@ export const STALL_THRESHOLD = 3
 // 仅在 depth=0 且活工具表确有联网搜索工具时生效；通过 B 段 `pushInject` 一次性投递，不进永久历史、不破系统前缀缓存。
 export const DIAG_PROBE_NUDGE_AT = 3
 export const DIAG_ERROR_NUDGE_AT = 2
-export { DIAG_PROBE_TOOLS }
+// run 级累计线（2026-12-12 批 #227）：连续线会被一次交错的 read/grep 清零，模型可以穿插着盲探十几轮
+// 而提醒永不触发 —— 而规则侧（`prompts/common.md` §碰到问题先搜，不等提醒）要求「同一诊断路径第 2 次
+// 盲试之前必须先查外部来源」。本计数跨轮累计、不随非探针轮清零，只被搜索调用或 `sent` 静默。
+// 6 = 高于连续线才不误伤正常交错作业（探针间穿插读改是常态），且一个 run 六次诊断探针零次搜网已是可观盲探。
+export const DIAG_PROBE_TOTAL_NUDGE_AT = 6
 
 /** 创建单次用户回合（run）内的排障联网提醒状态。 */
 export function createWebSearchNudgeState() {
-  return { probeStreak: 0, errorStreak: 0, searched: false, sent: false }
+  return { probeStreak: 0, errorStreak: 0, probeTotal: 0, searched: false, sent: false }
 }
 
 /**
  * 评估本工具轮后是否需要注入一次排障联网检索轻提醒（纯状态更新 + 返回注入串 | `null`）。
  * 触发条件（任一满足即发，单次 run 至多发 1 条）：
  *  1. 连续 `DIAG_PROBE_NUDGE_AT`（3）个工具轮全由诊断/探针类工具（`ssh` send/read、`bash`/`read_history`/`process`）组成，未改文件也未搜网；
- *  2. 连续 `DIAG_ERROR_NUDGE_AT`（2）个工具轮出现工具失败或 `Error:` 返回且本轮尚未搜网。
- * 任一联网搜索/抓页工具一旦调用即永久静默本 run；普通代码读改（`read`/`edit` 等）与 `ssh` 连接/传输动作将 `probeStreak` 复位，不误报。
+ *  2. 连续 `DIAG_ERROR_NUDGE_AT`（2）个工具轮出现工具失败或 `Error:` 返回且本轮尚未搜网；
+ *  3. run 级累计 `DIAG_PROBE_TOTAL_NUDGE_AT`（6）次诊断探针且仍未搜网 —— `probeTotal` 不随非探针轮清零（只被搜索调用或 `sent` 静默）。
+ * 任一联网搜索/抓页工具一旦调用即永久静默本 run；普通代码读改（`read`/`edit` 等）与 `ssh` 连接/传输动作将 `probeStreak` 复位，不误报；
+ * 它们不清 `probeTotal` —— 累计线存在的意义就是抓住「探针之间穿插读改」这一形态。
  */
 export function evaluateWebSearchNudge(state, { depth = 0, tools = [], toolByName = null, results = [] } = {}) {
   if (!state || state.sent || state.searched || depth !== 0) return null
@@ -54,7 +60,11 @@ export function evaluateWebSearchNudge(state, { depth = 0, tools = [], toolByNam
       state.errorStreak = 0
       return null
     }
-    if (FILE_MUTATORS.has(name) || !isDiagnosticProbeCall(r)) {
+    // 单次求值（评审 #227 轮次 1 🔵）：`isDiagnosticProbeCall` 内部要 JSON.parse 工具参数，
+    // 对同一条结果调两次 = bash/ssh 结果被重复解析两遍。
+    const probe = isDiagnosticProbeCall(r)
+    if (probe) state.probeTotal += 1
+    if (FILE_MUTATORS.has(name) || !probe) {
       allProbe = false
     }
     if (isToolResultError(r)) hadFailure = true
@@ -63,14 +73,19 @@ export function evaluateWebSearchNudge(state, { depth = 0, tools = [], toolByNam
   state.probeStreak = allProbe ? state.probeStreak + 1 : 0
   state.errorStreak = hadFailure ? state.errorStreak + 1 : 0
 
-  if (state.probeStreak < DIAG_PROBE_NUDGE_AT && state.errorStreak < DIAG_ERROR_NUDGE_AT) return null
+  if (
+    state.probeStreak < DIAG_PROBE_NUDGE_AT && state.errorStreak < DIAG_ERROR_NUDGE_AT &&
+    state.probeTotal < DIAG_PROBE_TOTAL_NUDGE_AT
+  ) return null
   const preferred = preferredWebSearchTool(tools)
   if (!preferred) return null
 
   state.sent = true
   const reason = state.errorStreak >= DIAG_ERROR_NUDGE_AT
     ? `hit errors in ${state.errorStreak} consecutive turns`
-    : `spent ${state.probeStreak} consecutive turns running probes/diagnostics`
+    : state.probeStreak >= DIAG_PROBE_NUDGE_AT
+      ? `spent ${state.probeStreak} consecutive turns running probes/diagnostics`
+      : `accumulated ${state.probeTotal} diagnostic probe calls this run without searching the web`
   return `[System reminder: you have ${reason} without searching the web. If this involves an external tool, framework, inference engine, model, driver, or behavior you cannot fully explain from local output, search for known issues or official docs now using \`${preferred}\` before running more local probes or concluding.]`
 }
 

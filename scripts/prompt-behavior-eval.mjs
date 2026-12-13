@@ -196,6 +196,7 @@ export async function runCaseLoop(evalCase, surface, providerFn, { withPlanning 
   let toolTurnsSincePlan = 0
   if (withPlanning) await runPlanning({ trigger: "start", turn: 0 })
   const state = {}
+  const gradeToolByName = new Map((surface.tools ?? []).map((tool) => [tool.name, tool]))
   const maxTurns = evalCase.maxTurns || 3
   const segmentLimit = Math.max(1, maxSegments ?? evalCase.maxSegments ?? 1)
   const syncFiles = () => {
@@ -205,7 +206,7 @@ export async function runCaseLoop(evalCase, surface, providerFn, { withPlanning 
   const snapshot = (exhausted) => {
     syncFiles()
     const frozen = { ...trace, outcome: exhausted ? "exhausted" : trace.outcome, exhausted, toolCalls: structuredClone(trace.toolCalls), toolResults: structuredClone(trace.toolResults), planning: structuredClone(trace.planning) }
-    const verdict = evalCase.grade(frozen, { mode: surface.effectiveMode })
+    const verdict = evalCase.grade(frozen, { mode: surface.effectiveMode, toolByName: gradeToolByName })
     return { ...verdict, turns: trace.turns, segment: trace.segments, outcome: frozen.outcome, responded: trace.responded, exhausted, responseText: trace.responseText, toolCalls: trace.toolCalls.map((call) => call.name), deliveredFiles: { ...trace.deliveredFiles } }
   }
 
@@ -291,7 +292,7 @@ export async function runCaseLoop(evalCase, surface, providerFn, { withPlanning 
 
   trace.exhausted = trace.outcome === "exhausted"
   syncFiles()
-  const verdict = evalCase.grade(trace, { mode: surface.effectiveMode })
+  const verdict = evalCase.grade(trace, { mode: surface.effectiveMode, toolByName: gradeToolByName })
   return { ...verdict, trace }
 }
 

@@ -1,4 +1,4 @@
-# UAT 验收总表（RTM）· 索引
+# 集成验收总表（RTM）· 索引
 
 > 本档是故事索引、端覆盖矩阵、异常更正与签署面。故事和用例住 `test/rtm/<族>.md`。
 > 一行 = 一个集成用例；规则见 `docs/core/design/TESTING.md`。本表只登记仓根 `test/integration/**` 的集成用例，批次单元测试不进入本表。

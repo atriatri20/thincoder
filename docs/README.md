@@ -38,6 +38,7 @@
 | 核心统一与模块关系 | `core/requirements/CORE-UNIFICATION.md` · `core/design/CORE-UNIFICATION.md` |
 | 文档体系需求与落点 | `core/requirements/DOC-SYSTEM.md` · `core/design/DOC-SYSTEM.md` |
 | 文档体系诊断 | `DOC-SYSTEM-ASSESSMENT.md`（带日期的诊断报告，不作当前规范） |
+| 能力定位评估 | `CAPABILITY-POSITIONING-ASSESSMENT.md`（带日期的诊断报告，不作当前规范） |
 | 文档写作与失效处置 | `core/design/DOC-DISCIPLINE.md` |
 | 证据纪律 | `core/design/EVIDENCE-DISCIPLINE.md` |
 | 文档机械检查 | `core/requirements/DOC-CHECK.md` · `core/design/DOC-CHECK.md` |

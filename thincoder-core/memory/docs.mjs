@@ -7,7 +7,7 @@ import { embed, embedTolerant, cosine, toBlob, fromBlob } from "../embedding.mjs
 import { scanVectors, createTopK, SCAN_YIELD_MS } from "./scan.mjs"
 import { normalizeOrigin } from "./origin.mjs"
 import { MAX_DOC_FILE_BYTES } from "./schema.mjs"
-import { buildFtsQuery, invalidateStaleEmbeddings, EMBED_TEXT_MAX_LEN, appendSearchAttribution } from "./core.mjs"
+import { buildFtsQuery, invalidateStaleEmbeddings, EMBED_TEXT_MAX_LEN, appendSearchAttribution, CHUNK_RECEIPT_MAX, retrievalDegradationNote, markRetrievalDegraded, rankScore } from "./core.mjs"
 import { _upsertDocFile, yieldTick } from "./code-index.mjs"
 import { markIndexedCommit, listProjectFiles, indexExtensions, declaredRootEntries } from "./code-sync.mjs"
 import { searchOrigins } from "./code-search.mjs"
@@ -20,6 +20,42 @@ import { resolve as resolvePath } from "node:path"
 import { DESC } from "../tools/shared.mjs" // #15 描述外置：文本单点 = tool-docs/*.md（DESC 单解析面，缺档抛错语义不变）
 
 const DOC_EMBED_BATCH = 64
+
+/**
+ * 权威层在检索排序上的乘性加成（2026-12-12 批 #228）。
+ *
+ * 为何需要：RRF 只按两条腿的**名次**打分，`authority` 原本只是事后盖的标签、不进排序分 ——
+ * 于是主题词在多篇档里都出现时，一篇字面命中强的弱相关档可以把真正的设计档正主挤出 `limit` 名额。
+ * 权威层保护此前只存在于注入面（`agent/setup.mjs` 的 `reservedTable`），而它只作用于主会话的注入块：
+ * `doc_search` 工具回执本身没有任何层保护，调用方（含 advisor）拿到的是原始序。
+ *
+ * 边界（写死，不得读成「更准」）：这是**启发式**，不是判定 —— 加成对同一行等值，所以权威层之间、
+ * 非权威层之间的次序都不变，只有两层之间发生上移。它不承诺弱相关的权威档不会上移，只承诺
+ * 「正主不因字面强度被挤出名额」这个具体缺口被堵上。`docSearch` 独占：层是文档概念，
+ * code chunk 无层（`codeSearch` 的排序不动）。
+ */
+export const AUTHORITY_BOOST = 1.1
+
+/**
+ * 超大档缺席行（2026-12-12 批 #229 方向三）。`docSync` 跳过 > `MAX_DOC_FILE_BYTES` 的档时只计数、不入索引，
+ * 检索面零痕迹 —— 模型把「查不到」读成「语料里没有」。计数由同步侧落 `meta`（键 `doc_oversize:<origin>`，
+ * >0 写 / =0 清），检索侧在**实际执行过查询的零命中**路径上读出并随回执带出（挂数组属性，
+ * 与 #228 的降级标记同机制 —— `reservedTable` 产新数组，注入面天然看不到，零侵入）。
+ * 作用域写实：只零命中带行 —— 「低命中」无可机判定义，而零命中才是「查无此档」盲区的具体形态；
+ * 未执行查询的早退路径（无词元且无 embedder）不带行 —— 那条路径上降级头行已在场。
+ */
+const OVERSIZE_META = "doc_oversize:"
+export function oversizeAbsentNote(memory, origins) {
+  if (!Array.isArray(origins) || origins.length === 0) return ""
+  let total = 0
+  const read = memory.db.prepare(`SELECT value FROM meta WHERE key = ?`)
+  for (const origin of origins) total += Number(read.get(OVERSIZE_META + origin)?.value ?? 0) || 0
+  if (total <= 0) return ""
+  return `[检索提示] ${total} 份超大文档（> ${MAX_DOC_FILE_BYTES / 1024} KB）未入索引 —— 本次零命中不代表语料里没有；需要时直接 read 这些文件。`
+}
+
+/** 加权分：权威层乘 `AUTHORITY_BOOST`，其余原值。名次分单源 = `core.mjs` 的 `rankScore`（评审 #5）。 */
+const weighted = (row, score) => (row.authority ? score * AUTHORITY_BOOST : score)
 
 /**
  * §6.15 同步展开（写侧入口）：入口 dir + 声明公共仓逐根（一层不递归）；回执 = 入口根（契约零改）。
@@ -94,6 +130,12 @@ export async function syncDocRoot(memory, dir, { onProgress, yieldFn = yieldTick
   removed = await sweepStaleRows(memory, { table: "doc_chunks", origin, indexed, seen, decl, base: dir, scope: declaredIndexScope(dir), yieldFn, nowFn, yieldMs })
 
   onProgress?.({ phase: "done", total: files.length, updated, removed, skipped, failed, overSizeSkipped, budgetSkipped: budgetSkipped.length })
+  // 超大档计数落 meta（批 #229 方向三，检索侧零命中时读出）：>0 写、=0 清——残留计数会让零命中永远带缺席行。
+  try {
+    const key = OVERSIZE_META + origin
+    if (overSizeSkipped > 0) memory.db.prepare(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(overSizeSkipped))
+    else memory.db.prepare(`DELETE FROM meta WHERE key = ?`).run(key)
+  } catch { /* meta 写失败不阻断同步主路（缺席行是增强，不是主业务） */ }
   // §6.14 B7 维护口：模型键失配的失效**执行**（读面只判定降级——执行住同步尾）
   if (memory.embedder) { try { invalidateStaleEmbeddings(memory) } catch { /* 非阻塞 */ } }
   await markIndexedCommit(memory, dir) // 锚推进 = 同步完成条件（§6.14 M1——原 fire-and-forget 竞态）
@@ -116,7 +158,7 @@ export async function syncDocRoot(memory, dir, { onProgress, yieldFn = yieldTick
  */
 export async function docSearch(memory, query, { limit = 5, origins: originsOverride = null, layers = null } = {}) {
   const ftsQuery = buildFtsQuery(query)
-  if (!ftsQuery && !memory.embedder) return []
+  if (!ftsQuery && !memory.embedder) return markRetrievalDegraded([], "no-embedder")
 
   // §6.15 读面 origin 集（项目 ∪ 声明公共仓；单 origin ⇒ 逐字零行为——快径 SQL 形零改）
   // #1100：`origins` 覆盖参在位时以其为集（缺省 `null` ⇒ 原式逐字）
@@ -156,7 +198,28 @@ export async function docSearch(memory, query, { limit = 5, origins: originsOver
     return row
   }
   const ftsRowOrigin = (r) => (origins.length === 1 ? origins[0] : r.origin)
-  const finish = (list) => list.slice(0, limit).map((r) => stamp(r, ftsRowOrigin(r)))
+  /**
+   * 加权与取显示值分成两步，**不**能把两者归一：四舍五入到两位后 rank 0..9 全塔成 `0.02`
+   * （1/61…1/70 同进同出），按舍入值排序会把原版「按原始分严格递减 + 平分时保持插入序」抹平 ——
+   * 那正好把本项要堵的形态反向引入。故：先 `stamp`（权威标志就位）→ 按**原始分**加权排序
+   * → 截 `limit` → 最后一步才舍入写 `_score`。加权在全候选集上做、不在 `slice` 之后：先截断再加权
+   * 等于把排在窗口外的权威层档直接丢掉，而那正是本项要堵的形态。`stamp` 逐行有 `layerCache` 记忆。
+   */
+  const rankFinish = (pairs) => {
+    const out = pairs
+      .sort((a, b) => weighted(b.row, b.raw) - weighted(a.row, a.raw))
+      .slice(0, limit)
+      .map(({ row, raw }) => { row._score = Math.round(raw * 100) / 100; return row })
+    // 零命中且本 origin 集有超大档未入索引 ⇒ 缺席行随行（方向三；只零命中带，见 oversizeAbsentNote 注释）。
+    if (out.length === 0) {
+      const note = oversizeAbsentNote(memory, origins)
+      if (note) out._oversizeAbsent = note
+    }
+    return out
+  }
+  const finish = (list) => rankFinish(
+    list.map((r, i) => ({ row: stamp(r, ftsRowOrigin(r)), raw: rankScore(i) })),
+  )
 
   const ftsList = ftsQuery ? memory.db.prepare(`
     SELECT d.rowid, d.path, d.language, d.heading, d.content, d.line_start, d.line_end, bm25(doc_chunks_fts) AS rank${ftsNeedOrigin ? ", d.origin" : ""}
@@ -166,21 +229,21 @@ export async function docSearch(memory, query, { limit = 5, origins: originsOver
   `).all(ftsQuery, ...originParams, windowSize)
     .filter((r) => !rowHidden(origins.length === 1 ? origins[0] : r.origin, r.path) && admitLayer(ftsRowOrigin(r), r.path)) : []
 
-  if (!memory.embedder) return finish(ftsList)
+  if (!memory.embedder) return markRetrievalDegraded(finish(ftsList), "no-embedder")
 
   let docEnsured
   try { docEnsured = await ensureDocEmbeddings(memory) } catch (e) {
     console.error(`[docs] embedding ensure failed, falling back to FTS-only: ${e.message}`)
-    return finish(ftsList)
+    return markRetrievalDegraded(finish(ftsList), "vector-failed")
   }
   if (docEnsured?.mismatch) { // §6.14 B7 读面零写：模型键失配 ⇒ 本面向量通道降级 FTS-only（一行可见；失效执行归维护口）
     console.warn("[docs] embedding model changed — vector channel degraded to FTS-only (rebuild runs at maintenance: sync tail / reindex)")
-    return finish(ftsList)
+    return markRetrievalDegraded(finish(ftsList), "model-mismatch")
   }
   let qvec
   try { [qvec] = await embed(memory.embedder, [query]) } catch (e) {
     console.error(`[docs] query embedding failed, falling back to FTS-only: ${e.message}`)
-    return finish(ftsList)
+    return markRetrievalDegraded(finish(ftsList), "vector-failed")
   }
   // TUI-OOM-ROOTCAUSE（MEMORY.md §10.3）：分块扫描 + 有界 top-K（原全表 .all()——峰值 = 块 + K）
   // TUI 假死批（§6.10 修法 A1/A2）：游标 = PK 去等值过滤前缀列（有 origin 过滤 ⇒ 2 元组；
@@ -201,25 +264,22 @@ export async function docSearch(memory, query, { limit = 5, origins: originsOver
   }
   const vecList = top.list().map((c) => ({ rowid: c.id, score: c.score }))
 
-  const K = 60
   const scores = new Map()
-  ftsList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
-  vecList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
+  ftsList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + rankScore(i)))
+  vecList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + rankScore(i)))
 
   const fetchChunk = memory.db.prepare(`
     SELECT path, language, heading, content, line_start, line_end, origin FROM doc_chunks WHERE rowid = ?
   `)
-  const sorted = [...scores.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-  return sorted
-    .map(([rowid, score]) => {
-      const chunk = fetchChunk.get(rowid)
-      if (!chunk) return null
-      chunk._score = Math.round(score * 100) / 100
-      return stamp(chunk, chunk.origin)
-    })
-    .filter(Boolean)
+  // 与 `finish` 同一条次序纪律：stamp → 按原始分加权排序 → 截 `limit` → 最后舍入写 `_score`。
+  // 混排路径的平分时序因此与原版一致（`scores` 的插入序 = FTS 命中序在前、纯向量命中在后）。
+  const pairs = []
+  for (const [rowid, score] of scores.entries()) {
+    const chunk = fetchChunk.get(rowid)
+    if (!chunk) continue
+    pairs.push({ row: stamp(chunk, chunk.origin), raw: score })
+  }
+  return rankFinish(pairs)
 }
 
 /** Lazily backfill missing vectors for doc_chunks. Guarded against concurrent calls. */
@@ -268,12 +328,26 @@ export function docSearchTool(memory) {
     readonly: true,
     async execute(args) {
       const results = await docSearch(memory, args.query, { limit: args.limit ?? 5 })
-      if (results.length === 0) return "(no matching documentation)"
-      const body = results.map((r) =>
-        `[${r.layer}] ${r.path}${r.heading ? ` > ${r.heading}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${r.content.slice(0, 2000)}`
-      ).join("\n\n---\n\n")
+      // 降级头行（批 #228）：向量通道没启用/没取回时必须可见——静默回落会让模型把词法结果读成
+      // 语义结果（中文无分词下 BM25 召回是隐性天花板）。零命中也要说：降级检索的「没有匹配」
+      // 与全通道检索的「没有匹配」不是一回事。
+      const note = retrievalDegradationNote(results._retrievalDegraded)
+      if (results.length === 0) {
+        // 零命中回执：降级头行 ∥ 超大档缺席行（批 #229 方向三）各居一段，两行都无则维持原形。
+        const zeroParts = [note, results._oversizeAbsent].filter(Boolean)
+        return zeroParts.length > 0 ? `${zeroParts.join("\n\n")}\n\n(no matching documentation)` : "(no matching documentation)"
+      }
+      const body = results.map((r) => {
+        // 截断必须可辨（批 #228）：硬切处报本节全字数与 `read` 入口——否则「截断片段」与
+        //「这一节就这么短」在回执上同形，模型拿半篇当全篇。
+        const content = String(r.content ?? "")
+        const truncated = content.length > CHUNK_RECEIPT_MAX
+        const tail = truncated ? `\n… [本节截断：全 ${content.length} 字、已回 ${CHUNK_RECEIPT_MAX}；完整内容 read ${r.path} L${r.line_start}-L${r.line_end}]` : ""
+        return `[${r.layer}] ${r.path}${r.heading ? ` > ${r.heading}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${content.slice(0, CHUNK_RECEIPT_MAX)}${tail}`
+      }).join("\n\n---\n\n")
       // 归属段（F10）：命中文本一字不动，只在末尾追加图谱归属（需求 REPO-GRAPH F10 ∥ 设计 §4.2）。
-      return appendSearchAttribution(body, results.map((r) => ({ path: r.path, origin: r.origin })), memory.codeOrigin)
+      const out = note ? `${note}\n\n${body}` : body
+      return appendSearchAttribution(out, results.map((r) => ({ path: r.path, origin: r.origin })), memory.codeOrigin)
     },
   }
 }

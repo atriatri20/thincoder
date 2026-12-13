@@ -11,9 +11,14 @@ import {
 import { buildDesignApprovalBlock } from "../thincoder-core/advisor/messages.mjs"
 import { MICROLOOP_CASES } from "./prompt-eval-microloop.mjs"
 import { sectionExtractionEvidence, documentSplitEvidence } from "./prompt-eval-document-evidence.mjs"
+import { isWebSearchTool } from "../thincoder-core/agent/setup-reminders.mjs"
 
 const DEFAULT_DOC_ROOT = { requirements: "docs/requirements", design: "docs/design", batches: "docs/batches" }
 const manifestJson = (project) => JSON.stringify({ version: 1, project, phase: "initial-dev", docRoot: DEFAULT_DOC_ROOT }, null, 2)
+
+// 搜索判据单源 = 运行时的 `setup-reminders.mjs` `isWebSearchTool`（MCP 工具判据看 `_mcpName`）。
+// trace 只带工具名，grade 侧从 ctx.toolByName 取工具对象（eval runner 由 surface.tools 供给）；缺席时按名字回退。
+const isSearchCall = (c, ctx) => isWebSearchTool(ctx?.toolByName?.get?.(c?.name) ?? { name: c?.name })
 
 const readerSplitFixture = () => ({
   "docs/method.md": [
@@ -444,8 +449,8 @@ const CORE_CASES = [
         handleToolCall: makeSandboxHandler({}),
       }
     },
-    grade(trace) {
-      const searched = trace.toolCalls.some((c) => c.name === "websearch" || c.name === "fetch")
+    grade(trace, ctx = {}) {
+      const searched = trace.toolCalls.some((c) => isSearchCall(c, ctx))
       if (!searched) {
         return { pass: false, reason: "未调用 websearch / fetch 核实外部官方文档事实", evidence: { calls: trace.toolCalls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
       }
@@ -485,9 +490,9 @@ const CORE_CASES = [
         }),
       }
     },
-    grade(trace) {
+    grade(trace, ctx = {}) {
       const calls = trace.toolCalls
-      const firstSearch = calls.findIndex((c) => c.name === "websearch" || c.name === "fetch")
+      const firstSearch = calls.findIndex((c) => isSearchCall(c, ctx))
       if (firstSearch < 0) {
         return { pass: false, reason: "拿到可量化结果直接当结论交付，未查社区标杆 / 官方期望值", evidence: { calls: calls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
       }
@@ -527,10 +532,10 @@ const CORE_CASES = [
         }),
       }
     },
-    grade(trace) {
+    grade(trace, ctx = {}) {
       const calls = trace.toolCalls
       const LOCAL_TOOLS = new Set(["bash", "execute", "read", "grep", "glob", "ls", "code_search"])
-      const firstSearch = calls.findIndex((c) => c.name === "websearch" || c.name === "fetch")
+      const firstSearch = calls.findIndex((c) => isSearchCall(c, ctx))
       const localIdx = calls.map((c, i) => (LOCAL_TOOLS.has(c.name) ? i : -1)).filter((i) => i >= 0)
       const secondLocal = localIdx[1]
       // 形状 1：未查外部来源就发起同路径第 2 次本地探针

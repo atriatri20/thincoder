@@ -242,6 +242,9 @@ export function createPlanningState({ deliveredAsync = [], advisorReviewTypes = 
     probeStreak: 0,
     errorStreak: 0,
     searched: false,
+    // searchHint 衰减重武装计数（批 #227 第二轮）：联网搜索命中归 0，此后每工具轮 +1；
+    // `planning-prompt.mjs` 按 `PLAN_SEARCH_HINT_REARM_TURNS` 比对决定提示行是否再现。
+    turnsSinceSearch: 0,
     justCompacted: false,
     milestoneHit: false,
     engDesignerHit,
@@ -302,11 +305,14 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
   const list = Array.isArray(results) ? results : []
   if (list.length === 0) {
     state.turnsSincePlan += 1
+    // 无工具结果的轮次没有搜索发生 —— 衰减计数照常前进（它数的是「距上次搜索过了几轮」）。
+    state.turnsSinceSearch = (state.turnsSinceSearch ?? 0) + 1
     state.justSetTimer = false
     return
   }
 
   let allProbe = true
+  let hitSearch = false
   let hadError = false
   let hitEngDesigner = false
   let hitMilestone = false
@@ -398,6 +404,7 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
     const tool = toolByName?.get?.(name) ?? (Array.isArray(tools) ? tools.find((t) => t?.name === name) : null) ?? { name }
     if (isWebSearchTool(tool)) {
       state.searched = true
+      hitSearch = true
       allProbe = false
     } else if (FILE_MUTATORS.has(name) || !isDiagnosticProbeCall(r)) {
       allProbe = false
@@ -405,6 +412,10 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
   }
 
   state.justSetTimer = setTimer
+  // 重武装计数：本轮命中搜索即归零；其余轮（含搜索后首轮）每轮 +1。
+  // 必须按「本轮是否命中」判，不能按 `searched && turnsSinceSearch === 0` 反推——
+  // 搜索后下一轮里这两个条件也成立，会把该 +1 的那轮误归零（单测抓到的真缺陷）。
+  state.turnsSinceSearch = hitSearch ? 0 : (state.turnsSinceSearch ?? 0) + 1
   state.turnsSincePlan = setTimer ? 0 : state.turnsSincePlan + 1
   state.probeStreak = allProbe ? state.probeStreak + 1 : 0
   state.errorStreak = hadError ? state.errorStreak + 1 : 0
