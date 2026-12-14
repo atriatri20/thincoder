@@ -4,7 +4,7 @@
 > 编制：主 agent · 2026-12-14 · 来源 = 跨实例台账移交 #150（D:\repos 会话）+ 用户裁定「修」。
 > 台账 = #257「context 文件名亲和与断链口径两轴」（— · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-14
 - **自动推进**：未授权 · 本批尚无批级授权
 批起 sha = da2ce2a1da9bcac347ce8612ee6e47ad72feb2ec
 - **条目**：① 轴 1 = `repo_graph(context)` 第 5 级文档候选词排序加「文件名亲和」轴；② 轴 2 = 断链口径核证（对方报告 `../` 形误报 missing，本侧核证后裁定）。台账 #257（跨实例移交 #150 的处置修复）。
@@ -81,3 +81,8 @@ VERDICT: pass
 - **遗留**：对方仓的图库版本核不了（不在本机）；回执更正待收口后发。
 
 ## §6 验证与收口（父代理）
+
+- **验证读数（实测，非推断）**：批内单测 7/7 pass（轴 1 四例 ∥ 轴 2 三例；评审响应轮重做夹具后复跑）∥ 判别力实证：比较脚本证得删 `fileNameHits` 键时密度轴（种类数 2>1）与 `sortCandidates` 兜底序（路径段数与长度全等 ⇒ localeCompare）**共同指向同一候选**，与被测断言目标反向 ⇒ 断言必红 ∥ lint `target-resolve.mjs` Syntax OK ∥ 图谱金标 `graph golden` 判据 14 条全过（含 `ambiguous-refuses-auto-expand` ∥ `no-missing-edge-pointing-at-existing-file`（170 条 missing 方向全成立）∥ `anchor-missing-implies-existing-target`）∥ 集成 `test/integration/doc-anchor-graph.test.mjs` 7/7 pass ∥ `doc_check` gate PASS（本批改动区间）。
+- **评审**：轮次 1 VERDICT pass（🔴 0 ∥ 🟡 0 ∥ 🔵 2）；轮次 2（响应）两条 🔵 全处置、`target-resolve.mjs` 零改动。
+- **未跑**：仓根全量集成 —— 本批改动面窄（第 5 级一个排序键），`resolveTargetInDb` 的三处消费链已由金标与 `doc-anchor-graph` 定向覆盖；not integration-test verified。
+- **遗留（外部条件，不阻塞收口）**：对方仓（`D:\repos\v2-vibe-coding`）不在本机可见面，其 63 条 `../` 形 missing 的根因判为「旧版图库残留」属推断；已在回执里请对方全量重建图库后复跑同一条 `context`，若仍复现则按新证据另起批次。台账 #150 的表述修正建议已随回执发出。

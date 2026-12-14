@@ -6,7 +6,7 @@
  * 零向量猜测、零反引号统计。`rebuildEdgesInTx` 只吃一个已打开的 db，事务由调用方持有 ——
  * 增量同步与「只重建边表」两条路径共用它，谁的边界谁负责 COMMIT。
  */
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 import {
@@ -25,6 +25,51 @@ import { anchorValid, decodeDocPathDetail } from "./md-parsers.mjs"
 const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时才建 doc-symbol 边（彻底消除噪音）
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
+
+/** 兄弟项目目录清单（按父目录缓存：一次重建边表要打 N 次，readdir 不必跟着 N 倍）。
+ *  缓存跨调用存活有陈旧面，但 `rebuildEdgesInTx` 是批处理动作、一次跑完即弃，陈旧窗 = 那一次重建。 */
+const siblingCache = new Map()
+export function siblingProjects(parent) {
+  let list = siblingCache.get(parent)
+  if (list) return list
+  list = []
+  try {
+    for (const ent of readdirSync(parent, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue
+      const sib = join(parent, ent.name)
+      if (existsSync(join(sib, "PROJECT-MANIFEST.json"))) list.push(sib)
+    }
+  } catch {
+    list = []
+  }
+  siblingCache.set(parent, list)
+  return list
+}
+
+/** 断链判据的跨仓预解析（2026-12-14 · 轴 3）：带目录段的路径在本仓落空后、宣布 missing 前，
+ *  再看它是不是**跨仓引用**。两种形各试一次，两支都以**工作区父目录**为基准：
+ *  ① 工作区根相对（`<项目名>/<项目内路径>`，含 `<repo>/AGENTS.md` 这一类）—— 按 `parent/<path>` 解析，
+ *    但**要求第一段就是一个持 manifest 的兄弟项目名**；
+ *  ② 项目内相对（`<路径>` 已写在目标项目内部）—— 按各**持 manifest 的兄弟目录**解析。
+ *  为什么必须带工作区基准：只试 ② 会把 `proj-b/docs/x.md` 拼成 `<ws>/proj-b/proj-b/docs/x.md`（项目段重复），
+ *  于是工作区根相对的那一大类全判不出真身 —— 探针实测坐实，这正是移交方 26 条的形。
+ *  三条边界：① **两支都过 manifest 闸**（只认工作区父目录下的持 manifest 兄弟项目，不看其下无 manifest 的
+ *  任意目录、更不递归全盘）—— 拿盘上任何同名档消音会把真断链一起消掉，本函数第一版漏了 ① 支的闸、
+ *  由「无 manifest 兄弟目录不算引用依据」那一例当场抓住；② 只做一层存在性判定，零建图、零跨仓边，
+ *  边的 `dst` 仍是原文路径，本函数只决定「报不报缺」；③ 越根形（`../` ∥ `/` ∥ 中段 `/../`）由调用方的
+ *  escapes 闸先行拦截，不进本判据。 */
+export function resolvesInSiblingProjects(root, rawDst) {
+  const rootAbs = resolve(root)
+  const parent = dirname(rootAbs)
+  if (!parent || parent === rootAbs) return false
+  const firstSeg = slash(rawDst).split("/")[0]
+  if (firstSeg && existsSync(join(parent, firstSeg, "PROJECT-MANIFEST.json")) && existsSync(join(parent, rawDst))) return true
+  for (const sib of siblingProjects(parent)) {
+    if (existsSync(join(sib, rawDst))) return true
+  }
+  return false
+}
+
 /** 仓里的「库」= 路径首段（`db_b/procedures/...` → `db_b`）；仓根档没有库目录，返回 `""`。 */
 const sqlDbDir = (p) => { const i = String(p ?? "").indexOf("/"); return i > 0 ? String(p).slice(0, i) : "" }
 
@@ -228,7 +273,7 @@ export function rebuildEdgesInTx(db, root) {
         // 越根判据含中段 `/../`：形如「两层上溯」的写法 resolve 后落在仓外，
         // 只看开头会漏（批 #238 评审 #7）。doc-path 支同形同判。
         const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../") || rawDst.includes("/../") || rawDst.endsWith("/..")
-        if (!escapes && !existsSync(resolve(root, rawDst))) {
+        if (!escapes && !existsSync(resolve(root, rawDst)) && !resolvesInSiblingProjects(root, rawDst)) {
           insEdge.run(r.file, rawDst, "code-cites", r.raw, r.line, "missing", "")
         }
       }
@@ -280,7 +325,7 @@ export function rebuildEdgesInTx(db, root) {
         const rawDst = slash(r.raw)
         // 越根判据含中段 `/../`（批 #238 评审 #7 同批修）：只看开头会漏两层上溯那一类形。
         const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../") || rawDst.includes("/../") || rawDst.endsWith("/..")
-        if (!escapes && !existsSync(resolve(root, rawDst))) {
+        if (!escapes && !existsSync(resolve(root, rawDst)) && !resolvesInSiblingProjects(root, rawDst)) {
           const edgeKind = r.raw.toLowerCase().endsWith(".md") ? "doc-cites" : "doc-covers"
           insEdge.run(r.file, rawDst, edgeKind, anchor, r.line, "missing", "")
         }
