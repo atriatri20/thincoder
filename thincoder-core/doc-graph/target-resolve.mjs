@@ -15,8 +15,8 @@
  * 同级取更短路径 —— 排序是确定性的，同一次查询两次跑必须给同一个答案。
  *
  * 第 5 级是例外，它答的是「哪份档在谈这个词」而不是「哪一层该先读」，所以主命中按证据密度选：
- * 命中 token 种类数 → 该档在 `doc-sym` 面的变体 token 行数 → 才落 `sortCandidates` 兜底
- * （2026-12-12，设计 §4 专段）。第二级读的是**变体 token 行数**、不是同一 token 的出现次数 ——
+ * **文件名亲和**（查询词命中文件名者先，2026-12-14 补）→ 命中 token 种类数 → 该档在 `doc-sym`
+ * 面的变体 token 行数 → 才落 `sortCandidates` 兜底（2026-12-12，设计 §4 专段）。第二级读的是**变体 token 行数**、不是同一 token 的出现次数 ——
  * `parseMarkdownDoc` 的 `seenSym` 让同档同一 token 只落一行，写「出现次数」会许下一个取不到的量。
  * 打分面 = `doc-sym` ∥ `headings` 两面（中文概念词只进得了后者），候选集仍只取 `doc-sym` 命中。
  */
@@ -285,10 +285,29 @@ function resolveByDocTokens(db, queries, byPath, isProc, layerTable = null) {
   // 并列时的兜底序复用既有单源，不另写一份比较式：先按它排一遍，再按证据密度稳定排。
   const order = new Map(sortCandidates(list.map((x) => x.file), isProc, layerTable).map((f, i) => [f.path, i]))
   return list.sort((a, b) => {
+    // ① 文件名亲和（2026-12-14 · 台账 #257）：查询词命中**文件名**的候选排在正文命中之前。
+    //    「这份档在谈这个词」与「这份档就叫这个名字」不是同一个强度 —— 后者是前者最强的形态。
+    //    与证据密度裁定不冲突（2026-12-12 的 `evidence` 案例里两个候选文件名都不含该词，本轴零作用）：
+    //    它只在证据密度打平时插队，不推翻证据密度。实测动因 = 隔壁会话的 `logbook 台账` 查询选中
+    //    正文提到 logbook 的 `doc.md`，而正主 `logbook.md` 只落在其他候选里。
+    const nameA = fileNameHits(a, qs)
+    const nameB = fileNameHits(b, qs)
+    if (nameA !== nameB) return nameB - nameA
     if (b.allTokens.size !== a.allTokens.size) return b.allTokens.size - a.allTokens.size
     if (b.rows !== a.rows) return b.rows - a.rows
     return order.get(a.file.path) - order.get(b.file.path)
   })
+}
+
+/** 该候选的文件名（不含目录段）命中几个查询 token。小写、子串判据 —— 与 `doc-sym` 面的
+ *  分段边界判据不同尺：文件名是**人起的名字**，`logbook-codes.md` 含 `logbook` 是真实亲和，
+ *  不是把拼写变体当命中（那种情形由 `doc-sym` 面的分段边界守着，两面各管各的）。 */
+function fileNameHits(entry, qs) {
+  const base = basename(entry.file.path).toLowerCase()
+  if (!base) return 0
+  let n = 0
+  for (const t of qs) if (t && base.includes(t)) n++
+  return n
 }
 
 function splitQueryTokens(raw) {
