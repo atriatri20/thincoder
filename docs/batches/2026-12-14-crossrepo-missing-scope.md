@@ -28,6 +28,29 @@
 | docs/batches/2026-12-14-crossrepo-missing-scope.test.mjs | —（批内单测，收口删） |
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+评审对象：`edges.mjs` `resolvesInSiblingProjects`（两支 + manifest 闸）∥ `code-cites` ∥ `doc-path` 同闸 ∥ 批内单测四例。范围外（按对象声明）：`resolveDocPath`、跨仓边、`doc_check`、escapes 闸本体。
+
+**结论表**
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🟡 | New | 批档 §5「图谱金标 14/14（`no-missing-edge-pointing-at-existing-file` 171 条方向全成立）」；对照对象 = 评审对象声明「批内单测四例」（F36 变更集只含 `edges.mjs` 与该 test 档，四例全走 `doc-path` 支）。缺口：两条 missing 分支中 `code-cites` 那条只被直接调用断言覆盖（test 第一例的 `resolvesInSiblingProjects(...)` 一行），**分支条件本身零夹具** —— 同文件同段原文：`if (!escapes && !existsSync(resolve(root, rawDst)) && !resolvesInSiblingProjects(root, rawDst))` 在 `code-cites` ∥ `doc-path` 两支各出现一次，改动是两处同形接入，验证只钉了一处。修法：夹具的 raw_ref 加一条 `kind = 'code-cite'`（目标同为兄弟项目真身）再断言 `missing` 为空；或写明常驻面（金标 / 集成）确有 `code-cites` 断链夹具及其位置。 |
+| 2 | 🟡 | New | ① 支闸面：`resolvesInSiblingProjects` 内 `existsSync(join(parent, firstSeg, "PROJECT-MANIFEST.json")) && existsSync(join(parent, rawDst))` —— 这一段直接 `existsSync` manifest 而不走 `siblingProjects(parent)` 的成员判据；复读后判定两者行为等价（同名**文件**不可能含子路径，`existsSync` 对 ENOTDIR 回 false），**闸面本身无缺口**（我初稿把这读成差异，此处撤回）。② 单测判别力：第四例三条 raw 全被 escapes 闸拦截、且夹具工作区里兄弟真身存在 ⇒ **删掉整个 `resolvesInSiblingProjects` 该例仍全绿**，锁的是 escapes 闸而非「互不越界」。修法：加一条不进 escapes 闸、目标为真身的正对照（第一例已具备），或明示本例只锁 escapes 支、标题去「互不越界」。 |
+| 3 | 🟡 | New | 消音面：两支对目标**路径形不限**（`.md` ∥ 代码 ∥ 任意），manifest 闸只约束第一段目录。本仓 `docRoot` 实测含非 `.md` 成员（`PROJECT-MANIFEST.json` 的 `docRoot.requirements` 数组尾项 `"docs/RELEASE.md"` 与 `docRoot.design` 的 `"docs/TEST-ENV-ECS.md"`）⇒ 兄弟项目里存在同名**目录**或代码档时，本仓一条真断链（含拼错的 `.mjs` 路径）会被「真身存在」消音。判据文本（设计档 §3 ∥ 需求档 §3「跨仓引用不算断链」）未限定档类，故这是判据面缺口而非实现违约。修法：消音限文档面（`.md` ∥ 无扩展名），或对非文档目标另立一条裁定并同轮写进两份权威档。 |
+| 4 | 🟡 | New | ② 支语义面：`siblingProjects(parent)` 的清单**含本仓自己**（`parent/proj-a` 同样持 manifest，只是那条路径在本仓分支已先查过、无害），而更实质的是同一个 raw token 会被 ① 与 ② 各试一次，token 自身**不携带**「这条引用写在某个兄弟仓内部」这一信息 —— 它是从 src 仓抽出的原文。各仓文档树同构（本仓 `docRoot` 的 requirements ∥ design 各支都以 `docs/…` 起头，兄弟仓同形），于是本仓一条**真**断链只要某个持 manifest 的兄弟仓恰好有同相对路径的档就被消音。成文判据同载两形（设计档 §3「② 项目内相对形」∥ 需求档 §3「跨仓引用不算断链」），故实现与判据一致、这是判据面缺口而非实现违约，且错误方向偏保守（少报不多报）。修法：要么去 ② 支（① 支已覆盖移交方那 26 条的形），要么给 ② 支一条可判的限定，并把选定判据同轮写回设计档 §3 ∥ 需求档 §3。 |
+| 5 | 🔵 | New | `siblingCache` 为模块级 `Map`、按父目录键存活，无失效面：设计档 §6 对 `process-docs.mjs` 谓词写明「不设模块级缓存：并发查询不同 root 时共享一份缓存会串味」，本处是同一形态的相反取舍。代价可接受（陈旧窗 = 一次重建，头注已记），但 `thincoder graph rebuild` 长驻进程内新建兄弟仓当次不可见。修法：在设计档 §6 `edges.mjs` 行补一句该缓存与谓词缓存的不同取舍，免得下一个人按 §6 那句去「修」。 |
+| 6 | 🔵 | New | `resolvesInSiblingProjects` 的 `existsSync` 调用在每条落空引用上串行跑（① 支两次 + ② 支每兄弟一次），无「本仓命中即短路」以外的记忆化；大规模重建时为纯 fs（量级未实测）  syscall 放大。修法：按需给 `rawDst` 级 memo，或在设计档记一次实测读数说明量级可接受。 |
+| 7 | 🔵 | New | 测试文件顶部两行 import 同源同档、可合为一行（`import { rebuildEdgesInTx } from "…/edges.mjs"` ∥ `import { resolvesInSiblingProjects } from "…/edges.mjs"`）。修法：合为一条具名 import。 |
+
+四条 🟡 均为**可选**（无一条标 must-fix）：#1 的分支条件在两支逐字同形、#2 的 escapes 例是批内测试（收口即删）、#3 ∥ #4 属判据面而非实现违约。错误方向一律偏保守（消音 = 少报断链，不多报）。
+
+**计数**：🔴 0 · 🟡 4 · 🔵 3。
+
+VERDICT: pass
+
 ## §4 用户批准（主 agent）
 
 - **授权**：AUTO 模式（全程自动批准）；上游授权链 = 用户「修」裁定（#257）+ 对方会话复测回执（证伪我方推断、给出真因分桶）。

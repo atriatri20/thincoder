@@ -7,12 +7,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { DatabaseSync } from "node:sqlite"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { rebuildEdgesInTx } from "../../thincoder-core/doc-graph/edges.mjs"
-import { resolvesInSiblingProjects } from "../../thincoder-core/doc-graph/edges.mjs"
+import { rebuildEdgesInTx, resolvesInSiblingProjects } from "../../thincoder-core/doc-graph/edges.mjs"
 
 function makeWorkspace() {
   const ws = mkdtempSync(join(tmpdir(), "ws-crossrepo-"))
@@ -27,16 +26,16 @@ function makeWorkspace() {
   return { ws, projA, projB }
 }
 
-function mkDb(rawRefs) {
+function mkDb(rawRefs, { src = "docs/a.md", kind = "doc-path" } = {}) {
   const db = new DatabaseSync(":memory:")
   db.exec(`CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT, lang TEXT, lines INTEGER, namespace TEXT)`)
   db.exec(`CREATE TABLE exports (file TEXT, symbol TEXT)`)
   db.exec(`CREATE TABLE headings (file TEXT, title TEXT, level INTEGER, line INTEGER)`)
   db.exec(`CREATE TABLE raw_refs (file TEXT, kind TEXT, raw TEXT, detail TEXT, line INTEGER)`)
   db.exec(`CREATE TABLE edges (src TEXT, dst TEXT, kind TEXT, detail TEXT, line INTEGER, state TEXT, symbol TEXT)`)
-  db.prepare("INSERT INTO files VALUES (?, 'doc', 'md', 10, null)").run("docs/a.md")
-  const ins = db.prepare("INSERT INTO raw_refs VALUES (?, 'doc-path', ?, '', ?)")
-  for (const [raw, line] of rawRefs) ins.run("docs/a.md", raw, line)
+  db.prepare("INSERT INTO files VALUES (?, 'doc', 'md', 10, null)").run(src)
+  const ins = db.prepare("INSERT INTO raw_refs VALUES (?, ?, ?, '', ?)")
+  for (const [raw, line] of rawRefs) ins.run(src, kind, raw, line)
   return db
 }
 
@@ -87,12 +86,34 @@ test("轴 3 · 无 manifest 的兄弟目录不算引用依据（不拿盘上任�
   }
 })
 
-test("轴 3 · escapes 闸先行：`../` 与绝对形仍一律不落 missing（与兄弟解析互不越界）", () => {
+test("轴 3 · `code-cites` 支同闸（评审 #2）：源码头注引兄弟仓档也不落 missing", () => {
   const { ws, projA } = makeWorkspace()
   try {
-    const db = mkDb([["../proj-b/docs/design/peer-design.md", 1], ["/abs/peer-design.md", 2], ["docs/inner/x/../../../outside.md", 3]])
+    const db = mkDb([["proj-b/docs/design/peer-design.md", 3]], { src: "docs/a.mjs", kind: "code-cites" })
     rebuildEdgesInTx(db, projA)
-    assert.deepEqual(missingOf(db), [], "越根形由 escapes 闸拦在兄弟解析之前")
+    assert.deepEqual(missingOf(db), [], "两条 missing 分支同闸，另一条漏接就是半截修复")
+  } finally {
+    rmSync(ws, { recursive: true, force: true })
+  }
+})
+
+test("轴 3 · escapes 闸先行：越根形一律不落 missing（与兄弟解析互不越界）", () => {
+  const { ws, projA } = makeWorkspace()
+  try {
+    // 判别力（评审 #1 · 变异测试实证）：两条越根引用的**目标在盘上都不存在** ——
+    // 拿盘上真存在的跳仓档做夹具时，删掉 escapes 闸仍会经 `existsSync(resolve(root, …))` 通过
+    //（实测变异体下五例全绿、判别力为零），闸就白写了。只拿真不存在的路径，闸一失效就落 missing。
+    const db = mkDb([["../nowhere/gone.md", 1], ["docs/../outside-deleted.md", 2]])
+    rebuildEdgesInTx(db, projA)
+    assert.deepEqual(missingOf(db), [], "越根形由 escapes 闸拦在兄弟解析之前（闸失效时本例转红）")
+    // 反面对照：同样不存在、但**不**越根的短尾路径必须落 missing —— 证明上一条的「空」不是全体放行。
+    const db2 = mkDb([["nowhere/also-gone.md", 1]])
+    rebuildEdgesInTx(db2, projA)
+    assert.deepEqual(missingOf(db2), ["nowhere/also-gone.md"], "不越根的真空引用仍报缺")
+    // code-cites 支同形覆盖：两支的 escapes 表达式逐字相同，但分支各自判 —— 只锁 doc-path 会留半面。
+    const db3 = mkDb([["../nowhere/gone.md", 1]], { src: "docs/a.mjs", kind: "code-cites" })
+    rebuildEdgesInTx(db3, projA)
+    assert.deepEqual(missingOf(db3), [], "code-cites 支的 escapes 闸同判")
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
