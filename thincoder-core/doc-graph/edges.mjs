@@ -6,7 +6,7 @@
  * 零向量猜测、零反引号统计。`rebuildEdgesInTx` 只吃一个已打开的 db，事务由调用方持有 ——
  * 增量同步与「只重建边表」两条路径共用它，谁的边界谁负责 COMMIT。
  */
-import { existsSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 import {
@@ -26,29 +26,35 @@ const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时�
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
 
-/** 断链判据的跨仓预解析（2026-12-14 · 轴 3 · 轮次 1 评审修订）：带目录段的路径在本仓落空后、
+/** 断链判据的跨仓预解析（2026-12-14 · 轴 3 · 台账 #258 立 ∥ #259 重校准）：带目录段的路径在本仓落空后、
  *  宣布 missing 前，再看它是不是**工作区根相对的跨仓引用**：第一段就是一个**持 manifest 的兄弟项目名**
  *  且目标在 `parent/<path>` 真存在 ⇒ 按设计档「盘上真不存在才落 missing」的成文判据不该记断链。
- *  两条限定各删了一类误报（都是评审拓出来的）：
- *  - **只按工作区父目录解析，不再另试「各兄弟目录内相对」那一支**（轮次 1 评审 #4）：raw token 不携带
+ *  三条边界（各有实测依据）：
+ *  - **只按工作区父目录解析，不再另试「各兄弟目录内相对」那一支**（#258 轮次 1 评审 #4）：raw token 不携带
  *  「写在哪个仓内部」这个信息，而各仓文档树同构（`docs/…` 起头），那一支会把**本仓真断链**在兄弟仓
- *  恰有同相对路径时一并吞掉；① 支已覆盖跨仓引用的全部已知形（移交方那 26 条逐条属之）。
- *  - **消音只限文档面**（`.md` ∥ 无扩展名；轮次 1 评审 #3）：本仓 `docRoot` 实测含非 `.md` 成员
- *  （`docs/RELEASE.md` 类标准档是 .md，但 `index.docCheckExcludePaths` ∥ 代码目录同名形都存在）——
- *  兄弟仓里恰好有一个同名代码目录不是引用成立的依据，代码引用的断链照报。
+ *  恰有同相对路径时一并吞掉。
+ *  - **目标是文件才算数，目录不算**（#259 重校准，取代 #258 的「消音只限文档面」档类闸）：那档闸没防住它
+ *  要防的东西 —— `existsSync` 对目录返 true，而「无扩展名」恰被它放行，`<仓>/docs` 这类形照样消音（实测）；
+ *  同时它误杀了真引用：多仓工作区里 `database/bms_op/…/x.sql`、`thin4/public/…/y.mjs` 这类跨仓代码引用
+ *  真身在兄弟仓，对方实测 19 条。防误消音的真防线是**精确全路径 + manifest 闸限首段**（拼错的、示意性的
+ *  路径根本匹配不上），不是按扩展名分类。
+ *  - **首段必须点名一个兄弟仓**：工作区根相对但首段不是仓名的形（`v2/logbook.md` 这类）不在本判据内 ——
+ *  那属上面删掉的第②支语义，重开它需要可判的限定，#259 不做。
  *  另两条边界：只做一层存在性判定，零建图、零跨仓边——边的 `dst` 仍是原文路径，本函数只决定
  *  「报不报缺」；越根形（`../` ∥ `/` ∥ 中段 `/../`）由调用方的 escapes 闸先行拦截，不进本判据。 */
 export function resolvesInSiblingProjects(root, rawDst) {
   const rootAbs = resolve(root)
   const parent = dirname(rootAbs)
   if (!parent || parent === rootAbs) return false
-  const parts = slash(rawDst).split("/")
-  const base = parts[parts.length - 1] ?? ""
-  const ext = base.includes(".") ? base.slice(base.lastIndexOf(".")) : ""
-  if (ext !== ".md" && ext !== "") return false
-  const firstSeg = parts[0]
+  const firstSeg = slash(rawDst).split("/")[0]
   if (!firstSeg || !existsSync(join(parent, firstSeg, "PROJECT-MANIFEST.json"))) return false
-  return existsSync(join(parent, rawDst))
+  try {
+    // 目录不算「引用成立」：`existsSync` 对目录返 true，不分辨就会拿一个同名的仓内目录
+    // （`<仓>/docs`）把一条真断链消音。
+    return statSync(join(parent, rawDst)).isFile()
+  } catch {
+    return false
+  }
 }
 
 /** 仓里的「库」= 路径首段（`db_b/procedures/...` → `db_b`）；仓根档没有库目录，返回 `""`。 */

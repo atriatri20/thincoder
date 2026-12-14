@@ -4,7 +4,7 @@
 > 编制：主 agent · 2026-12-14 · 来源 = 跨实例复测回执证伪我方「旧库残留」推断（63 条 = 26 裸跨仓 + 37 短尾 ∥ 0 条 `../`）；#257 轴 2 的同线程延伸。
 > 台账 = #258「crossrepo missing scope」（TUI · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-14
 - **自动推进**：未授权 · 本批尚无批级授权
 批起 sha = 204c8e9a5c0b92a03b37e49eb14d9bb1f9f4146e
 - **条目**：断链存在性判据跨仓化——带目录段的裸路径在本仓落空后、宣布 missing 前，对两种形（工作区根相对 ∥ 项目内相对）再做一层兄弟项目存在性判定（manifest 闸）。台账 #258（#257 轴 2 同线程延伸，跨实例复测回执驱动）。
@@ -28,6 +28,9 @@
 | docs/batches/2026-12-14-crossrepo-missing-scope.test.mjs | —（批内单测，收口删） |
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -68,6 +71,24 @@ VERDICT: pass
 VERDICT: changes-required
 
 计数：🔴 2（Unfixed 0 · New 2）· 🟡 4（Fixed 3 · Unfixed 1）· 🔵 3（Fixed 2 · Accepted 1）
+
+### 轮次 3（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🟡 | Fixed | 夹具 kind 已订正：`kind: "code-cite" })`（`mkDb([["proj-b/docs/design/peer-design.md", 3]], …)`）∥ 分支 `if (r.kind === "code-cite") {` |
+| 2 | 🟡 | Fixed | 维持：「越根且不存在」形 `["../nowhere/gone.md", 1]` ∥ 反面对照「不越根的真空引用仍报缺」 |
+| 3 | 🟡 | Fixed | 维持：`if (ext !== ".md" && ext !== "") return false` |
+| 4 | 🟡 | Fixed | 维持：「只按工作区父目录解析，不再另试「各兄弟目录内相对」那一支」 |
+| 5 | 🔵 | Fixed | 维持：`siblingCache` 全仓无实现 |
+| 6 | 🔵 | Accepted | 维持：② 支删除后剩余 existsSync 面最小，memo 可选 |
+| 7 | 🔵 | Fixed | 维持：单条具名 import |
+| 8 | 🔴 | Fixed | 残桩已清除：code-cite 支 escapes 现为完整表达式「`rawDst.startsWith("/") \|\| rawDst === ".." \|\| rawDst.startsWith("../") \|\| rawDst.includes("/../") \|\| rawDst.endsWith("/..")`」，全文无 MUTATION 残桩 |
+| 9 | 🔴 | Fixed | db3 kind 订正为 `"code-cite"`，并新增正对照 db4：「code-cites 支的真空引用仍报缺（闸失效时本条转红）」⇒ 落空支获判别力 |
+
+VERDICT: pass
+
+计数：Fixed 8 · Accepted 1 · Unfixed 0 · New 0
 
 ## §4 用户批准（主 agent）
 
