@@ -62,11 +62,27 @@ VERDICT: pass
 
 
 
-- **实施**：`edges.mjs` +`siblingProjects`（按父目录缓存，陈旧窗 = 一次重建）∥ +`resolvesInSiblingProjects`（两支、manifest 闸、工作区父目录基准）∥ `code-cites` ∥ `doc-path` 两条 missing 分支同闸接入。
+- **实施**：`edges.mjs` +`resolvesInSiblingProjects`（manifest 闸 ∥ 工作区父目录基准；初版含「各兄弟目录内相对」第二支，评审响应轮已删，见下）∥ `code-cites` ∥ `doc-path` 两条 missing 分支同闸接入。
 - **过程账（如实）**：首轮实现犯了两处真错，均由**自家单测当场抓住**——① 只试 ② 支致项目段重复（探针坐实 `proj-b/proj-b/…`）；② ① 支漏 manifest 闸致无 manifest 目录消音（「无 manifest 兄弟不算引用依据」例首跑即红）。修正后四例全绿。另有**次序违规**（首轮改动先于建批，见 §2）。
 - **成文同轮**：设计档 §3 断链判据段新增「跨仓存在性预解析」条 ∥ 需求档 §3 新增「跨仓引用不算断链」条。
 - **验证**：批内单测 4/4 ∥ 图谱金标 14/14（`no-missing-edge-pointing-at-existing-file` 171 条方向全成立）∥ 集成 `doc-anchor-graph` 7/7 ∥ lint Syntax OK。
 
+- **评审响应轮（轮次 1 · VERDICT: pass · 🔴0 🟡4 🔵3）——四条 🟡 全处置，三条 🔵 各有归属**（编号按评审 §3 结论表原文）：
+  - **#1（🟡）`code-cites` 支零夹具**：新增第四例——`kind = 'code-cites'` 的 raw_ref 指向兄弟项目真身，断言 `missing` 为空；第五例再加一条 `code-cites` 越根形，两支都有直接夹具（只锁 `doc-path` 会留半面）。
+  - **#2（🟡）判别力 —— 变异测试实证，结论比评审所指更硬**：评审指出第四例「删掉整个 `resolvesInSiblingProjects` 仍全绿」。按建议加 `existsSync` 夹具前提后**再注入变异**（`escapes = false`）复跑，**五例仍全绿**——加前提也不够。根因：`../proj-b/docs/design/peer-design.md` 经 `resolve(root, …)` 落在 `<ws>/proj-b/…`，那个文件**真存在** ⇒ 闸删了也经 `existsSync` 通过。改用「越根**且盘上不存在**」的形（`../nowhere/gone.md` ∥ `docs/../outside-deleted.md`）+ 不越根反面对照后，第二次变异实测**第五例转红**（`['../nowhere/gone.md','docs/../outside-deleted.md']`）⇒ 判别力坐实。变异体两次均已回滚，回滚后 5/5 复绿。
+  - **#3（🟡）消音只限文档面**（`.md` ∥ 无扩展名）：兄弟仓里恰好有个同名代码目录不是引用成立的依据，代码引用的断链照报。
+  - **#4（🟡 真缺口，最严重）删「各兄弟目录内相对」支**：raw token 不携带「写在哪个仓内部」这个信息，而各仓文档树同构（`docs/…` 起头）——那一支会把**本仓真断链**在兄弟仓恰有同相对路径时一并吞掉。收窄后只认工作区根相对一支（第一段 = 持 manifest 的兄弟项目名 + `parent/<path>` 真存在），它已覆盖移交方那 26 条的**全部**已知形；两份权威档同轮收窄。
+  - **#5（🔵 `siblingCache` 无失效面）随 #4 消解**：删 ② 支后 `siblingProjects` ∥ `siblingCache` 整体失去消费方，已连 import 一并删除——缓存不存在了，取舍句无须再写。
+  - **#6（🔵 fs syscall 量级）随 #4 一并缩小**：删 ② 支后每条落空引用至多两次 `existsSync`（manifest 闸 + 目标档），无缓存无放大；且只在落空路径上跑。未做实测，量级判断以「每引用两次 stat、非每文件」为据。
+  - **#7（🔵 import 合并）**：两处 import 并为一行。
+- **关联清理（F-R24c）**：#4 删支后 `siblingProjects` ∥ `siblingCache` ∥ `readdirSync` import 三处失去消费方（全仓 grep 零命中，只在该块内自引用）——当场清掉，不列新债。
+- **成文同轮收窄**：设计档 §3 「跨仓存在性预解析」段改为「只认一种形」+ 新增「为何只留这一支」∥「判别力靠变异测试坐实」两条 ∥ 需求档 §3 边界句去掉「两种形」表述。
+
 ## §6 验证与收口（父代理）
 
 - 待评审后补齐。
+
+- **评审响应轮验证读数**：批内单测 5/5 pass（新增 `code-cites` 同闸例 ∥ escapes 判别力例含反面对照）∥ 图谱金标 14/14（`no-missing-edge-pointing-at-existing-file` 170 条方向全成立）∥ 集成 `doc-anchor-graph` 7/7 ∥ lint Syntax OK ∥ doc_check gate PASS。
+- **变异测试两轮**（评审 #1 的判别力实证）：变异 1（`code-cites` 支）⇒ 五例全绿 = 原夹具无判别力；变异 2（`doc-path` 支，新夹具）⇒ 第五例转红 = 判别力成立。两个变异体均已回滚，回滚后 5/5 复绿。
+- **提交**：`13ad7621`（评审响应轮五档）∥ `efc17e99`（死代码清理）。
+- 未跑仓根全量集成（not integration-test verified —— 改动面收在 `edges.mjs` 单点，三条定向面已覆盖）。
