@@ -96,6 +96,12 @@ VERDICT: changes-required
 - **关联清理（F-R24c）**：#4 删支后 `siblingProjects` ∥ `siblingCache` ∥ `readdirSync` import 三处失去消费方（全仓 grep 零命中，只在该块内自引用）——当场清掉，不列新债。
 - **成文同轮收窄**：设计档 §3 「跨仓存在性预解析」段改为「只认一种形」+ 新增「为何只留这一支」∥「判别力靠变异测试坐实」两条 ∥ 需求档 §3 边界句去掉「两种形」表述。
 
+- **评审响应轮（轮次 2 · 2 🔴）——两条全处置，其中一条是我自己引入的真 bug**：
+  - **🔴-1 变异体残桩进主干**：`edges.mjs` L256 `const escapes = false // MUTATION-TEST2` 随前两次提交（`13ad7621` ∥ `efc17e99`）进了主干——我上一轮的回滚只覆盖 doc-path 支，code-cites 支的漏了。后果：该支越根闸全关，越根代码引用会照落 missing。已还原完整判据；**grep 全档确认 `MUTATION` ∥ `escapes = false` 字面绝迹**（吸取残桩教训，这回不靠目测）。
+  - **🔴-2 夹具 kind 写错 ⇒ 第四例空跑**：夹具写成 `kind: "code-cites"`（复数），而抽取面落库真值是**单数** `"code-cite"`（`store.mjs` L183 `insRef.run(rel, "code-cite", …)` ∥ `edges.mjs` L234 分支判的也是单数）⇒ 那条例子根本没进任何分支。改单数 ∥ 再补一条走 code-cites **missing 分支**的正对照（db4：不越根的真空引用必须落 missing）——评审指出 `../` 目标不存在时 `resolveDocPath` 给不出结果、进的是最下面那条 `else if` 分支，拿能被上面分支接住的形做夹具仍零覆盖。
+  - **判别力实证**：注入变异（code-cites 支 `escapes = false`）⇒ 第五例**转红**（`['../nowhere/gone.md']`）；回滚 + grep 确认绝迹后 5/5 复绿。两支各自都实证了「闸被关 ⇒ 测试能抓住」。
+- **教训入档**：变异测试的回滚步骤必须配 grep 自检（`MUTATION` 字面 ∥ 变异标记），不能只看 `git status` —— 残桩能跟着正常提交一起走。
+
 ## §6 验证与收口（父代理）
 
 - 待评审后补齐。
@@ -104,3 +110,5 @@ VERDICT: changes-required
 - **变异测试两轮**（评审 #1 的判别力实证）：变异 1（`code-cites` 支）⇒ 五例全绿 = 原夹具无判别力；变异 2（`doc-path` 支，新夹具）⇒ 第五例转红 = 判别力成立。两个变异体均已回滚，回滚后 5/5 复绿。
 - **提交**：`13ad7621`（评审响应轮五档）∥ `efc17e99`（死代码清理）。
 - 未跑仓根全量集成（not integration-test verified —— 改动面收在 `edges.mjs` 单点，三条定向面已覆盖）。
+
+- **评审响应轮（轮次 2）验证读数**：批内单测 5/5 pass ∥ 图谱金标 14/14 ∥ 集成 `doc-anchor-graph` 7/7 ∥ lint Syntax OK ∥ grep 确认变异残桩绝迹 ∥ 变异实证累计两轮（doc-path 支 ∥ code-cites 支各自「闸关 ⇒ 转红」）。提交 `7fcadfa5`（残桩清除 + 夹具 kind 订正 + code-cites 正对照）。
