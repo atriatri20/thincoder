@@ -59,7 +59,7 @@
 2. **待发号 = 当月已发最高号 + 1**；发布前查当月双源最高 + 当前月（期望号 = `0.<当月>.<月内序号>`；各端包清单的版本号 ≠ 期望号 → 先纠正）。
 3. **月切换硬规则**：新月份第一次发布 = `0.<当月>.1`（月内计数每月重置，CalVer 语义）。
 4. **缺口 / 越月号不补**：已发缺口不补发；越月预占号作废，其内容归入实际发布月；后续发布不得制造新缺口。
-5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）· **渲染核（`@thincoder/render-core`）**各自独立计数，互不挤占。渲染核同制同规则、**随发布轮抬版，不固定 `0.1.0`**：它不入 npm 发布序列（§5.5），号源 = 源树 `thincoder-render-core/package.json`。**生效边界**：本规则自下一发布轮起执行——本轮已发产物内嵌的仍是抬版前的号，不追溯。
+5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）· **渲染核（`@thincoder/render-core`）**各自独立计数，互不挤占。渲染核同制同规则、**随发布轮抬版，不固定 `0.1.0`**：它自 2026-12-14 轮起入 npm 发布序列（§5.5），号源 = 源树 `thincoder-render-core/package.json`。**生效边界**：本规则自下一发布轮起执行——本轮已发产物内嵌的仍是抬版前的号，不追溯。
 6. **号是否被占用，查发版目的地，不查 git**：判据 = npm registry 的版本表（`npm view <包名> versions --json`）与插件市场的版本表（`npx @vscode/vsce show <扩展> --json`）——版本表里没有该号 ⇒ 可发。**git tag 不作判据**：tag 是发版点标记，与「这个号能不能发」无关；仓里某个历史 `v0.11.1` 存在，不表示 11 月不能发 `0.11.1`。
 
 > **tag 重名 ≠ 号被占用**：git ref 必须唯一，同号只由首发单元使用裸 tag，其他单元不另打同号 tag；规则见 §5.5，版本号本身不受影响。
@@ -171,7 +171,7 @@
    **CHANGELOG 条目在发布轮回填**，取材于批档 §5 提交集与提交标题，开发批不逐条追写。
 
    **附带**：CLI README 的 Changelog 摘要节同步补新版本段；它是面向 npm 用户的英文精要，不是 CHANGELOG 全量镜像。
-3. **version bump**：各端包清单的版本改到期望号（**含渲染核** `thincoder-render-core/package.json`——它不入发布序列但号随轮抬，§4.2 步骤 5）（**JSON.parse → 改字段 → JSON.stringify**——禁 PowerShell `Set-Content -Encoding UTF8`：会写 BOM `EF BB BF`，JSON 解析失败、发布门崩）。
+3. **version bump**：各端包清单的版本改到期望号（**含渲染核** `thincoder-render-core/package.json`——它随轮抬版并入 npm 发布序列，§4.2 步骤 5）（**JSON.parse → 改字段 → JSON.stringify**——禁 PowerShell `Set-Content -Encoding UTF8`：会写 BOM `EF BB BF`，JSON 解析失败、发布门崩）。
 4. **依赖核对**：三产品（CLI ∕ VSC ∕ 桌面）`@thincoder/core` 声明与本次核版本对齐（§4.3——形 = caret，值 = 本次核发行版；核发新号后同步收正）；渲染核抬版后，**其消费方声明同步收正**（`thincoder-server/package.json` 的 `@thincoder/render-core` caret，Dockerfile 走本地 tgz 满足）。
 5. **发布轮批档**（`docs/batches/<日期>-release.md`，每轮发布建一档）：**§2 = 薄节**，只写一句话方案与可选的就位实读小表。方案单源 = 本档 §5；候选号、逐端条目集、命令、判据和回退均引用主线，不做逐端方案展开。
 
@@ -239,8 +239,6 @@ npm install --install-links             # link → registry 真实拷贝
 **render-core（`@thincoder/render-core`）自 2026-12-14 轮起入 npm 发布序列**：`@thincoder/server` 的 npm 安装路（`npm i -g @thincoder/server`）须随包解析该依赖，registry 无包 ⇒ 404（2026-12-14 用户报障，台账 #255）。**发布不改变内嵌形态**：VSC vsix 仍 link 形 + `--follow-symlinks`、桌面仍物化（源树实拷）、Docker 构建仍可用本地 tgz 满足——npm 发布是新增面，不是替换面。
 
 **号源与随轮抬版不变**（§4.2 步骤 5）：源树 `thincoder-render-core/package.json` 声明 `publishConfig.access = "public"`，npm 版本号与内嵌副本版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的是同一个号——抬版即同步发。
-
-**它的号仍按 §4.2 步骤 5 随轮抬版**：内嵌副本的版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的就是源树这个号。
 
 **两打包窗内嵌形随打包器**：
 - **VSC vsix** = **link 形 + `--follow-symlinks`**。`npm install --install-links` 物化对 render-core 不可执行，vsce 依赖检测失败会使打包硬失败；`publish-all.mjs` 段 0.5 在打包前自动把物化态拉回 link 形。

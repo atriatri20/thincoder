@@ -245,7 +245,7 @@ CommonMark 软换行由 `md()` 与 `mdInline()` 输出为换行字符，代码�
 
 ## 5. 发行、会话恢复与验证
 
-当前包元数据提供通配子路径导出与 public publish access；本档不据此宣称独立发布状态。VSC/Desktop 的随包和产物校验归各自发行文档。
+当前包元数据提供通配子路径导出与 public publish access；`@thincoder/render-core` 自 2026-12-14 轮起入 npm 发布序列（`docs/RELEASE.md` §5.5），号源与随轮抬版不变——npm 版本号与内嵌副本版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的是源树 `package.json` 同一个号。VSC/Desktop 的随包和产物校验归各自发行文档。
 
 核不持有宿主会话存储。live 子块只存在当前内存模型；归档后由宿主记录保存 meta/rows 并重建。增量 Markdown 的缓存只在目标元素 `_liveMd` 上，外部覆写或换文触发全绘，不跨会话复用。
 
