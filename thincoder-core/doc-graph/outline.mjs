@@ -297,7 +297,8 @@ export async function queryOutline(root, { paths, glob, query = "", depth, inclu
   if (effectiveGlob) {
     const parts = splitGlobPatterns(effectiveGlob)
     if (parts.length === 0) throw new Error(`repo_graph(outline)：非法 glob：${effectiveGlob}`)
-    // glob 匹配的是根内 rel 路径：绝对模式永远匹配不上任何 rel，只会静默零匹配 —— 明确拒绝，不把「用错了」说成「没有」。
+    // 根扫描调用方拒一切绝对形（`/` 与盘符跨平台判——盘符只判单平台会让另一平台漏进静默零匹配）；
+    // 方言层的「前导 `/` 锚根」语义属 glob/grep 过滤面，不经本判据。明确拒绝，不把「用错了」说成「没有」。
     const absPart = firstAbsoluteGlobPattern(effectiveGlob)
     if (absPart) throw absoluteGlobRejection(absPart)
     let match

@@ -17,6 +17,7 @@
  */
 
 import { isAbsolute } from "node:path"
+import { isAbsolute as isPosixAbsolute } from "node:path/posix"
 
 const BRACE_OPEN = "\u0003", BRACE_SEP = "\u0004", BRACE_CLOSE = "\u0005"
 const EXT_GLOB_RE = /[@?+*!]\(/
@@ -125,13 +126,17 @@ export function isBareWordPattern(part) {
 }
 
 /** First ABSOLUTE pattern among the whitespace-split parts (leading "!" stripped), or `null`.
- *  Glob matching runs against root-relative paths, so an absolute pattern can never match
- *  anything — every caller that scans a root must REJECT it instead of reporting a silent
- *  zero-match. Two callers share this one predicate (the `repo_graph` tool face and
+ *  Absolute = leading "/" or a drive letter, judged on BOTH platforms — `D:/x` counts as
+ *  absolute only under win32's isAbsolute, so a single-platform check would let the other
+ *  platform's drive form fall into the silent zero-match this predicate exists to prevent
+ *  (2026-12-14 · #256). The dialect's leading-"/" root-anchor meaning lives on the glob/grep
+ *  filter faces (they never consult this predicate); root-SCANNING callers still reject
+ *  every absolute form — for them an absolute pattern names a locator mistake, the answer
+ *  is `paths`. Two callers share this one predicate (the `repo_graph` tool face and
  *  `doc-graph/outline.mjs`); writing it once here keeps the judgement from drifting into two
  *  copies with the same error sentence. */
 export function firstAbsoluteGlobPattern(expr) {
-  return splitGlobPatterns(expr).map((p) => p.replace(/^!/, "")).find((p) => isAbsolute(p)) || null
+  return splitGlobPatterns(expr).map((p) => p.replace(/^!/, "")).find((p) => isAbsolute(p) || isPosixAbsolute(p)) || null
 }
 
 /** Canonical rejection for an absolute glob pattern handed to a root-scanning caller.

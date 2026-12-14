@@ -34,10 +34,12 @@ test("前导斜杠模式：锚定搜索根（修静默零命中）", () => {
   assert.equal(mk("/README.md")("docs/README.md"), false, "不下沉")
 })
 
-test("排除侧同方言：无分隔符排除按文件名任意深度", () => {
+test("排除侧同方言：无分隔符排除按文件名任意深度；前导 `/` 排除锚定搜索根", () => {
   assert.equal(mk("!test/**")("test/a.mjs"), false, "目录段排除不变")
   assert.equal(mk("*.mjs !*.d.mjs")("a/x.d.mjs"), false, "无分隔符排除也任意深度")
   assert.equal(mk("*.mjs !*.d.mjs")("a/x.mjs"), true, "include 侧照常")
+  assert.equal(mk("*.md !/dist/**")("dist/a.md"), false, "前导 `/` 排除锚根：根级 dist/ 被排")
+  assert.equal(mk("*.md !/dist/**")("src/dist/a.md"), true, "非根级 dist/ 不被排（锚定语义）")
 })
 
 test("glob 工具裸词支（bareWord）不回归", () => {

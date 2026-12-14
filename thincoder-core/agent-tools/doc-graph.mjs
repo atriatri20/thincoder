@@ -107,8 +107,8 @@ async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutline
     const hasGlob = typeof args?.glob === "string" && args.glob.trim() !== ""
     const hasQuery = typeof args?.query === "string" && args.query.trim() !== ""
     if (!hasPaths && !hasGlob && !hasQuery) await queryOutlineImpl(candidates[0].root, {})
-    // 绝对 glob 同理是与具体哪个仓无关的「调用方用法错」：它一律命中不了任何 rel，先抛一次，
-    // 不降级成 N 段「该子仓查询失败」再让模型从重复行里自己拼出原因。
+    // 绝对 glob 同理是与具体哪个仓无关的「调用方用法错」：根扫描调用方拒一切绝对形（`/` 与盘符跨平台判），
+    // 先抛一次，不降级成 N 段「该子仓查询失败」再让模型从重复行里自己拼出原因。
     // glob 形的 `query` 会被 `outline.mjs` 的便捷路由当成 `effectiveGlob`（无 paths、无 glob 时），
     // 所以这条预检必须一并盖住它 —— 否则它绕过这里，同样退化成 N 段重复行。
     if (hasGlob || (!hasPaths && hasQuery && looksLikeGlob(args.query))) {
@@ -199,7 +199,7 @@ function makeRepoGraphTool(docName) {
         },
         glob: {
           type: "string",
-          description: "For `outline`: glob pattern for batch inspection (e.g. `docs/core/design/*.md`, supports `**`, `{a,b}`, `!exclude`). Resolved against `target` (defaults to the session cwd).",
+          description: "For `outline`: glob pattern for batch inspection (e.g. `docs/core/design/*.md`, supports `**`, `{a,b}`, `!exclude`; a pattern without a slash matches the file name at any depth, a pattern containing / stays anchored to the root). Resolved against `target` (defaults to the session cwd).",
         },
         target: {
           type: "string",
