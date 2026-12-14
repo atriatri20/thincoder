@@ -32,7 +32,10 @@ async function semanticCandidates(memory, q) {
     const { docSearch } = await import("../memory.mjs")
     const hits = await docSearch(memory, q, { limit: 5 })
     if (!Array.isArray(hits) || hits.length === 0) return ""
-    const rows = hits.map((r) => `  - ${String(r.path ?? "").replace(/\\/g, "/")} (L${r.line_start ?? 0}-L${r.line_end ?? 0})`)
+    // 每行带 origin（2026-12-15 · 台账 #260）：`docSearch` 每行已盖 origin（作用域 = 会话锚项目 ∥ 声明的
+    // publicRepos），但旧打印只取 path —— 本仓档与别仓档在输出里同形，读者无从分辨。跨 origin 候选
+    // **不滤除**（滤除要新通管道且丢真线索），点名它属于哪个 origin 即可。
+    const rows = hits.map((r) => `  - ${r.origin ? `[${r.origin}] ` : ""}${String(r.path ?? "").replace(/\\/g, "/")} (L${r.line_start ?? 0}-L${r.line_end ?? 0})`)
     return ["[语义候选 · 非图谱 · doc_search 同源]", ...rows, "图谱面确无此目标；以上为语义检索候选，未参与任何边计算。"].join("\n")
   } catch (error) {
     // 降级可见（设计 §4）：兜底段自身取回失败 ≠ 语义零命中，两者在输出上不得同形。
@@ -294,7 +297,8 @@ function makeRepoGraphTool(docName) {
         if (res?.notProject) return notProjectText(effectiveRoot, "context")
         // 落空兜底（需求 §3 ∥ 设计 §4）：单仓 missing ⇒ 原文案后附语义候选段；
         // ambiguous / 冷仓跳过不兜（前者该被精化重查，后者的降级说明已给 overview 出口）。
-        if (!res?.ok && !res?.ambiguous && !res?.skippedCold) {
+        // path-miss 不附语义候选（2026-12-15 · 台账 #260）：路径写错时语义候选是噪音，同名候选已在回执里。
+        if (!res?.ok && !res?.ambiguous && !res?.skippedCold && !res?.pathMiss) {
           const semantic = await semanticCandidates(ctx?.agent?.memory, q)
           if (semantic) return `${res.text ?? ""}\n\n${semantic}`
         }

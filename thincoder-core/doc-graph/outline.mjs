@@ -259,6 +259,7 @@ export async function queryOutline(root, { paths, glob, query = "", depth, inclu
 
   let effectivePaths = Array.isArray(paths) ? paths.filter((p) => typeof p === "string" && p.trim()) : []
   let sectionQuery = typeof query === "string" ? query.trim() : ""
+  let globTreeTotal = 0
 
   // 便捷路由：未传 paths 与 glob 时，允许直接用 query 传文件/目录路径（或 glob 模式）
   let effectiveGlob = typeof glob === "string" ? glob.trim() : ""
@@ -307,7 +308,11 @@ export async function queryOutline(root, { paths, glob, query = "", depth, inclu
     } catch (e) {
       throw new Error(`repo_graph(outline)：非法 glob "${effectiveGlob}"：${e.message}`)
     }
+    // 树总数在循环里现成就有（2026-12-15 · 台账 #260）：glob 零命中时回执要能说
+    // 「树里共 N 档、模式匹中 0」——否则「模式写窄了」与「目录里真没有」在回执里同形。
+    globTreeTotal = 0
     for await (const rel of walkFiles(absRoot)) {
+      globTreeTotal += 1
       if (!match(rel)) continue
       addFile(join(absRoot, rel), rel, false)
     }
@@ -316,6 +321,11 @@ export async function queryOutline(root, { paths, glob, query = "", depth, inclu
   if (targets.length === 0) {
     if (excluded > 0) {
       return `[Outline] 未匹配到任何可判文件：匹配 ${excluded} 档，均为过程档并已默认过滤；传 includeProcessDocs=true 可取回。`
+    }
+    // glob 零命中 ≠ 目录空（2026-12-15 · 台账 #260）：含 `/` 的模式锚定全路径（#256 方言），
+    // `docs/design/*.md` 只匹顶层、子目录静默不命中——回执点名树内总数并给递归写法。
+    if (effectiveGlob && globTreeTotal > 0) {
+      return `[Outline] 未匹配到任何文件。glob「${effectiveGlob}」匹中 0 档、树内共 ${globTreeTotal} 档——含 / 的模式锚定全路径，只匹该层；递归子目录用 ** 段（如 \`docs/**/文件名.md\`）。`
     }
     return "[Outline] 未匹配到任何文件。"
   }
@@ -366,6 +376,9 @@ export async function queryOutline(root, { paths, glob, query = "", depth, inclu
   const modeLabel = sectionQuery ? `sections /${sectionQuery}/` : `outline · H1-H${mdMaxLevel}${mdCompact ? " 紧凑" : ""}`
   const metaParts = [`扫描 ${targets.length} 档`]
   if (sectionQuery) metaParts.push(`命中 ${hitCount} 档`)
+  // query 零命中时声明判据面（2026-12-15 · 台账 #260）：标题抽取是成文语义（设计 §3），但旧回执
+  // 只说「命中 0」——读者会以为正文也没查。一句声明把它与 doc_search 的分工说清。
+  if (sectionQuery && hitCount === 0) metaParts.push("query 仅匹配章节标题；正文检索用 doc_search")
   if (skippedBinary > 0) metaParts.push(`跳过 ${skippedBinary} 个二进制文件`)
   const procCount = includeProcessDocs ? includedProc : excluded
   if (procCount > 0) metaParts.push(processDocsReport(procCount, includeProcessDocs))

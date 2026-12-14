@@ -3,6 +3,8 @@
  *
  * 级别从硬到软，命中即停，每级都带 `matchTier` 让调用面能分辨置信度（Turn 0 只采纳前三档）：
  *  1. 精确路径 → 2. 路径后缀 → 3. 精确导出符号 → 4. 路径/符号子串 → 5. 文档候选词（反引号标识符与点分属性路径） → 6. 文档章节标题与多词 token。
+ *  4 与 5 之间有一道路径形未命中闸：含 `/` 且末段带已知扩展名的 query 在前四级落空后**不再**进模糊面，
+ *  改回 `kind = 'path-miss'` 并附同名候选（见该段注释）。
  *
  * 改进点 1（2026-11-30，需求 F4 契约修订）：2–4 级命中多个候选时不再自动展开第 1 候选 ——
  * 返回 `kind = 'ambiguous'` 并携带排序后的候选清单，由调用面拒绝展开（自动挑错候选会产出
@@ -22,7 +24,7 @@
  */
 import { basename } from "node:path"
 
-import { isTestFilePath } from "./code-parsers.mjs"
+import { CODE_EXTENSIONS, DOC_EXTENSIONS, isTestFilePath } from "./code-parsers.mjs"
 import { docTypeRank } from "./doc-types.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
@@ -155,6 +157,33 @@ export function resolveTargetInDb(db, rawQuery, isProc, opts = {}) {
       otherCandidates: [],
       byPath,
       files,
+    }
+  }
+
+  // 4.5 路径形未命中闸（2026-12-15 · 台账 #260）：这条 query 在指一个位置，不是在谈一个词。
+  //    形 = 含 `/` 且末段带已知扩展名（`bms_v2/procedures/voyage/case_main.sql`）。前四级全落空说明图里
+  //    没有这个路径；此时若继续落第 5/6 级，`QUERY_SPLIT_RE` 会把路径按 `/` 切成词去撞文档候选面，
+  //    于是「路径写错了」被当成概念查询、回一份无关档的必读包 —— 那是把拼写错误伪装成命中。
+  //    两个限定都不是装饰：
+  //    ① **要求含 `/`** —— 裸文件名（`case_main.sql`）落到 5/6 级是对的行为：反引号里提到过它的文档
+  //       确实算命中，而裸名在第 2 级已按 basename 判过一次，走到这里说明图里真没有这个名。
+  //    ② **要求已知扩展名** —— 判据只 import `code-parsers.mjs` 的两张表、不改表：那张表是语言支持面的
+  //       唯一真源，改它要同改需求档 ∥ 设计档 ∥ 模型可见面四处。表外的扩展名（`.mds` 这类拼错的）落回
+  //       模糊面，是既有行为，本闸不扩它的语义。
+  //    本函数是纯 DB 函数，只知道「图里没有」，不知道「盘上有没有」—— 所以这里只回结构化判定与同名候选，
+  //    分流（图过期 vs 路径不存在）交给调用方，那里才有 fs。
+  const lastSeg = qNorm.split("/").pop() ?? ""
+  if (qNorm.includes("/") && lastSeg.includes(".")) {
+    const ext = lastSeg.slice(lastSeg.lastIndexOf("."))
+    if (CODE_EXTENSIONS.has(ext) || DOC_EXTENSIONS.has(ext)) {
+      const sameName = files.filter((f) => !isProc(f.path) && basename(f.path).toLowerCase() === lastSeg)
+      const ranked = sortCandidates(sameName, isProc, layerTable)
+      return {
+        kind: "path-miss",
+        query: q,
+        candidates: ranked.slice(0, 8).map((f) => ({ path: f.path, lines: f.lines, kind: f.kind })),
+        candidatesTruncated: ranked.length > 8 ? ranked.length - 8 : 0,
+      }
     }
   }
 

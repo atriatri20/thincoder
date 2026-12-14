@@ -128,11 +128,34 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
     if (resolved.kind === "empty") {
       throw new Error("repo_graph(context)：query 缺失（请传源码路径、符号名、文档路径或关键词）")
     }
+    if (resolved.kind === "path-miss") {
+      // 路径形 query 且图里没有（2026-12-15 · 台账 #260）：分流两条真话。resolver 是纯 DB 函数，
+      // 只知道「图里无」；盘上有、图里没有 = 图可能过期（重建即愈）；盘上也没有 = 路径本身不存在
+      // （同名候选帮拼写，不当答案交付 —— 与 `symbol` 面的近似名同一条纪律）。
+      const absCand = isAbsolute(resolved.query) ? resolve(resolved.query) : resolve(absRoot, resolved.query)
+      if (existsSync(absCand)) {
+        return {
+          ok: false,
+          pathMiss: true,
+          readingPack: [],
+          text: `repo_graph(context)：${JSON.stringify(resolved.query)} 在盘上存在，但不在图谱库里 —— 图库可能过期，先跑 \`graph rebuild\`（或重开 CLI 让它懒增量）再查。`,
+        }
+      }
+      const candNote = resolved.candidates?.length
+        ? `\n图内同名候选（**不是**你传的那个路径，确认拼写或传候选路径重查）：${resolved.candidates.map((c) => c.path).join(" · ")}${resolved.candidatesTruncated ? `；另有 ${resolved.candidatesTruncated} 档未列出` : ""}`
+        : "\n图内无同名候选 —— 这条路径在本仓既不在图上也不在盘上。"
+      return {
+        ok: false,
+        pathMiss: true,
+        readingPack: [],
+        text: `repo_graph(context)：${JSON.stringify(resolved.query)} 形似路径但未命中——已查精确路径 ∥ 后缀 ∥ 子串 ∥ 符号 ∥ 文档候选词 ∥ 标题六面。${candNote}`,
+      }
+    }
     if (resolved.kind === "missing") {
       return {
         ok: false,
         readingPack: [],
-        text: `repo_graph(context)：未在仓库（${fileCount} 档）中找到与 ${JSON.stringify(query)} 匹配的文件或导出符号；可先调 action="overview" 查看全仓骨架。`,
+        text: `repo_graph(context)：未在仓库（${fileCount} 档）中找到与 ${JSON.stringify(query)} 匹配的文件、导出符号或章节标题（文件路径 ∥ 导出符号 ∥ 文档章节标题三面已查）；本动作不查文档正文——正文检索用 \`doc_search(query=...)\`。可先调 action="overview" 查看全仓骨架。`,
       }
     }
     if (resolved.kind === "ambiguous") {
