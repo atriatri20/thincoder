@@ -156,7 +156,16 @@ export function looksLikeGlob(s) {
  *  part runs the full brace/error dialect through globToRegex (excludes too).
  *  `opts` — `{ ignoreCase }` compiles every part with the `i` flag; `{ bareWord }`
  *  rewrites metacharacter-free includes and excludes into the recursive contains-word
- *  form. Both default off, so every existing caller keeps its behavior. */
+ *  form. Both default off, so the bareWord convenience stays opt-in per caller.
+ *
+ *  2026-12-14 (台账 #256) — ripgrep/git convention, dialect-wide: a part WITHOUT a
+ *  path separator matches the file NAME at any depth (`*.mjs` finds nested .mjs),
+ *  and a LEADING "/" anchors the part to the search root. Previously every part was
+ *  an anchored full match, so a bare "*.mjs" silently matched only the search root's
+ *  top level — the reported "glob filter kills hits" symptom (the tool's own
+ *  knowledge doc used '*.mjs' as its example, training the wrong intuition).
+ *  Parts containing "/" keep the anchored full match they always had; the bareWord
+ *  rewrite injects a separator of its own, so it is unaffected by either branch. */
 export function compileGlobMatchers(parts, opts = {}) {
   const flags = opts.ignoreCase === true ? "i" : ""
   const includes = []
@@ -166,7 +175,10 @@ export function compileGlobMatchers(parts, opts = {}) {
     if (part.startsWith("!")) excludes.push(part.slice(1))
     else if (part !== "") includes.push(part)
   }
-  const compile = (p) => globToRegex(p, flags)
+  const compile = (p) => {
+    if (p.startsWith("/")) return globToRegex(p.slice(1), flags)
+    return globToRegex(p.includes("/") ? p : `**/${p}`, flags)
+  }
   const include = includes.map((p) =>
     opts.bareWord === true && isBareWordPattern(p) ? compile(`**/*${p}*`) : compile(p))
   // Excludes speak the same dialect: a bare-word exclude that stayed an exact name would never exclude

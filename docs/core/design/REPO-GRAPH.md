@@ -133,7 +133,11 @@ grep 正则的转义点保留为字面点。`resolveTargetInDb` 在 2–4 级返
 
 本模块由 `tools/search.mjs` 动态导入，故其 store / `node:sqlite` 依赖不进入 VSC 静态闭包。它只返回注记后的行与末尾段文本，不登记任何已读状态。
 
-**glob 的图原生工作集（`doc-graph/glob-work-graph.mjs`）**：`tools/glob-dialect.mjs` 保持 shell 通配符语义，不解释正则。`glob` 通过 `compileGlobMatchers(parts,{bareWord:true,ignoreCase})` 启用两个调用侧选项：无通配元字符、路径分隔符且非点开头的 include/exclude 裸词改写成任意深度的文件名包含匹配，`ignoreCase=true` 为全部 include/exclude 正则添加 `i` 标志；其他五处 `compileGlobMatchers` 调用方不传选项，保持原行为。文件系统匹配、过程层过滤、层标识、排序和 1000 条上限先完成；完整命中清单与过程档报数先落输出，达到 1000 条时追加明确上限说明，然后才动态进入工作图。`glob` 没有图谱模式开关，也没有深度参数；知识开关与翻页游标同样不存在（grep 也一样，只剩注记）。零命中与文件系统错误不加载图谱。
+**glob 的图原生工作集（`doc-graph/glob-work-graph.mjs`）**：`tools/glob-dialect.mjs` 保持 shell 通配符语义，不解释正则。方言约定（2026-12-14 · #256）：不含 `/` 的模式按文件名任意深度匹配、前导 `/` 锚定搜索根、含 `/` 的模式锚定全路径——修订前一切模式都是锚定全路径匹配，裸 `*.mjs` 只命中搜索根顶层（隔壁会话报障的「误杀」症状；`tool-grep.md` 曾以 `'*.mjs'` 为示例训练了这个错误直觉）。
+
+`glob` 通过 `compileGlobMatchers(parts,{bareWord:true,ignoreCase})` 启用两个调用侧选项：无通配元字符、路径分隔符且非点开头的 include/exclude 裸词改写成任意深度的文件名包含匹配，`ignoreCase=true` 为全部 include/exclude 正则添加 `i` 标志；其他五处 `compileGlobMatchers` 调用方不传选项——它们同走上述方言约定，只是不做裸词改写。
+
+文件系统匹配、过程层过滤、层标识、排序和 1000 条上限先完成；完整命中清单与过程档报数先落输出，达到 1000 条时追加明确上限说明，然后才动态进入工作图。`glob` 没有图谱模式开关，也没有深度参数；知识开关与翻页游标同样不存在（grep 也一样，只剩注记）。零命中与文件系统错误不加载图谱。
 
 工作图只消费真实命中绝对路径，不解析 glob 关键词。按搜索目标与每个命中的最近项目标记落根，每根最多 `syncGraph(root,{maxColdFiles:2500})` 一次；同一根内以 `files.path` 精确定位种子，不经过模糊目标解析。一次读入 `imports` 边并按 `(src,dst)` 聚合符号；命中间边始终优先。外部编排者只收共同调用至少两个命中的源码、直接调用命中间枢纽的源码，或单命中的直接调用方，不引入泛化兄弟列表。这些候选集仍按此口径确定，但明细不再逐条渲染（见下段）。
 
