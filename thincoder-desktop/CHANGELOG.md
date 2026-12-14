@@ -2,6 +2,16 @@
 
 All notable changes to ThinCoder Desktop are documented here.
 
+## [0.12.3] — 2026-12-14
+
+### Added
+
+- **随核升 0.12.3**：内嵌核带团队台账自动双向同步、repo_graph 10 语言面、工具参数名统一。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.3`（随核本次发行）。
+
 ## [0.12.2] — 2026-12-07
 
 ### Added

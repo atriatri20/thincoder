@@ -1,6 +1,6 @@
 {
   "name": "@thincoder/server",
-  "version": "0.1.0",
+  "version": "0.12.1",
   "description": "Thincoder Server — internal token gateway (OpenAI-compatible surface + metering + quota + console).",
   "type": "module",
   "bin": {
@@ -15,8 +15,8 @@
     "test": "node --import ./test/rc-resolve.mjs --test test/*.test.mjs"
   },
   "dependencies": {
-    "@thincoder/core": "^0.12.2",
-    "@thincoder/render-core": "^0.12.2"
+    "@thincoder/core": "^0.12.3",
+    "@thincoder/render-core": "^0.12.3"
   },
   "engines": {
     "node": ">=24"
@@ -27,6 +27,7 @@
     "src/",
     "public/",
     "config.example.json",
+    "CHANGELOG.md",
     "README.md"
   ]
 }

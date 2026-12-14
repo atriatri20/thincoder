@@ -3,6 +3,28 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.3] — 2026-12-14
+
+### Added
+
+- **团队台账自动双向同步**：核装配尾接入自动同步——三端一体继承，不再套状态机（投影直写）；行级冲突按 `updated_at` 较新者胜；内容指纹（v30 增量迁移）未变行直接跳过；仓级熔断与指数退避只作用自动面；告警按故障段出声——首败一次 ∥ 重试静默 ∥ 恢复一次；冷却期内每 5 分钟探活，改完配置最坏 5 分钟自动恢复。
+- **repo_graph 语言面扩到 10 语言**：Python ∥ C# ∥ Go ∥ Rust ∥ SQL ∥ C/C++（本地头依赖）∥ Java（package/import）∥ Markdown 文档；注释与锚点解析拆独立面；文档候选面主命中改按证据密度选。
+- **检索面双向融合**：代码与文档命中自带归属段（需求/设计档 ∥ 同主题配对 ∥ 直接导入测试）；落空语义兜底。
+
+### Changed
+
+- **工具参数名统一**：batch 的 `oldText`/`newText` 改名 `old_string`/`new_string`（对齐 edit；匹配规则不变，仍逐字节精确）；hashline_edit 的 `new_content` 改名 `new_string`；超时拼法统一 `timeout`（execute ∥ browser ∥ ssh ∥ wait_for）。
+- **批次工具面**：edit 与 update 单写；`batchDoc` ∥ advisor 路径拒答给出可执行的下一步；消化账务补齐可见性（签收即时销账 ∥ 状态词四值）。
+- **规划步失败回退**：失败告知用户并回退主模型，不再按键静默连败。
+- **advisor 收敛消息**：legacy 指令双发修复；括号行改 plain 前缀形；正文构建带参数守卫。
+- **提示词引用闸移除**：prompt-refs-check 及其八处引用面删除。
+- **提示词面**：用户故事定义链进术语表；确认闸补注——功能性需求的复述要点 = 打算写入的用户故事文本。
+
+### Fixed
+
+- **wait_for 读键口径**：`timeout` 支持字符串数字，与 browser 面的强转语义一致。
+- **SSH ∥ browser 工具参数面**：随新拼法收正，执行面读键同步。
+
 ## [0.12.2] — 2026-12-07
 
 ### Added

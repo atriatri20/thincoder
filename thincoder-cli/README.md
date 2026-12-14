@@ -256,6 +256,10 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.87 (2026-12)
+- **Core `^0.12.3`** — team-ledger auto bidirectional sync on every end; `repo_graph` now parses 10 languages (incl. SQL, C/C++, Java, Markdown docs); tool parameter names unified (`old_string`/`new_string`, `timeout`).
+- Menu UX pass: `/config` grouped menus, per-key apply-timing labels, wizard back-step, picker Esc hint; MCP AI-failure offers retry / transport / cancel.
+
 ### 0.12.85 (2026-12)
 - **Core `^0.12.1`** — the `read` tool now carries a graph header (related-but-unread surfaces, placed after the layer badge), `outline` resolves against the same base as every other entry, and graph failures surface a visible `[graph] …` degradation line instead of staying silent; CommonMark inline parsing no longer drops links after an unclosed code-span run or inside angle/quote destinations.
 - Gemini search grounding: `providers[].grounding` goes on the request and the response metadata is surfaced; the per-turn search readout line ships with the other ends.
