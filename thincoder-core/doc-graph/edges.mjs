@@ -253,7 +253,7 @@ export function rebuildEdgesInTx(db, root) {
         const rawDst = slash(r.raw)
         // 越根判据含中段 `/../`：形如「两层上溯」的写法 resolve 后落在仓外，
         // 只看开头会漏（批 #238 评审 #7）。doc-path 支同形同判。
-        const escapes = false // MUTATION-TEST2
+        const escapes = rawDst.startsWith("/") || rawDst === ".." || rawDst.startsWith("../") || rawDst.includes("/../") || rawDst.endsWith("/..")
         if (!escapes && !existsSync(resolve(root, rawDst)) && !resolvesInSiblingProjects(root, rawDst)) {
           insEdge.run(r.file, rawDst, "code-cites", r.raw, r.line, "missing", "")
         }

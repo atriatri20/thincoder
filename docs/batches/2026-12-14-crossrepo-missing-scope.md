@@ -51,6 +51,24 @@
 
 VERDICT: pass
 
+### 轮次 2（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🟡 | Unfixed | 夹具已加但 raw_ref kind 用 `"code-cites"`（复数），而 edges.mjs 分支判 `if (r.kind === "code-cite") {`（单数，store.mjs 落库亦为 `"code-cite"`）⇒ 该夹具行不匹配任何分支，`missingOf` 恒空、断言空洞通过，`code-cites` 落空支仍零覆盖。测试原文：`const db = mkDb([["proj-b/docs/design/peer-design.md", 3]], { src: "docs/a.mjs", kind: "code-cites" })` |
+| 2 | 🟡 | Fixed | escapes 例改为「越根且不存在」形（`../nowhere/gone.md` ∥ `docs/../outside-deleted.md`）并加不越根反面对照 `nowhere/also-gone.md`，doc-path 支判别力恢复；测试原文：「拿盘上真存在的跳仓档做夹具时，删掉 escapes 闸仍会经 `existsSync(resolve(root, …))` 通过」 |
+| 3 | 🟡 | Fixed | `resolvesInSiblingProjects` 加档类闸：`if (ext !== ".md" && ext !== "") return false`；设计档 §3「**消音只限文档面**（`.md` ∥ 无扩展名）」与需求档「代码引用的跳仓同名档不消音」同轮落档 |
+| 4 | 🟡 | Fixed | ② 支已删，头注记明「**只按工作区父目录解析，不再另试「各兄弟目录内相对」那一支**（轮次 1 评审 #4）」；设计档 §3「**为何只留这一支**（轮次 1 评审 #4）」同轮落档 |
+| 5 | 🔵 | Fixed | `siblingCache` 已整体移除（全仓 grep `siblingCache` 仅命中头注叙述），函数无状态，与设计档 §6 缓存取舍的对照议题随实现消解 |
+| 6 | 🔵 | Accepted | 每兄弟一次的 existsSync 循环随 ② 支删除消失；剩余落空引用每条形至多两次 `existsSync` + 一次 manifest 判定，量级面最小，未加 memo 属可选，接受 |
+| 7 | 🔵 | Fixed | import 已合并为单条：`import { rebuildEdgesInTx, resolvesInSiblingProjects } from "../../thincoder-core/doc-graph/edges.mjs"` |
+| 8 | 🔴 | New | edges.mjs `code-cite` 支遗留变异测试残桩：`const escapes = false // MUTATION-TEST2` —— 生产代码中 code-cite 支的越根闸被永久关闭，`../` 形头注引用会落越根 missing 边，违反设计档「越根形由 escapes 闸先行拦截」 |
+| 9 | 🔴 | New | escapes 例的 code-cites 对照 `const db3 = mkDb([["../nowhere/gone.md", 1]], { src: "docs/a.mjs", kind: "code-cites" })` 与发现 1 同根因（kind 拼写）—— 该行不进入任何分支，「code-cites 支的 escapes 闸同判」断言空洞；若 kind 改正，残桩 `escapes = false` 会使本例立即转红 |
+
+VERDICT: changes-required
+
+计数：🔴 2（Unfixed 0 · New 2）· 🟡 4（Fixed 3 · Unfixed 1）· 🔵 3（Fixed 2 · Accepted 1）
+
 ## §4 用户批准（主 agent）
 
 - **授权**：AUTO 模式（全程自动批准）；上游授权链 = 用户「修」裁定（#257）+ 对方会话复测回执（证伪我方推断、给出真因分桶）。

@@ -89,7 +89,7 @@ test("轴 3 · 无 manifest 的兄弟目录不算引用依据（不拿盘上任�
 test("轴 3 · `code-cites` 支同闸（评审 #2）：源码头注引兄弟仓档也不落 missing", () => {
   const { ws, projA } = makeWorkspace()
   try {
-    const db = mkDb([["proj-b/docs/design/peer-design.md", 3]], { src: "docs/a.mjs", kind: "code-cites" })
+    const db = mkDb([["proj-b/docs/design/peer-design.md", 3]], { src: "docs/a.mjs", kind: "code-cite" })
     rebuildEdgesInTx(db, projA)
     assert.deepEqual(missingOf(db), [], "两条 missing 分支同闸，另一条漏接就是半截修复")
   } finally {
@@ -111,9 +111,15 @@ test("轴 3 · escapes 闸先行：越根形一律不落 missing（与兄弟解�
     rebuildEdgesInTx(db2, projA)
     assert.deepEqual(missingOf(db2), ["nowhere/also-gone.md"], "不越根的真空引用仍报缺")
     // code-cites 支同形覆盖：两支的 escapes 表达式逐字相同，但分支各自判 —— 只锁 doc-path 会留半面。
-    const db3 = mkDb([["../nowhere/gone.md", 1]], { src: "docs/a.mjs", kind: "code-cites" })
+    // **必须落进它的 missing 分支**：`../` 目标不存在时 `resolveDocPath` 给不出结果，进的是最下面那条
+    // `else if (r.raw.includes("/"))` 分支 —— 拿一条能被上面分支接住的形做夹具，那支仍是零覆盖（评审轮次 2）。
+    const db3 = mkDb([["../nowhere/gone.md", 1]], { src: "docs/a.mjs", kind: "code-cite" })
     rebuildEdgesInTx(db3, projA)
     assert.deepEqual(missingOf(db3), [], "code-cites 支的 escapes 闸同判")
+    // 同一支的正对照：不越根的真空引用必须落 missing（只靠上面那一条「空」断言，全体放行也经得住）。
+    const db4 = mkDb([["nowhere/also-gone.md", 1]], { src: "docs/a.mjs", kind: "code-cite" })
+    rebuildEdgesInTx(db4, projA)
+    assert.deepEqual(missingOf(db4), ["nowhere/also-gone.md"], "code-cites 支的真空引用仍报缺（闸失效时本条转红）")
   } finally {
     rmSync(ws, { recursive: true, force: true })
   }
