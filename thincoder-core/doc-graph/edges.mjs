@@ -21,6 +21,7 @@ import {
   resolveRustImport,
 } from "./resolvers.mjs"
 import { anchorValid, decodeDocPathDetail } from "./md-parsers.mjs"
+import { hasProjectMarker } from "./roots.mjs"
 
 const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时才建 doc-symbol 边（彻底消除噪音）
 
@@ -47,7 +48,9 @@ export function resolvesInSiblingProjects(root, rawDst) {
   const parent = dirname(rootAbs)
   if (!parent || parent === rootAbs) return false
   const firstSeg = slash(rawDst).split("/")[0]
-  if (!firstSeg || !existsSync(join(parent, firstSeg, "PROJECT-MANIFEST.json"))) return false
+  // 项目标记判据走 `roots.mjs` 的单源，不在本档自己拼 `PROJECT-MANIFEST.json` 路径（台账 #259 评审 #1）：
+  // 两处实现必漂 —— 改标记名或改判据时只有一处会跟上。`roots.mjs` 零 sqlite，不入 W8 契约② 的闭包。
+  if (!firstSeg || !hasProjectMarker(join(parent, firstSeg))) return false
   try {
     // 目录不算「引用成立」：`existsSync` 对目录返 true，不分辨就会拿一个同名的仓内目录
     // （`<仓>/docs`）把一条真断链消音。
@@ -244,6 +247,10 @@ export function rebuildEdgesInTx(db, root) {
       // 否则 `refs` 查不到「头注里的设计档名写错了」。示意路径（含 `...`）在抽取层已过滤，不进这里。
       // 锚点镜像（批 #238）：detail 携带 `anchor:<a>`（与 doc-path 同一编解码），
       // 目标档在、节漂了同样是断链 —— `anchor-missing` 只验 `.md` 目标 ∥ 有锚点，与 doc-path 支同形。
+      // **跨仓消音在本支事实上不生效**（台账 #259 评审 #3）：本支的 token 源是 `comment-parsers.mjs`
+      // 的 `DOC_CITE_PATH_RE = /docs\/[A-Za-z0-9_.\-/]+\.md/g`，首段**恒为 `docs`**，所以下面那道
+      // `resolvesInSiblingProjects` 只在「兄弟仓恰名为 `docs` 且持 manifest」时才会命中；跨仓引用
+      // （`.sql` ∥ `.mjs` 这类）实际全部走 `doc-path` 支。两支同闸是**判据同形**，不是两面都在承接跨仓形。
       const { anchor } = decodeDocPathDetail(r.detail)
       const resolved = resolveDocPath(r.file, r.raw, lookup)
       if (resolved && resolved !== r.file) {

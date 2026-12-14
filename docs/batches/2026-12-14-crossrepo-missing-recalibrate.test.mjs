@@ -45,7 +45,9 @@ function mkDb(rawRefs, { src = "docs/link.md" } = {}) {
     "CREATE TABLE files (path TEXT PRIMARY KEY, kind TEXT, lang TEXT, lines INTEGER, namespace TEXT)",
     "CREATE TABLE exports (file TEXT, symbol TEXT)",
     "CREATE TABLE raw_refs (file TEXT, kind TEXT, raw TEXT, detail TEXT, line INTEGER)",
-    "CREATE TABLE edges (src TEXT, dst TEXT, kind TEXT, detail TEXT, line INTEGER, state TEXT, symbol TEXT)",
+    // 主键与 `schema.mjs` 的 DDL 同形：`rebuildEdgesInTx` 靠 `INSERT OR IGNORE` + 该约束去重，
+    // 夹具缺它则去重语义在测试面不成立、边集断言与生产口径不同源（台账 #259 评审 #2）。
+    "CREATE TABLE edges (src TEXT, dst TEXT, kind TEXT, detail TEXT, line INTEGER, state TEXT, symbol TEXT, PRIMARY KEY (src, dst, kind, detail))",
     "CREATE TABLE headings (file TEXT, title TEXT, level INTEGER, line INTEGER)",
   ].join(";\n"))
   db.prepare("INSERT INTO files (path, kind, lang, lines, namespace) VALUES (?, 'doc', 'md', 1, '')").run(src)
