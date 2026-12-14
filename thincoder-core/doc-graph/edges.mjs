@@ -6,7 +6,7 @@
  * 零向量猜测、零反引号统计。`rebuildEdgesInTx` 只吃一个已打开的 db，事务由调用方持有 ——
  * 增量同步与「只重建边表」两条路径共用它，谁的边界谁负责 COMMIT。
  */
-import { existsSync, readdirSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 
 import {
@@ -25,26 +25,6 @@ import { anchorValid, decodeDocPathDetail } from "./md-parsers.mjs"
 const MAX_SYMBOL_AMBIGUITY = 3 // 仅当导出符号在全仓 <=3 处定义时才建 doc-symbol 边（彻底消除噪音）
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
-
-/** 兄弟项目目录清单（按父目录缓存：一次重建边表要打 N 次，readdir 不必跟着 N 倍）。
- *  缓存跨调用存活有陈旧面，但 `rebuildEdgesInTx` 是批处理动作、一次跑完即弃，陈旧窗 = 那一次重建。 */
-const siblingCache = new Map()
-export function siblingProjects(parent) {
-  let list = siblingCache.get(parent)
-  if (list) return list
-  list = []
-  try {
-    for (const ent of readdirSync(parent, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue
-      const sib = join(parent, ent.name)
-      if (existsSync(join(sib, "PROJECT-MANIFEST.json"))) list.push(sib)
-    }
-  } catch {
-    list = []
-  }
-  siblingCache.set(parent, list)
-  return list
-}
 
 /** 断链判据的跨仓预解析（2026-12-14 · 轴 3 · 轮次 1 评审修订）：带目录段的路径在本仓落空后、
  *  宣布 missing 前，再看它是不是**工作区根相对的跨仓引用**：第一段就是一个**持 manifest 的兄弟项目名**
