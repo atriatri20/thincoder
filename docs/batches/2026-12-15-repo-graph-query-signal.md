@@ -43,6 +43,38 @@ resolver 是纯 DB 函数（知「图里无」不知「盘上无」），调用�
 回归：图谱金标 ∥ doc-anchor-graph 集成 ∥ lint ∥ doc_check gate。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过（轮次 1 · 全范围评审 P1/P2/P3/P5/P6 五条改动，🔴 0 ∥ 🟡 0 ∥ 🔵 2（均为可选提示））
+
+
+
+### 轮次 1（评审子代理）
+
+### 本轮评审（全范围 · 五条改动逐档整读）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🔵 | New | `target-resolve.mjs` §4.5 同名候选只按 `isProc` 过滤、未套 `isNonAuthDocPath` —— 第 5/6 级候选面经 `isNonAuthDocPath` 排除测试档，此处测试档可入候选（与 `ambiguousText`/`formatAmbiguousNote` 收测试档的既有先例一致，属排序垫底级差异，可选） |
+| 2 | 🔵 | New | `doc-graph.mjs` `queryContextPack` path-miss 盘上分支文案只给 `graph rebuild` 一条出路；设计 §4 专段对两条真话的记述与实现一致，无文档矛盾，仅提示重建不是唯一出路（懒增量亦可） |
+
+核过的正面判据（逐档整读后成立，不另列行）：P1 闸两限定（含 `/` ∥ 表内扩展名）与 `code-parsers.mjs` 的 `CODE_EXTENSIONS` ∥ `DOC_EXTENSIONS` import 面一致、未改表；`search-augment.mjs` `expandResolved` 的 `resolved.kind !== "file" || !resolved.file` 接住 path-miss，零改动结论属实；P3 前提成立 —— `memory/docs.mjs` `docSearch` 经 `stamp` 给每行盖 `origin`，打印行 `[origin]` 有源；P5/P6 两条声明只在零命中出现且各有命中侧回归锁；工具面 `!res?.pathMiss` 兜底判据与设计 §4「路径形未命中不走语义兜底」段逐字对齐；`getTurnZeroGraphPack` 只采纳 `kind==="file"` 高置信档，path-miss 新 kind 不扰动预热面；impact/refs 落既有通用零命中文案（与设计 §4「不为本闸另写措辞」一致）。
+
+计数：🔴 0 ∥ 🟡 0 ∥ 🔵 2。
+
+VERDICT: pass
+
+### 轮次 2（主 agent）
+
+### 响应轮（主 agent 代记 · 轮次 1 两条 🔵 处置）
+
+| # | 严重度 | 状态 | 处置 |
+|---|--------|------|------|
+| 1 | 🔵 | 已修 | 闸内候选面 `isProc` → `isNonAuthDocPath`（同档 5/6 级候选集同口径）。评审「大小写归一」半句核证**不成立**：`lastSeg` 取自 `qNorm`（normKey 已小写）、候选侧 `.toLowerCase()`，两侧都已归一。补专锁一例；夹具返工两次——首版拿 `docs/batches/` 测试档测不出口径差（`isProc` 本就判 true 两边都排除），真差异面是 `test/` 下测试档（只被 `isTestFilePath` 排除），已写进夹具注释。 |
+| 2 | 🔵 | 已修（订正成文侧） | 代码文案本就带两条出路（「跑 `graph rebuild`（或重开 CLI 让它懒增量）」），漂移在设计档专段那句只写了 rebuild——补「（或重开 CLI 让它懒增量）」半句，文案与成文对齐。 |
+
+核后读数：批内单测 11/11 ∥ lint OK。
+
+VERDICT: pass
+
 ## §4 用户批准（主 agent）
 
 ## 用户批准

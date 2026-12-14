@@ -176,7 +176,10 @@ export function resolveTargetInDb(db, rawQuery, isProc, opts = {}) {
   if (qNorm.includes("/") && lastSeg.includes(".")) {
     const ext = lastSeg.slice(lastSeg.lastIndexOf("."))
     if (CODE_EXTENSIONS.has(ext) || DOC_EXTENSIONS.has(ext)) {
-      const sameName = files.filter((f) => !isProc(f.path) && basename(f.path).toLowerCase() === lastSeg)
+      // 候选面过滤用 `isNonAuthDocPath`、不是 `isProc`（2026-12-15 · 台账 #260 评审）：同档 5/6 级
+      // 的候选集走的正是它（`process-docs` 的批内测试档入图但**不当候选交付**）。本闸若只用 `isProc`，
+      // 同一张表两处口径不同——批内测试会在这里冒成同名候选，而在 5/6 级又永远不出现。
+      const sameName = files.filter((f) => !isNonAuthDocPath(f.path, isProc) && basename(f.path).toLowerCase() === lastSeg)
       const ranked = sortCandidates(sameName, isProc, layerTable)
       return {
         kind: "path-miss",

@@ -83,6 +83,26 @@ test("P1 概念词含 / 但无扩展名不触闸（docs/design 一类）", () =>
   if (r.kind === "path-miss") throw new Error("无扩展名的形不是路径形，不该被拦")
 })
 
+test("P1 同名候选排除 test/ 下测试档（isNonAuthDocPath 口径，2026-12-15 评审处置）", () => {
+  // 差异面是 `isTestFilePath`：批内测试档（`docs/batches/…`）`isProc` 本就判 true、两边都排除，
+  // 拿它做夹具测不出口径差；真正只被 `isNonAuthDocPath` 排除的是 `test/` 下的测试档。
+  const db = stubDb({
+    files: [
+      ["bms_accounting/procedures/voyage/case_main.mjs", "code", "js", 570],
+      ["test/integration/case_main.mjs", "test", "js", 40],
+    ],
+    rawRefs: [],
+  })
+  const r = resolveTargetInDb(db, "some/deep/dir/case_main.mjs", isProc)
+  if (r.kind !== "path-miss") throw new Error(`期望 path-miss，实得 ${r.kind}`)
+  if (r.candidates.some((c) => c.path.startsWith("test/"))) {
+    throw new Error(`test/ 下测试档不得作同名候选（与 5/6 级候选面同口径）：${JSON.stringify(r.candidates)}`)
+  }
+  if (!r.candidates.some((c) => c.path.includes("bms_accounting"))) {
+    throw new Error(`非测试档候选应在：${JSON.stringify(r.candidates)}`)
+  }
+})
+
 test("P1 精确路径仍第 1 级命中，不触闸", () => {
   const db = stubDb({ files: FIXTURE })
   const r = resolveTargetInDb(db, "tools/agent.mjs", isProc)
