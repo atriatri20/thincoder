@@ -236,9 +236,9 @@ npm install --install-links             # link → registry 真实拷贝
 
 发完按 §5.3 恢复开发链接。
 
-**render-core（`@thincoder/render-core`）不入发布序列**：它不发布到 npm，随 VSC vsix ∥ 桌面 asar 内嵌、由 `thincoder-server` 的 Dockerfile 以本地 tgz 满足。
+**render-core（`@thincoder/render-core`）自 2026-12-14 轮起入 npm 发布序列**：`@thincoder/server` 的 npm 安装路（`npm i -g @thincoder/server`）须随包解析该依赖，registry 无包 ⇒ 404（2026-12-14 用户报障，台账 #255）。**发布不改变内嵌形态**：VSC vsix 仍 link 形 + `--follow-symlinks`、桌面仍物化（源树实拷）、Docker 构建仍可用本地 tgz 满足——npm 发布是新增面，不是替换面。
 
-**不发布是发布序列的判定，不是包清单字段**——源树 `thincoder-render-core/package.json` 未声明 `private`（声明的是 `publishConfig.access = "public"`），不得据此称它「永不发布」。
+**号源与随轮抬版不变**（§4.2 步骤 5）：源树 `thincoder-render-core/package.json` 声明 `publishConfig.access = "public"`，npm 版本号与内嵌副本版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的是同一个号——抬版即同步发。
 
 **它的号仍按 §4.2 步骤 5 随轮抬版**：内嵌副本的版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的就是源树这个号。
 
