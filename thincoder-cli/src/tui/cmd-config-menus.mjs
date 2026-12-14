@@ -118,7 +118,7 @@ export function createConsultMenu(ctx) {
         const next = [...cm, entry]
         await saveProxy((raw) => { raw.agent ??= {}; raw.agent.consultModels = next })
         pushLabel("❯ Config", ansi.bold + C.tool)
-        pushLine(`Added ${entry.provider}:${entry.model}${entry.effort ? ` (${entry.effort})` : ""}`, C.tool)
+        pushLine(`Added ${entry.provider}:${entry.model}${entry.effort ? ` (${entry.effort})` : ""}（下条消息生效——每 run 装配现读）`, C.tool)
         idx = 0
       } else if (c.action === "edit") {
         // Per-model sub-menu: change effort or remove.
@@ -135,7 +135,7 @@ export function createConsultMenu(ctx) {
           const next = cm.filter((_, i) => i !== c.index)
           await saveProxy((raw) => { raw.agent ??= {}; raw.agent.consultModels = next })
           pushLabel("❯ Config", ansi.bold + C.tool)
-          pushLine(`Removed ${tag}`, C.tool)
+          pushLine(`Removed ${tag}（下条消息生效——每 run 装配现读）`, C.tool)
         } else if (s.action === "effort") {
           const effort = await pickEffort(ctx, m.effort, m.model)
           if (effort === null) { continue } // Esc 保持
@@ -147,7 +147,7 @@ export function createConsultMenu(ctx) {
           await saveProxy((raw) => { raw.agent ??= {}; raw.agent.consultModels = next })
           pushLabel("❯ Config", ansi.bold + C.tool)
           const after = next[c.index]
-          pushLine(`${tag} effort = ${after?.effort ?? "none"}`, C.tool)
+          pushLine(`${tag} effort = ${after?.effort ?? "none"}（下条消息生效——每 run 装配现读）`, C.tool)
         }
         idx = 0
       }

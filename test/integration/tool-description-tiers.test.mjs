@@ -40,7 +40,7 @@ const WRITE_GATE_TOOLS = {
   insert_after: ["path", "content"],
   apply_patch: ["patch"],
   delete: ["path"],
-  hashline_edit: ["path", "old_hashes", "new_content"],
+  hashline_edit: ["path", "old_hashes", "new_string"],
   file_ops: ["action", "source", "dest"],
   bash: ["command"],
   execute: [],

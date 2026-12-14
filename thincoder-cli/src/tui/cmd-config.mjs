@@ -1,5 +1,5 @@
 import { ansi, C } from "./ansi.mjs"
-import { embeddingPatch, poolCur, compactThresholdSuffix, compactThresholdHint } from "./config-helpers.mjs"
+import { embeddingPatch, poolCur, compactThresholdSuffix, compactThresholdHint, applyTiming } from "./config-helpers.mjs"
 // 四子菜单（代理 ∥ 会诊池 ∥ 并发池 ∥ 默认模型）已迁 `cmd-config-menus.mjs`（§6.16.9 —— C2）
 import { createProxyMenu, createConsultMenu, createPoolMenu, createDefaultModelMenu } from "./cmd-config-menus.mjs"
 import { bindProviderContextPolicy, resolveWorkMode, setConfigWorkMode, resolveCompactThreshold } from "@thincoder/core/config.mjs"
@@ -144,8 +144,11 @@ export async function handleConfigCommand(ctx, args = []) {
     // 不显示一个 0（0 在界面上读不出「不删」这层意思）。值经同一个谓词取，读面不重判规则。
     const keepValue = nonNegativeIntValue(ac.keepToolTurns) ?? 0
     const keepDisplay = keepValue === 0 ? "(all)" : `${keepValue} 轮`
+    // 分组 header（菜单 UX 批 · 台账 #250）：27 项扁平列表按域分组——header 行是 picker 既有渲染语义
+    // （bold+tool、不可选中、不参与过滤计数），零机制改动；item 序与 mainIdx 计数口径（filter type==="item"）不变。
     const mainEntries = [
       { type: "header", text: `proxy=${proxySummary()} | maxTurns=${ac.maxTurns ?? 200} | compactThreshold=${ctDisplay}${ctSuffix} | verifyGuard=${ac.verifyGuard === true ? "on" : "off"} | consult=${consultCount} model(s) | embedding=${agent.memory?.embedder ? "on" : "off"} | traces=${tc.enabled === false ? "off" : "on"}` },
+      { type: "header", text: "── 循环与预算 ──" },
       { type: "item", text: `agent.maxTurns = ${ac.maxTurns ?? 200}`, action: "agent.maxTurns" },
       { type: "item", text: `agent.subagentTurns = ${ac.subagentTurns ?? 100}`, action: "agent.subagentTurns" },
       { type: "item", text: `agent.goalTurns = ${ac.goalTurns ?? 200}（goal mode 轮数上限）`, action: "agent.goalTurns" },
@@ -154,22 +157,28 @@ export async function handleConfigCommand(ctx, args = []) {
       { type: "item", text: `agent.compactThreshold = ${ctDisplay}${ctSuffix}`, action: "agent.compactThreshold" },
       { type: "item", text: `agent.keepToolTurns = ${keepDisplay}`, action: "agent.keepToolTurns" },
       { type: "item", text: `agent.contextCaps = tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")}（档位上下文上限——模型窗口大于它时按它算）`, action: "contextCaps" },
+      { type: "header", text: "── 模式与默认模型 ──" },
       { type: "item", text: `config.defaultModel = ${agent.config?.defaultModel ?? "(未设置 — 新会话起点)"}`, action: "defaultModel" },
       { type: "item", text: `agent.mode = ${defaultMode}（新会话默认工作模式；当前会话 ${ac.mode ?? "normal"}）`, action: "agent.mode" },
-      { type: "item", text: `agent.verifyGuard = ${ac.verifyGuard === true ? "on" : "off"}`, action: "agent.verifyGuard" },
+      { type: "header", text: "── 规划步 ──" },
       { type: "item", text: `agent.planningNextMoves.enabled = ${ac.planningNextMoves?.enabled === true ? "on" : "off"}（规划步——独立规划模型轮，触发面：开局 / 评审后 / 里程碑 / 压缩后）`, action: "agent.planningNextMoves" },
       { type: "item", text: `agent.planningNextMoves.intervalTurns = ${ac.planningNextMoves?.intervalTurns ?? DEFAULTS.agent.planningNextMoves.intervalTurns} 轮（距上次规划满节拍即插入一次规划轮）`, action: "agent.planningNextMoves.intervalTurns" },
       { type: "item", text: `agent.planningNextMoves.model = ${ac.planningNextMoves?.model ?? "(继承会话模型)"}（规划步专用模型——空 = 继承）`, action: "agent.planningNextMoves.model" },
       { type: "item", text: `agent.planningNextMoves.reasoningEffort = ${ac.planningNextMoves?.reasoningEffort ?? "(继承会话)"}（规划步思考强度——空 = 继承）`, action: "agent.planningNextMoves.reasoningEffort" },
-      { type: "item", text: `traces.enabled = ${tc.enabled === false ? "off" : "on"}（轨迹存档——发布默认关——隐私）`, action: "traces.enabled" },
-      { type: "item", text: `traces.retentionHours = ${tc.retentionHours ?? 24} h（超期文件启动时清理）`, action: "traces.retentionHours" },
-      { type: "item", text: `diagnostics.heapSnapshot = ${dc.heapSnapshot === true ? "on" : "off"}（堆快照采集——默认关——桌面会话即时生效）`, action: "diagnostics.heapSnapshot" },
+      { type: "header", text: "── 注入 ──" },
+      { type: "item", text: `agent.verifyGuard = ${ac.verifyGuard === true ? "on" : "off"}`, action: "agent.verifyGuard" },
       { type: "item", text: `agent.injectProjectRules = ${ac.injectProjectRules !== false ? "on" : "off"}（项目指令注入——AGENTS.md / project_rules.md——默认开）`, action: "agent.injectProjectRules" },
       { type: "item", text: `agent.injectDocs = ${ac.injectDocs !== false ? "on" : "off"}（文档注入——相关文档自动检索——默认开）`, action: "agent.injectDocs" },
       { type: "item", text: `agent.injectMemories = ${ac.injectMemories !== false ? "on" : "off"}（记忆注入——往期相关记忆召回——默认开）`, action: "agent.injectMemories" },
+      { type: "header", text: "── 会诊 ──" },
       { type: "item", text: `agent.consultModels = ${consultCount} model(s)${consultCount ? ` (${(ac.consultModels ?? []).map((m) => m.provider + ":" + m.model).join(", ")})` : ""}`, action: "consult" },
       { type: "item", text: `agent.consultTurns = ${ac.consultTurns ?? 40}`, action: "agent.consultTurns" },
       { type: "item", text: `agent.consultTimeoutMs = ${Math.round((ac.consultTimeoutMs ?? 600000) / 60000)} min`, action: "agent.consultTimeoutMs" },
+      { type: "header", text: "── traces 与诊断 ──" },
+      { type: "item", text: `traces.enabled = ${tc.enabled === false ? "off" : "on"}（轨迹存档——发布默认关——隐私）`, action: "traces.enabled" },
+      { type: "item", text: `traces.retentionHours = ${tc.retentionHours ?? 24} h（超期文件启动时清理）`, action: "traces.retentionHours" },
+      { type: "item", text: `diagnostics.heapSnapshot = ${dc.heapSnapshot === true ? "on" : "off"}（堆快照采集——默认关——桌面会话即时生效）`, action: "diagnostics.heapSnapshot" },
+      { type: "header", text: "── 网络与其他 ──" },
       { type: "item", text: "Set embedding API key", action: "embedkey" },
       { type: "item", text: `proxy = ${proxySummary()}`, action: "proxy" },
       { type: "item", text: "View full config", action: "view" },
@@ -264,7 +273,7 @@ export async function handleConfigCommand(ctx, args = []) {
           else delete cfg.agent.goalJudgeModel
         })
         pushLabel("❯ Config", ansi.bold + C.tool)
-        pushLine(`agent.goalJudgeModel = ${model || "(inherit subagentModel)"}`, C.tool)
+        pushLine(`agent.goalJudgeModel = ${model || "(inherit subagentModel)"}（即热——每次裁判现读）`, C.tool)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue
     }
@@ -277,7 +286,7 @@ export async function handleConfigCommand(ctx, args = []) {
           raw.agent.verifyGuard = newVal
         })
         pushLabel("❯ Config", ansi.bold + C.tool)
-        pushLine(`agent.verifyGuard = ${newVal ? "on" : "off"}`, C.tool)
+        pushLine(`agent.verifyGuard = ${newVal ? "on" : "off"}（即热——每次收尾判定现读）`, C.tool)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue // 回主菜单（Esc 退出）
     }
@@ -396,7 +405,7 @@ export async function handleConfigCommand(ctx, args = []) {
           raw.traces = { ...(raw.traces ?? {}), enabled: newVal }
         })
         pushLabel("❯ Config", ansi.bold + C.tool)
-        pushLine(`traces.enabled = ${newVal ? "on" : "off"}${newVal ? "（轨迹落盘 ~/.thincoder/traces/——保留 " + (tc.retentionHours ?? 24) + "h）" : ""}`, C.tool)
+        pushLine(`traces.enabled = ${newVal ? "on" : "off"}${newVal ? "（轨迹落盘 ~/.thincoder/traces/——保留 " + (tc.retentionHours ?? 24) + "h）" : ""}（即热——每次调用现读）`, C.tool)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue // 回主菜单（Esc 退出）
     }
@@ -450,7 +459,7 @@ export async function handleConfigCommand(ctx, args = []) {
           raw.agent.contextCaps = { ...(raw.agent.contextCaps ?? {}), [mode.action]: k }
         })
         pushLabel("\u275e Config", ansi.bold + C.tool)
-        pushLine(`agent.contextCaps.${mode.action} = ${k}K\uff08\u8bf7\u6c42\u7a97\u53e3 = min(\u6a21\u578b\u7a97\u53e3, ${k}K)\uff09`, C.tool)
+        pushLine(`agent.contextCaps.${mode.action} = ${k}K\uff08\u8bf7\u6c42\u7a97\u53e3 = min(\u6a21\u578b\u7a97\u53e3, ${k}K)\uff09\uff08\u4e0b\u6761\u6d88\u606f\u751f\u6548\u2014\u2014\u6bcf\u9884\u7b97\u73b0\u7b97\uff09`, C.tool)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue
     }
@@ -515,7 +524,10 @@ export async function handleConfigCommand(ctx, args = []) {
         pushLabel("❯ Config", ansi.bold + C.tool)
          pushLine(`${label} = ${value}${value === 0 && !isGoalTurns ? (isKeep ? "（0 = 全部保留——一条工具过程也不删）" : "（0 = 自动——压缩线按当前窗口与输出预留现算）") : ""}`, C.tool)
         if (isCompact && value > 0) pushLine("显式阈值——auto 派生线不再生效（压缩线改按该显式值判定）", C.dim)
-        pushLine("(restart to apply)", C.dim)
+        // 生效时机词表单源（台账 #250）：旧的 `(restart to apply)` 一刀切与真实消费点不符——
+        // 没有任何数值键真需重启（retentionHours 也是下次清理起生效；词表读数见 config-helpers.mjs `applyTiming`）。
+        const timing = applyTiming(label)
+        if (timing) pushLine(timing, C.dim)
       } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
       continue
     }
@@ -535,7 +547,8 @@ export async function handleConfigCommand(ctx, args = []) {
       })
       pushLabel("❯ Config", ansi.bold + C.tool)
       pushLine(`${label} = ${isTimeout ? `${val} min (${stored} ms)` : val}`, C.tool)
-      pushLine("(restart to apply)", C.dim)
+      const timing = applyTiming(label)
+      if (timing) pushLine(timing, C.dim)
     } catch (error) { pushLine(`Save failed: ${error.message}`, C.error) }
     // 回主菜单（Esc 退出）——数值输入 Enter 空值也已 continue 于此
   }

@@ -1,5 +1,5 @@
 aliases: 等待, 轮询, 等条件
-每隔 interval_ms 轮询一次，条件一成立或 timeout_ms 一过就返回。
+每隔 interval_ms 轮询一次，条件一成立或 timeout 一过就返回。
 
 **只在无法自己宣告的状态上用**：一个文件出现、一个端口打开、一个后台 bash 或 browser 任务结束。那些事情没有东西送进会话，所以一次阻塞等待是知道它们的唯一途径。
 
@@ -17,7 +17,7 @@ aliases: 等待, 轮询, 等条件
   - 代理内部的条件（advisor / subagent / consult / bash）只对异步会话成立 —— 同步调用在它返回之前就已经结束了。
   - 未知条件是一个显式错误（`wait_for: unsupported condition "..."`），绝不是一次静默等待。
 - interval_ms：轮询间隔（默认 1000，下限 100 —— 轮询绝不空转）。
-- timeout_ms：总上限（默认 30000；config.json 的 `agent.waitForTimeoutMs` 覆盖它；硬顶 600000，与 execute 一样）。
+- timeout：总上限（默认 30000；config.json 的 `agent.waitForTimeoutMs` 覆盖它；硬顶 600000，与 execute 一样）。与 bash / browser / execute / ssh 的 `timeout` 同名同概念。
 
 返回：
 - `wait_for: condition satisfied after Nms (N checks): "<condition>"` —— 条件成立。

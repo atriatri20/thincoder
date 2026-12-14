@@ -16,7 +16,7 @@ import { assertSectionFiveGate } from "./batch-closeout.mjs"
 import { findInFlightBatch } from "./batch-lifecycle.mjs"
 import { todayLocal } from "./batch-reopen.mjs"
 
-/** text / newText 单次上限（BATCH-RECORD.md §4.1）。 */
+/** text / new_string 单次上限（BATCH-RECORD.md §4.1）。 */
 export const MAX_TEXT_CHARS = 20000
 /** action:"update" 单次调用允许的最大条目数（覆盖六段 + 同段多处编辑，防异常巨包）。 */
 export const MAX_UPDATE_ENTRIES = 20
@@ -205,7 +205,7 @@ function applyEditInMemory(src, { n, oldText, newText, checkResidues = true }) {
   if (!hits.length) {
     throw new Error(src.includes(oldText)
       ? `batch: edit anchor crosses the §${n} section boundary — it starts outside the section body or reaches the next §N header, and rewriting across it would break section location. Nothing was written.`
-      : `batch: edit anchor not found — oldText must match the §${n} body exactly once, byte for byte (line endings included). Nothing was written. Re-read the section and pass its current text verbatim.`)
+      : `batch: edit anchor not found — old_string must match the §${n} body exactly once, byte for byte (line endings included). Nothing was written. Re-read the section and pass its current text verbatim.`)
   }
   if (hits.length > 1) {
     const lines = hits.map((at) => src.slice(0, span.start + at).split("\n").length).join(", ")
@@ -272,7 +272,7 @@ export function editBatchRecord({ args, ctx, review, reviewTrack, batchDoc, onWr
   const abs = resolveWriteTarget({ args, depth0, cwd, batchDoc })
   const src = readOpenRecord(abs)
   const { finalSrc, replacement, oldLen, newLen, done } = applyEditInMemory(src, {
-    n, oldText: args?.oldText, newText: args?.newText,
+    n, oldText: args?.old_string, newText: args?.new_string,
   })
   const gate = engineering ? runBatchGate({ abs, cwd, agent, scope: "writer", pending: { section: n, body: replacement, recordView: finalSrc } }) : null
   if (gate?.state === "refused") throw new Error(gateRefusalMessage(gate, "edit"))
@@ -292,7 +292,7 @@ function resolveEntryOp(entry, idx) {
     throw new Error(`batch: update entry #${idx + 1} has unknown op ${JSON.stringify(entry.op)} — pass "append" or "edit". Nothing was written.`)
   }
   const hasText = entry.text !== undefined
-  const hasEdit = entry.oldText !== undefined || entry.newText !== undefined
+  const hasEdit = entry.old_string !== undefined || entry.new_string !== undefined
   if (hasText && !hasEdit) return "append"
   if (hasEdit && !hasText) return "edit"
   throw new Error(`batch: update entry #${idx + 1} must specify op ("append" or "edit") — could not infer unambiguously from its fields. Nothing was written.`)
@@ -316,7 +316,7 @@ export function updateBatchRecord({ args, ctx, review, reviewTrack, batchDoc, on
   }
   const entries = args?.entries
   if (!Array.isArray(entries) || entries.length === 0) {
-    throw new Error('batch: update requires a non-empty entries array (each item: { op: "append"|"edit", segment, text | oldText+newText }). Nothing was written.')
+    throw new Error('batch: update requires a non-empty entries array (each item: { op: "append"|"edit", segment, text | old_string+new_string }). Nothing was written.')
   }
   if (entries.length > MAX_UPDATE_ENTRIES) {
     throw new Error(`batch: update received ${entries.length} entries — the limit is ${MAX_UPDATE_ENTRIES} per call. Split into smaller batches. Nothing was written.`)
@@ -344,7 +344,7 @@ export function updateBatchRecord({ args, ctx, review, reviewTrack, batchDoc, on
         summaries.push(`append §${n} +${res.bodyLen} chars${res.roundN ? ` (轮次 ${res.roundN})` : ""}`)
         if (res.done) autoStatuses.set(n, res.done.statusValue)
       } else {
-        const res = applyEditInMemory(cur, { n, oldText: entry.oldText, newText: entry.newText, checkResidues: false })
+        const res = applyEditInMemory(cur, { n, oldText: entry.old_string, newText: entry.new_string, checkResidues: false })
         cur = res.finalSrc
         summaries.push(`edit §${n} ${res.oldLen}→${res.newLen} chars`)
         if (res.done) autoStatuses.set(n, res.done.statusValue)
@@ -375,8 +375,8 @@ const UNRESOLVED_STATUS_ERROR = "batch_segment: 状态行不可解析或缺失 �
 const missingSectionError = (seg) => `batch_segment: the bound batch record has no "## §${seg}" section header — the six-section skeleton is written by the record's creator before any segment write. Fix: ask the parent/creator to add the "## §${seg} …" heading (with the template's sub-headings) first, then call batch_segment again. Nothing was written.`
 const SKELETON_GUARD_ERROR = "batch_segment: the text contains a section header line matching `^## §N` — that would break section location. Rewrite it (escape the heading, or drop the leading `## §N`), then call again (骨架保护). Nothing was written. Do NOT close the record after a refused append — nothing landed, and closing freezes the missing section for good (失败 ⇒ 勿 close)."
 const EDIT_STATUS_LINE_ERROR = "batch: edit would rewrite or introduce a **状态行** line — that line has exactly one writer: status, with a value from the section's word list. Nothing was written."
-const EDIT_BLANK_ANCHOR_ERROR = "batch: edit needs a non-empty oldText — a blank anchor cannot match exactly once. Nothing was written."
-const EDIT_NO_TEXT_ERROR = "batch: newText must be a string — pass an empty string to delete the anchored range. Nothing was written."
-const EDIT_TEXT_OVER_LIMIT_ERROR = `batch: edit newText is over the ${MAX_TEXT_CHARS}-character single-call limit — the same cap append enforces (one write channel must not carry what the other refuses). Split it into several edits: each call replaces one anchored range. Nothing was written.`
+const EDIT_BLANK_ANCHOR_ERROR = "batch: edit needs a non-empty old_string — a blank anchor cannot match exactly once. Nothing was written."
+const EDIT_NO_TEXT_ERROR = "batch: new_string must be a string — pass an empty string to delete the anchored range. Nothing was written."
+const EDIT_TEXT_OVER_LIMIT_ERROR = `batch: edit new_string is over the ${MAX_TEXT_CHARS}-character single-call limit — the same cap append enforces (one write channel must not carry what the other refuses). Split it into several edits: each call replaces one anchored range. Nothing was written.`
 const EDIT_STATUS_LINE_PROMOTION_ERROR = (seg, before, after) => `batch: edit would promote a status line into the §${seg} header zone — the zone would hold ${after} \`**状态行**\` lines against ${before} before this edit, and a section's status is read only when the zone holds exactly one. This edit writes no status line: it moves one in by deleting the heading that fenced it off. Nothing was written. Keep the §${seg} header zone at one status line at most: delete the surplus line itself instead of the heading, or move the surplus line out of the zone.`
 const STATUS_LINE_IN_APPEND_ERROR = "batch_segment: append refused — the text carries a line that starts with the status-line form (行首 `**状态行**：…`), and that line has exactly one writer: status (J3: the tool channel may only make status-line rows fewer, never more). Nothing was written. Two legal ways: quote it instead — start the line with `> ` (块引用) — or rewrite it as prose that does not begin with that form; to change a section's own status line, call batch with action \"status\"."

@@ -211,7 +211,7 @@ test("CLI 31-1 过程档行在 grep / bash / execute / VSC bash 四面都带「�
     assert.deepEqual(Object.keys(bashTool.parameters.properties).sort(), ["async", "command", "filter", "ledger", "project", "timeout"])
     assert.deepEqual(bashTool.parameters.required, ["command"], "bash：写门两键都不进 required")
     assert.deepEqual(Object.keys(executeTool.parameters.properties).sort(), [
-      "code", "filter", "ledger", "nodeArgs", "project", "scriptFile", "timeoutMs", "workdir",
+      "code", "filter", "ledger", "nodeArgs", "project", "scriptFile", "timeout", "workdir",
     ])
     assert.deepEqual(executeTool.parameters.required, [], "execute：无静态必填项")
   })

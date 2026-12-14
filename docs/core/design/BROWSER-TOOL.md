@@ -67,7 +67,7 @@ browser {
   max?: number          // snapshot —— 元素条数上限（默认 100 · 硬上限 200）
   networkIdle?: boolean // wait
 
-  timeoutMs?: number    // 预算 override：wait = 谓词超时（默认 30000 · 上限 120000）；其余动作 = 整调用预算（默认按动作表 · 上限 120000——§2.9）
+   timeout?: number    // 预算 override：wait = 谓词超时（默认 30000 · 上限 120000）；其余动作 = 整调用预算（默认按动作表 · 上限 120000——§2.9）。与 bash / execute / ssh / wait_for 同名（一概念一名）
   fullPage?: boolean    // screenshot —— 默认 false（视口）；true = 整页
   headless?: boolean    // 会话开启参数（任动作可携）——默认 true；见 §2.4
   key?: string          // press —— 键名（§2.8 键面）∥ 单可打印字符；storage —— 目标键（get / clear 定位单键）
@@ -116,7 +116,7 @@ browser {
 | **click** | **ref** · headless? | `[click] <ref> "<name>"`；随后：URL 变了 ⇒ `[navigated] <url>` + 新页摘 + 清单；未变 ⇒ `[no navigation]` | 回执首行 `[click]` + 二选一标记行 |
 | **type** | **ref** · **text** · clear? · headless? | `[type] <ref> "<name>" ← <n> chars`（password 目标 ⇒ `← <n> chars (hidden)`——值不回显） | 回执首行 `[type]`；password 行含 `(hidden)` 且不含明文 |
 | **evaluate** | **expression** · headless? | `[evaluate @ <url>] <值 JSON>`（≤8000 字符 + 截断标记；页面异常 ⇒ `Error: evaluate failed: <message>`） | 首行 `[evaluate @`；超限含 `[truncated` |
-| **wait** | 四选一：**selector** ∥ **text** ∥ **url** ∥ **networkIdle:true**；timeoutMs? | `[wait] <条件> — ok after <ms>ms` | 超时 ⇒ `Error: wait timed out after <ms>ms (<条件>)` + 页摘 + 清单 |
+| **wait** | 四选一：**selector** ∥ **text** ∥ **url** ∥ **networkIdle:true**；timeout? | `[wait] <条件> — ok after <ms>ms` | 超时 ⇒ `Error: wait timed out after <ms>ms (<条件>)` + 页摘 + 清单 |
 | **screenshot** | fullPage? · headless? | `[screenshot] <绝对路径> (<bytes> bytes)`（PNG 落 `~/.thincoder/browser/shots/`——模型经 read_image 查看） | 首行 `[screenshot]` + 路径存在于盘且 >0 字节 |
 | **close** | — | `[close] released the shared browser (<N> other instance(s) still using it — the browser is left running)` ∥ `[close] shared browser closed (last user)` ∥ `[close] released the shared browser (last user) — the browser is still running; the next instance reclaims it`（末关但关不成——**不得报「已关」**）；无会话 ⇒ `[close] no browser session`（成功态——幂等）；读不到他实例登记 ⇒ `[close] released the shared browser (could not read the other instances' registrations — the browser is left running)`（第四形——不得报一个没读到的数字，§12） | 本实例标签页与登记消失；末关且关成功 ⇒ 浏览器进程终止 ∧ `session.lock` 删除（§12） |
 | **press** | **key**（§2.8 键面）· modifiers? · phase? · repeat?（0–100）· ref?（发键前聚焦）· headless? | `[press] <combo>`（修饰+主键；`(down)` ∥ `(up)` 后缀；repeat>0 ⇒ ` ×<n>`；携 ref ⇒ ` → <ref> "<name>"`） | 首行 `[press]`；真按键链（页面侧 `isTrusted === true`——冒烟 S8） |
@@ -213,7 +213,7 @@ browser {
 - **单会话/实例**：模块级单例（`thincoder-core/browser/session.mjs`）——同进程所有 agent（主 ∥ 子代）共接入同一台共享浏览器（跨进程也共享，§12）；动作**串行队列**（promise 链——批并行工具调用天然排队）。
 - **惰性开启**：首动作即开（`navigate` 为常规入口）；开启序 = `attachOrLaunch`（先接既有共享浏览器，§12）——需拉起时：发现浏览器 → 原子领取持有者位 → **先读用者登记**（§12「回收的唯一门槛」）→ 同 profile 孤儿回收 → spawn（`--headless=new` ∥ 有头；`--remote-debugging-port=0`）→ 轮询 `DevToolsActivePort`（≤ `START_TIMEOUT_MS` = 25s 缺省；env `BROWSER_START_TIMEOUT_MS` 覆盖，钳 `[2_000, 30_000]`——walkthrough 同式）
 - **启动窗取值（钳位与非法值——F-BT16b 定死）**：env 值经 `browserStartTimeoutMs(env)` 解算——`Number.isFinite(v) && v > 0` 才采纳，随后夹进 `[2_000, 30_000]`；非数值 ∥ 空串 ∥ `0` ∥ 负值 ⇒ **回落缺省 25s**（同族口径 = `AGENT-PARAMS.md` §2「非法一律回退默认」）。
-  下限 2s 防「瞬间判失败」；上限 30s 把首动作的总墙钟压在「启动窗 + 动作预算」两段各自有帽的范围内（`navigate` 45s **不含**自启——KD-26）；要更长的时间窗走动作级 `timeoutMs`（硬上限 120s——§2.9），它与启动窗各算各的。
+  下限 2s 防「瞬间判失败」；上限 30s 把首动作的总墙钟压在「启动窗 + 动作预算」两段各自有帽的范围内（`navigate` 45s **不含**自启——KD-26）；要更长的时间窗走动作级 `timeout`（硬上限 120s——§2.9），它与启动窗各算各的。
 - **冷启预算（F-BT16 定死）**：会话自启段受自身帽界定（启动窗 ≤30s ∥ 三域 enable 各 10s），**不占动作预算**——动作时钟自会话就绪后起算（排队期仍计入，U22）。
   实现面 = `thincoder-core/browser/queue.mjs` 的 `pauseBudget` / `resumeBudget` **成对**（`_pausedAt` · `remaining()` 暂停期读暂停点 · 暂停点与截止点两段），`resumeBudget` 经 `extendBy` 把暂停时长还给 deadline 并重挂定时器；
 
@@ -277,7 +277,7 @@ browser {
 Error: <action> timed out after <ms>ms (stuck in <步名>) — retry the action, or run `close` to reset the session
 ```
 
-**队列等待计入预算（有意）**：deadline 自入队即起算（串行队列排队期计入——`timeoutMs` 亦为端到端界）；排队期到点 ⇒ `Error: <action> timed out after <ms>ms (stuck in queue wait)`（动作从未起执行——无展开；可重试）。
+**队列等待计入预算（有意）**：deadline 自入队即起算（串行队列排队期计入——`timeout` 亦为端到端界）；排队期到点 ⇒ `Error: <action> timed out after <ms>ms (stuck in queue wait)`（动作从未起执行——无展开；可重试）。
 
 **预算表**（`thincoder-core/browser/queue.mjs` 导出常量——机检）：
 
@@ -286,9 +286,9 @@ Error: <action> timed out after <ms>ms (stuck in <步名>) — retry the action,
 | navigate | 45s | **不含**会话自启（自启段自成一界：启动窗帽 + 三域 enable 帽——§2.4 冷启预算 / KD-26）；计的是导航 + 就绪轮询 + 快照。首动作总墙钟 = 启动窗 + 本预算 |
 | click / evaluate / screenshot / close / press / hover / wheel / mouse / drag / touch / insert / clipboard / cookies | 30s | cookies 取全量时随条数线性，仍在本帽内 |
 | type / snapshot / storage | 15s | 单页内快动作（storage = 单次页内求值） |
-| wait | 谓词帽（`timeoutMs`：默认 30s · 上限 120s）+ 15s 余量 | 谓词语义零变（F-BT5） |
+| wait | 谓词帽（`timeout`：默认 30s · 上限 120s）+ 15s 余量 | 谓词语义零变（F-BT5） |
 
-`timeoutMs` 参数 = 各动作预算 override（硬上限 120s；wait 语义不变）。
+`timeout` 参数 = 各动作预算 override（硬上限 120s；wait 语义不变）。
 
 **三层帽**（无一条等待无帽）：
 
@@ -331,7 +331,7 @@ Error: <action> timed out after <ms>ms (stuck in <步名>) — retry the action,
 <回执正文 ∥ 错误句（escapeXml）>
 ```
 
-取消 ⇒ 无摘要（墓碑 + 杀点确认即凭据）。**可异步动作 = 全 18 动作统一**（零二次分类；对瞬时动作无意义但统一允许）。**审批门在起跑调用处照常**（异步 ≠ 免审；planMode / 批量语义零变）。**后台动作仍受 §2.9 动作预算**（`timeoutMs` 可覆写；硬上限 120s）——与 bash 后台「async 起跑不收默认 120s（长任务 = 本形目的）」异（显式登记：后台形态不豁免预算）。
+取消 ⇒ 无摘要（墓碑 + 杀点确认即凭据）。**可异步动作 = 全 18 动作统一**（零二次分类；对瞬时动作无意义但统一允许）。**审批门在起跑调用处照常**（异步 ≠ 免审；planMode / 批量语义零变）。**后台动作仍受 §2.9 动作预算**（`timeout` 可覆写；硬上限 120s）——与 bash 后台「async 起跑不收默认 120s（长任务 = 本形目的）」异（显式登记：后台形态不豁免预算）。
 
 **池 / 结算 / 注入**（复用 bg 族单点——D2）：
 
@@ -553,7 +553,7 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | KD-22 | 异步 = **池化排队执行**（同一串行队列）+ 独立域池 `_browserTasks`（帽 4） | 单页不引入并发（对外语义零变、调用序保持）；独立域池 ⇒ 帽 / 错误句 / 结算不与他族混；复用 bg 族单点（D2 零第二套） |
 | KD-23 | 取消 = queued 丢队 ∥ running abort；**不杀浏览器**（重置经 `close`） | 保持「杀 ⟺ 控制器已中止」不变式；浏览器重置是独立动作、且 `close` 自身有界 |
 | KD-24 | 全 18 动作统一可异步；审批门在起跑调用处照常 | 零二次分类（门面已有一张分类表——不再叠）；异步 ≠ 免审 |
-| KD-25 | 启动窗旋钮走 env（`BROWSER_START_TIMEOUT_MS`），钳 2–30s；非法值回落 25s | 三问：功能现址 = `thincoder-core/browser/launch.mjs`（`START_TIMEOUT_MS` 常量）· 现名 = `START_TIMEOUT_MS` / `launchBrowser({timeoutMs})` 显式入参（保留、零改）· 消费者 = `launchBrowser` 缺省参数与冒烟探针（显式 4000）。同工具唯一配置键 `browser.allowDomains`（§3.2）不住启动段，且落 config 键要过 DEFAULTS + 四端配置面——沿 `BROWSER_PATH` env 先例。钳位理由：下限 2s 防瞬间判失败；上限 30s 把首动作总墙钟压在「启动窗 + 动作预算」两段各自有帽的范围内（`navigate` 45s **不含**自启——KD-26）；超 30s 走动作级 `timeoutMs`，硬上限 120s |
+| KD-25 | 启动窗旋钮走 env（`BROWSER_START_TIMEOUT_MS`），钳 2–30s；非法值回落 25s | 三问：功能现址 = `thincoder-core/browser/launch.mjs`（`START_TIMEOUT_MS` 常量）· 现名 = `START_TIMEOUT_MS` / `launchBrowser({timeoutMs})` 显式入参（保留、零改）· 消费者 = `launchBrowser` 缺省参数与冒烟探针（显式 4000）。同工具唯一配置键 `browser.allowDomains`（§3.2）不住启动段，且落 config 键要过 DEFAULTS + 四端配置面——沿 `BROWSER_PATH` env 先例。钳位理由：下限 2s 防瞬间判失败；上限 30s 把首动作总墙钟压在「启动窗 + 动作预算」两段各自有帽的范围内（`navigate` 45s **不含**自启——KD-26）；超 30s 走动作级 `timeout`，硬上限 120s |
 | KD-26 | 冷启段独立帽、**不占动作预算**（动作时钟自会话就绪后起算；排队期照旧计入） | 旧形态「首动作非 `navigate`（15s）也含自启」⇒ 自启吃掉整格预算、半开复位后重试再撞（无界循环）。被否方案：限定仅 `navigate` 可开会话——收窄既有语义，且自愈重开后首动作本就可为任意动作；冷启段由启动窗帽 + 三域 enable 帽界定，总墙钟界 = 启动窗 + 动作预算（两段各有帽，仍无界为零） |
 | KD-27 | `cookies` 是浏览器级面（cookie store 全 profile 一份 ⇒ 跨域直写成立）；`storage` 是页级面（`Runtime.evaluate` ⇒ 只作用于当前页 origin） | 两条路的语义差不是选型差：cookie 有专用 CDP 域、是浏览器级存储 ⇒ 给什么 `domain` 写什么域；storage 无 CDP 专用域、只有页内 `window.localStorage` 一条路 ⇒ 换源要先 `navigate`。实测（本机 Edge 147.0.3912.60）：页面 `Network.setCookie(url=http://other.test/)` 写的条目在浏览器级 `Storage.getCookies` 里读得到 ⇒ 跨域落地成立，且与「谁写的」无关。回执与判据的分野由此而来 |
 | KD-28 | `cookies` 不受 `browser.allowDomains` 收束；`storage` 受（沿 click / type / evaluate 的当前页检） | 收束面按机制定位。cookies 是浏览器级面：目标域 ≠ 当前页域，用当前页检它等于检错对象，用目标域检它就是给跨域写**新增一道门**——F-BT20 明令不设。storage 是页内动作，与 click / type / evaluate 同面，页已不在允许域时一并被拦 |
@@ -657,8 +657,8 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | U50 | 正常 | 旧八动作全谱（U1–U23 复跑） | 旧单元测试 / 冒烟全绿（T1 枚举随动除外） | 回归 |
 | U51 | 正常 | 有头（`headless:false`）抽样复跑：`press` + `clipboard` 两动作 | 两动作真跑成立；回执文法同无头面（N-BT8「无头∥有头双支持」抽检） | 冒烟 S18（仅本地跑——CI 面可跳，沿 S7 先例） |
 | U52 | 错误 | 页面挂死（永不响应型）→ `navigate` | 预算内 `Error: navigate timed out after <ms>ms (stuck in <步名>)`；其后动作可继续（工具不中毒；含预算落于开启段一格——半开态复位后干净重开，§2.9） | 单元测试 T27–T28 · T27b · 冒烟 S19（新档） |
-| U53 | 边界 | `timeoutMs` 传 150（慢动作） | 到点显式失败（同 U52 形）；`timeoutMs` 超 120000 ⇒ 按上限夹取 | 单元测试 T29（新档） |
-| U54 | 边界 | `wait timeoutMs=120000` 且谓词不达 | 谓词帽到点报 `wait timed out after 120000ms`（既有——不被动作预算提前截断） | 单元测试（回归） |
+| U53 | 边界 | `timeout` 传 150（慢动作） | 到点显式失败（同 U52 形）；`timeout` 超 120000 ⇒ 按上限夹取 | 单元测试 T29（新档） |
+| U54 | 边界 | `wait timeout=120000` 且谓词不达 | 谓词帽到点报 `wait timed out after 120000ms`（既有——不被动作预算提前截断） | 单元测试（回归） |
 | U55 | 错误 | 会话在飞时外部关窗（假 WS close ∥ 假 child exit） | 在飞动作即时 `Error: … closed externally …`（下一事件循环内——确定性判据，非墙钟界）；其后下一动作干净重开 + 注记行 | 单元测试 T31–T32 · 冒烟 S20 · 走查 W1（新档） |
 | U56 | 边界 | 重开后第二轮动作 | 回执无重开注记（置位一次） | 单元测试 T33（新档） |
 | U57 | 正常 | `browser{action:navigate, async:true}` | ack `browser#N started (running) — navigate <url>`；动作后台推进；结算后摘要含回执正文 | 单元测试 T34–T35 · 冒烟 S21（新档） |

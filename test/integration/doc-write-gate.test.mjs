@@ -213,13 +213,13 @@ test("CLI 7-30 边界 · 普通模式批档 append/edit 长正文落盘且无门
   await assert.rejects(() => tool.execute(args, engineering), /第 \d+ 段 350 字，超过 300/)
   assert.equal(readFileSync(join(root, batchRel), "utf8"), beforeEngineering)
 
-  const editArgs = { action: "edit", segment: "§2", oldText: "现有内容。", newText: "改".repeat(350) }
+  const editArgs = { action: "edit", segment: "§2", old_string: "现有内容。", new_string: "改".repeat(350) }
   await tool.execute(editArgs, normal)
   assert.ok(readFileSync(join(root, batchRel), "utf8").includes("改".repeat(350)))
 
   const beforeEngineeringEdit = readFileSync(join(root, batchRel), "utf8")
   await assert.rejects(
-    () => tool.execute({ action: "edit", segment: "§2", oldText: "改".repeat(350), newText: "工".repeat(350) }, engineering),
+    () => tool.execute({ action: "edit", segment: "§2", old_string: "改".repeat(350), new_string: "工".repeat(350) }, engineering),
     /第 \d+ 段 350 字，超过 300/,
   )
   assert.equal(readFileSync(join(root, batchRel), "utf8"), beforeEngineeringEdit)

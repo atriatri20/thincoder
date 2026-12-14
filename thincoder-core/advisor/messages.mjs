@@ -6,7 +6,7 @@
  * ENGINEERING-MODE.md §2.26.3); the pre-split surface is re-exported below.
  */
 import { join, relative, sep } from "node:path"
-import { buildConvergenceBody, buildConvergenceInstructions, buildPriorReviewBlock } from "./convergence.mjs"
+import { buildConvergenceBody, buildPriorReviewBlock } from "./convergence.mjs"
 import { loadAdvisorMd, extractConversationBackground, extractAgentResponseTable } from "./history.mjs"
 import { injectProjectGuide, injectDocumentMap, injectProjectStandards } from "./project-context.mjs"
 // 拍平投影：背景段收拍平视图（响应表由 `extractAgentResponseTable` 自己拍平）。
@@ -268,13 +268,16 @@ function buildAdvisorUserMessageInner(agent, prior, reviewType, designToken = nu
   // Direct callers must escape the injected output themselves if the parent
   // conversation can quote literal "\x"/"\u" sequences (server 400 risk).
   if (p && (agent._advisorRound || 0) > 0) {
-    const scopeFiles = resolveScopeFiles(agent, paths)
+    // convergenceScope — NOT the outer scopeFiles (pathList + docList, fed to
+    // the standard/document-map injectors): same name with a different meaning
+    // in one function body invites misreads (2026-12-14 review, renamed).
+    const convergenceScope = resolveScopeFiles(agent, paths)
     const response = extractAgentResponseTable(agent.history, agent._advisorResponseAnchor ?? undefined)
-      || (scopeFiles?.length
-        ? "(Agent did not provide a response table — perform a fresh review of: " + scopeFiles.slice(0, 10).join(", ") + ")"
+      || (convergenceScope?.length
+        ? "(Agent did not provide a response table — perform a fresh review of: " + convergenceScope.slice(0, 10).join(", ") + ")"
         : "(Agent did not provide a response table — perform a fresh review of the files named in the system prompt context)")
     const round = (agent._advisorRound || 0) + 1
-    parts.push(buildConvergenceBody(p, response, round, scopeFiles))
+    parts.push(buildConvergenceBody(p, response, round, convergenceScope))
     parts.push("")
     parts.push("---")
     parts.push("")
@@ -327,13 +330,18 @@ function buildAdvisorUserMessageInner(agent, prior, reviewType, designToken = nu
   // Instructions — round-aware: re-reviews skip convention discovery entirely.
   // These are SUPPLEMENTARY reminders to the system prompt's numbered workflow —
   // deliberately not renumbered as a competing sequence.
+  // Re-review (legacy convergence): buildConvergenceBody above already carries
+  // the FULL convergence Instructions section (single source — its scope operand
+  // is resolveScopeFiles, the same list this branch computes). Emitting them
+  // again here produced two "## Instructions" sections with two competing
+  // numberings and two different scope lists (finding 1, 2026-12-14 review) —
+  // exactly the drift this module's SINGLE-source rule exists to prevent.
+  // One emission per message: the round-1 block below is built ONLY on the
+  // first-review path; the convergence path's instructions live in the body.
   const isReReview = p && (agent._advisorRound || 0) > 0
-  parts.push("## Instructions")
-  parts.push("1. IMPORTANT: the review scope lists the files under review — always verify current file state with `read` before judging. Never decide based on earlier snapshots alone.")
-  if (isReReview) {
-    const round = (agent._advisorRound || 0) + 1
-    parts.push(...buildConvergenceInstructions(round, pathList))
-  } else {
+  if (!isReReview) {
+    parts.push("## Instructions")
+    parts.push("1. IMPORTANT: the review scope lists the files under review — always verify current file state with `read` before judging. Never decide based on earlier snapshots alone.")
     parts.push("2. " + (guideRoot
       ? "The `## Project Guide (AGENTS.md)` section above maps the project — read the requirements/design documents it points to (they are the primary reference for requirement-fit). Use `read` to load those documents."
       : "No AGENTS.md was found at the project root — rely on the conversation background for the user's requirements. If the requirements are unclear, state so explicitly."))
@@ -341,8 +349,8 @@ function buildAdvisorUserMessageInner(agent, prior, reviewType, designToken = nu
     parts.push("4. Use `grep` or `lsp` to trace callers, imports, and dependencies — only where the diff leaves genuine doubt.")
     parts.push("5. Produce your review table based on the review criteria above. Do not re-read content you already have.")
     parts.push("6. You may also flag other issues: crashes, data loss, logic errors — anything obvious. This is the convergence protocol: round 1 is the full review, later rounds only re-verify.")
+    parts.push("")
   }
-  parts.push("")
   parts.push("Return your review as a markdown table (or a clear statement that everything is fine).")
 
   return parts.join("\n")

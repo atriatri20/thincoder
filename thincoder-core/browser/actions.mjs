@@ -4,7 +4,7 @@
  *
  * 会话能力一律经句柄取（`h.call` / `h.evalRaw` / `h.takeSnapshot` / `h.ensureSession` / `h.pageError` /
  * `h.step` / `h.sleep` …）——本档不 import `session.mjs`（DAG 单向，§5 拆分决定）。
- * 硬超时（§2.9）：wait 的谓词帽（`timeoutMs`：缺省 30s · 上限 120s）语义零变——动作预算 = 谓词帽 + 15s
+ * 硬超时（§2.9）：wait 的谓词帽（`timeout`：缺省 30s · 上限 120s）语义零变——动作预算 = 谓词帽 + 15s
  * 余量（`queue.mjs` 预算表）；轮询循环标 `wait poll` 步名（卡点可诊断——N-BT10）。
  */
 import { DEFAULT_MAX, clickExpression, typeExpression, truncateText, waitExpression } from "./snapshot.mjs"
@@ -115,7 +115,7 @@ function waitPredicate(args) {
 async function actWait(args, ctx, h) {
   await h.ensureSession(args)
   const pred = waitPredicate(args)
-  const wanted = Number(args.timeoutMs)
+  const wanted = Number(args.timeout)
   const timeoutMs = Math.max(1, Math.min(Number.isFinite(wanted) && wanted > 0 ? wanted : WAIT_TIMEOUT_DEFAULT, WAIT_TIMEOUT_MAX))
   const started = Date.now()
   return h.step("wait poll", async () => {

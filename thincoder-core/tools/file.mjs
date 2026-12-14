@@ -412,11 +412,11 @@ export const hashlineEditTool = {
     properties: {
       path: { type: "string", description: "File path" },
       old_hashes: { type: "array", items: { type: "string" }, description: "SHA256 hashes (12 chars) of the lines to replace. Read the file with hashes=true first to obtain these hashes. Single line: pass 1 hash; multiple lines: pass the exact sequence of hashes." },
-      new_content: { type: "string", description: "Replacement text (can span multiple lines)" },
+      new_string: { type: "string", description: "Replacement text (can span multiple lines). Same concept and same name as the edit tool's new_string (2026-12-14 ruling: one concept, one name across tools); unlike edit's tolerant matching, replacement here covers exactly the hash-addressed lines." },
       ledger: { type: "string", description: LEDGER_PARAM_DESC },
       project: { type: "string", description: PROJECT_PARAM_DESC },
     },
-    required: ["path", "old_hashes", "new_content"],
+    required: ["path", "old_hashes", "new_string"],
   },
   readonly: false,
   touchedPaths(args) { return args.path ? [args.path] : [] },
@@ -477,7 +477,7 @@ export const hashlineEditTool = {
 
     const pos = matches[0]
     // Replace: remove old lines, insert new lines at the same position
-    const newLines = normalizeEOL(args.new_content).split("\n") // normalize: CRLF in new_content would join into \r\r\n
+    const newLines = normalizeEOL(args.new_string).split("\n") // normalize: CRLF in new_string would join into \r\r\n
     lines.splice(pos, target.length, ...newLines)
     // Write back in the file's original EOL style (same rule as edit / apply_patch).
     const updated = joinWithEol(lines, raw)

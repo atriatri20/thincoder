@@ -235,7 +235,7 @@ export async function startTUI(agent, opts = {}) {
   // First-launch config wizard: implemented in wizard.mjs, closure deps passed via ctx
   // （登录面补全批：新增三个转口——route 屏两件 + 回退行一件——键面 ctx 同源）
   const { startWizard, renderWizard, wizardChooseProvider, wizardSubmitText, cancelWizard, wizardProviderItems,
-          wizardRouteItems, wizardChooseRoute, wizardBackToRoute } = createWizard({
+          wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep } = createWizard({
     agent, state, pushLine, pushLabel, render, persistRaw,
     showPicker, // #1049 补步：向导末问「走 proxy」picker（装配处注入——随 openModelPicker 先例）
     openModelPicker: () => openModelPicker(),
@@ -279,7 +279,7 @@ export async function startTUI(agent, opts = {}) {
     agent, state, render, popPicker, renderPickerLines,
     handleSlash, handleTab, submit, pasteClipboardImage,
     wizardChooseProvider, wizardSubmitText, cancelWizard, wizardProviderItems,
-    wizardRouteItems, wizardChooseRoute, wizardBackToRoute,
+    wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep,
     teamAskSubmit: () => teamAskSubmit(teamCtx), teamAskCancel: () => teamAskCancel(teamCtx),
     renderWizard, pushLine, cleanup, showPicker, loadOlder,
   })

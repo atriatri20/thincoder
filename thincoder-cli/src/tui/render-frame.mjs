@@ -95,7 +95,7 @@ export function renderPicker(state, cols, panel, overlay) {
   const p = state.picker
   const right = p && p.filteredItems?.length ? `${p.index + 1}/${p.filteredItems.length} ` : ""
   // 过滤提示：无filter时显示 "type to filter"，有filter时显示输入内容
-  const filterHint = p ? (p.filter ? `│ ${p.filter}` : "│ type to filter") : ""
+  const filterHint = p ? (p.filter ? `│ ${p.filter}` : "│ type to filter · Esc cancel") : ""
   // 标题左段（末支 = SSH 凭据窗 · SSH-SESSION 批 §6.22 ⑧——keys.title 核字典投影）
   const rawLeft = p ? ` ❯ ${p.title} ${filterHint} ` : state.teamAsk != null ? " ❯ Team login "
     : state.secretPrompt != null ? ` ❯ ${secretPromptTitle(state.secretPrompt)} ` : " ❯ Setup "

@@ -244,9 +244,9 @@ SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get �
 形态按认证面分工，两条互不通用：
 
 - **密钥 / agent 认证的主机**：走宿主后台任务（`bash` 的 `async` 形态），进程退出时 digest 自动开一轮，不占 ssh 会话。依据 `thincoder-core/prompts/knowledge/tool-bash.md`「- async：在后台运行（默认 false）—— 立即返回一个确认（bash#<id>、日志路径）；进程退出时结果以摘要送达。仅深度 0 可用。」
-- **密码认证的主机**：走 ssh 会话的一次长等待，`send` 带足够大的 `timeoutMs`，远端命令自带硬边界保证一定返回。这条形态靠两个既有事实成立：等待预算只夹下界、无上界（依据 `thincoder-core/agent-tools/ssh-transport.mjs`「const deadline = Date.now() + Math.max(1, Number(timeoutMs) || SSH_TIMEOUT_MS)」）；等待在设备转为等你输入时结束，一条安静下去的操作继续等而不半路交回（依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「就绪意味着设备在等你，不是输出停了：一个提示或应答提示（`--More--`、y/n、密码）结束等待，而一个安静下来的慢操作会继续等，而不是只返回一半输出。」）。
+- **密码认证的主机**：走 ssh 会话的一次长等待，`send` 带足够大的 `timeout`，远端命令自带硬边界保证一定返回。这条形态靠两个既有事实成立：等待预算只夹下界、无上界（依据 `thincoder-core/agent-tools/ssh-transport.mjs`「const deadline = Date.now() + Math.max(1, Number(timeoutMs) || SSH_TIMEOUT_MS)」）；等待在设备转为等你输入时结束，一条安静下去的操作继续等而不半路交回（依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「就绪意味着设备在等你，不是输出停了：一个提示或应答提示（`--More--`、y/n、密码）结束等待，而一个安静下来的慢操作会继续等，而不是只返回一半输出。」）。
 
-后一条同时是这条形态的既有约束：`timeoutMs` 是上界、不是一段固定等待，所以远端命令必须自带硬边界——它安静下去就一直等，等到预算耗尽。
+后一条同时是这条形态的既有约束：`timeout` 是上界、不是一段固定等待，所以远端命令必须自带硬边界——它安静下去就一直等，等到预算耗尽。
 
 **密码认证的主机上不得用宿主 shell 直连 ssh。** 宿主 shell 没有终端，也没有会话的 askpass 包装档，密码提示无处作答，进程会卡住。此条的依据是 `writeAskpassWrapper` 的调用面只有会话面与传输面（`thincoder-core/agent-tools/ssh-transport.mjs` 导出，调用点不含 `bash`）。
 

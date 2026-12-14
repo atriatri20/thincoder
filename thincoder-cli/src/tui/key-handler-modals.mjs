@@ -88,7 +88,7 @@ export function handleSecretPromptKeys(str, key, ctx) {
  *  路由 = 分派器 createKeyHandler。 */
 export function handleWizardKeys(str, key, ctx) {
   const { state, renderWizard, cancelWizard, wizardProviderItems, wizardChooseProvider, wizardSubmitText,
-          wizardRouteItems, wizardChooseRoute, wizardBackToRoute } = ctx
+          wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep } = ctx
   // initial config wizard: route/provider menu ↑↓/Enter/Esc; text step Enter submit, Esc cancel, edit keys fall through to normal input
   if (state.wizard) {
     const w = state.wizard
@@ -127,15 +127,23 @@ export function handleWizardKeys(str, key, ctx) {
       // 团队问句步（登录面补全批 · §3.1 键盘激活裁定）：↑ 聚焦回退行；焦点在场 ⇒ 全键归本支
       // （Enter 确认回退 ∥ ↓ 回输入框）；未聚焦 ⇒ Enter 提交、编辑键回落编辑族。
       if (w.teamFocusBack === true) {
-        if (key.name === "return" || (key.name === "enter" && !key.ctrl)) { wizardBackToRoute(); return }
+        if (key.name === "return" || (key.name === "enter" && !key.ctrl) || str === "\r") { wizardBackToRoute(); return }
         if (key.name === "down") { w.teamFocusBack = false; renderWizard(); return }
         return // ↑ ∥ PgUp/PgDn：焦点在行上——吞
       }
       if (key.name === "up") { w.teamFocusBack = true; renderWizard(); return }
-      if (key.name === "return" || (key.name === "enter" && !key.ctrl)) { wizardSubmitText(); return }
+      if (key.name === "return" || (key.name === "enter" && !key.ctrl) || str === "\r") { wizardSubmitText(); return }
       return // ↓ ∥ PgUp/PgDn：文本步吞（既有语义）
     }
-    if (key.name === "return" || (key.name === "enter" && !key.ctrl)) {
+    // Custom 文本步回退行（向导回退批 · 台账 #252）：与团队步同形——↑ 聚焦回退行；焦点在场 ⇒ 全键归本支
+    // （Enter 确认回退 ∥ ↓ 回输入框）；未聚焦 ⇒ Enter 提交、↑ 聚焦、其余编辑键回落编辑族。
+    if (w.backFocus === true) {
+      if (key.name === "return" || (key.name === "enter" && !key.ctrl) || str === "\r") { wizardBackStep(); return }
+      if (key.name === "down") { w.backFocus = false; renderWizard(); return }
+      return // ↑ ∥ PgUp/PgDn：焦点在行上——吞
+    }
+    if (key.name === "up") { w.backFocus = true; renderWizard(); return }
+    if (key.name === "return" || (key.name === "enter" && !key.ctrl) || str === "\r") {
       wizardSubmitText()
       return
     }

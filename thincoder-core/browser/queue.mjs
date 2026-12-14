@@ -29,16 +29,16 @@ export const ACTION_BUDGETS = {
   type: 15_000, // 单页内快动作
   snapshot: 15_000,
   storage: 15_000, // 单次页内求值（§2.9）
-  wait: 45_000, // = 谓词帽缺省 30s + 15s 余量（timeoutMs 给出时按帽 + 余量重解——§2.9 表）
+  wait: 45_000, // = 谓词帽缺省 30s + 15s 余量（timeout 给出时按帽 + 余量重解——§2.9 表）
 }
 export const BUDGET_FALLBACK_MS = 30_000 // 未在册动作的兜底预算（防御——全部在册动作已列）
-export const BUDGET_MAX_MS = 120_000 // `timeoutMs` override 硬上限（§2.9）
+export const BUDGET_MAX_MS = 120_000 // `timeout` override 硬上限（§2.9）
 export const WAIT_MARGIN_MS = 15_000 // wait 预算余量（谓词帽之上——§2.9 表）
 export const QUEUE_WAIT_STEP = "queue wait"
 
-/** 预算解算（§2.9）：`timeoutMs` = 动作预算 override（硬上限 120s）；wait = 谓词帽 + 15s 余量（语义零变）。 */
+/** 预算解算（§2.9）：`timeout` = 动作预算 override（硬上限 120s）；wait = 谓词帽 + 15s 余量（语义零变）。 */
 export function budgetFor(action, args = {}) {
-  const wanted = Number(args?.timeoutMs)
+  const wanted = Number(args?.timeout)
   const given = Number.isFinite(wanted) && wanted > 0
   if (action === "wait") {
     return (given ? Math.min(wanted, WAIT_TIMEOUT_MAX) : WAIT_TIMEOUT_DEFAULT) + WAIT_MARGIN_MS

@@ -96,6 +96,10 @@ export function createWizard(ctx) {
     },
   }
   const WIZARD_NEXT = { name: "baseURL", baseURL: "format", format: "key", key: "embedkey", embedkey: null }
+  // 逆链（向导回退批 · 台账 #252）：与 WIZARD_NEXT 同构的逐步后退表——name 回到 provider 菜单步，
+  // 其余文本步回上一个文本步。回退时输入框预填该步已存值（fields[prev]）——不预填会让 format 步
+  // 的 Enter 空提交静默把预设 format 改写成 openai 默认（D-C2 默认语义反噬已填值）。
+  const WIZARD_PREV = { name: "provider", baseURL: "name", format: "baseURL", key: "format", embedkey: "key" }
 
   function startWizard() {
     if (state.search) state.search = null // 独占口径（TUI.md §3、#34 裁定）：wizard 开户时收搜索面
@@ -104,6 +108,7 @@ export function createWizard(ctx) {
       // 登录面补全批：团队路留存（地址 ∥ 账号——密码零字段：恒不保留）+ 回退行焦点位 + 提交重入闸
       team: { inited: false, server: "", username: "" },
       teamFocusBack: false,
+      backFocus: false, // 向导回退批（#252）：Custom 文本步「← 上一步」回退行焦点位
       busy: false,
     }
     renderWizard()
@@ -141,7 +146,10 @@ export function createWizard(ctx) {
       if (f.name) lines.push({ text: ` Provider:  ${f.name}`, color: C.dim })
       if (f.baseURL) lines.push({ text: ` baseURL: ${f.baseURL}`, color: C.dim })
       lines.push({ text: ` ❯ ${WIZARD_STEPS[w.step].prompt}`, color: ansi.bold + C.text })
-      lines.push({ text: " (type in input box below)", color: C.dim })
+      // 菜单 UX 批（台账 #250）：文本步 Esc = 取消整个向导（cancelWizard 语义零变）——显式提示，不藏键。
+      lines.push({ text: " (type in input box below · Esc cancels entire wizard)", color: C.dim })
+      // 向导回退批（台账 #252）：「← 上一步」回退行（团队步同款焦点形——↑ 聚焦 ∥ Enter 确认 ∥ ↓ 回输入框）。
+      lines.push(backStepLine(w.backFocus === true))
       w.selectedLine = 0
     }
     if (w.error) lines.push({ text: ` ${w.error}`, color: C.error })
@@ -256,6 +264,39 @@ export function createWizard(ctx) {
     w.error = null
     state.input = []
     state.cursor = 0
+    renderWizard()
+  }
+
+  /** 回退行渲染（Custom 文本步在场）：焦点态 = ↑ 聚焦位（团队步同形——2026-10-10 裁定先例）——
+   *  两态行文本都自含可见键提示（不得藏键）。 */
+  function backStepLine(focused) {
+    return focused
+      ? { text: " ▸ ← 上一步（Enter 确认 · ↓ 回输入框）", color: ansi.bold + C.text }
+      : { text: "   ← 上一步（↑ 选中）", color: C.dim }
+  }
+
+  /** 逐步回退（向导回退批 · 台账 #252）：文本步 → WIZARD_PREV 前一文本步（输入框预填该步已存值，
+   *  错误清 ∥ 焦点复位）；name 步 → provider 菜单步（输入框清空）。provider/菜单步 ∥ route ∥ 团队步
+   *  不走本函数（团队步有自己的 wizardBackToRoute）。 */
+  function wizardBackStep() {
+    const w = state.wizard
+    if (!w) return
+    const prev = WIZARD_PREV[w.step]
+    if (!prev) return // 防御：无逆链的步不动
+    w.backFocus = false
+    w.error = null
+    if (prev === "provider") {
+      w.step = "provider"
+      w.index = 0
+      state.input = []
+      state.cursor = 0
+      renderWizard()
+      return
+    }
+    w.step = prev
+    const stored = typeof w.fields[prev] === "string" ? w.fields[prev] : ""
+    state.input = [...stored]
+    state.cursor = state.input.length
     renderWizard()
   }
 
@@ -405,5 +446,5 @@ export function createWizard(ctx) {
       .then(() => { if (state.picker == null && state.wizard == null) ctx.onModalClose?.() })
   }
 
-  return { startWizard, renderWizard, wizardChooseProvider, wizardSubmitText, cancelWizard, finishWizard, wizardProviderItems, wizardRouteItems, wizardChooseRoute, wizardBackToRoute }
+  return { startWizard, renderWizard, wizardChooseProvider, wizardSubmitText, cancelWizard, finishWizard, wizardProviderItems, wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep }
 }

@@ -6,9 +6,9 @@
 
 ## 1. 参数
 
-path、old_hashes、new_content 必填。old_hashes 来自当前 read(hashes=true)，是连续行的 12 位 SHA256 前缀序列；取的是 UTF-8 解码与 CRLF→LF 归一（`normalizeEOL`）后的整行文本，不是盘上原始字节。
+path、old_hashes、new_string 必填。old_hashes 来自当前 read(hashes=true)，是连续行的 12 位 SHA256 前缀序列；取的是 UTF-8 解码与 CRLF→LF 归一（`normalizeEOL`）后的整行文本，不是盘上原始字节。new_string 与 `edit` 的 new_string 同名同概念（2026-12-14 裁定——一个概念一个名字）；差异只在定位方式：本工具按哈希定位、edit 按文本或行号定位。
 
-new_content 替换整个目标块；未包含的旧行删除，空内容删除整块。
+new_string 替换整个目标块；未包含的旧行删除，空内容删除整块。
 
 ## 2. 匹配
 

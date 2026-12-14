@@ -166,6 +166,12 @@ export function createModelPicker(ctx) {
         .catch((err) => pushLine(`[model] fetch models failed: ${err.message}`, C.error))
       const e = await picked
       if (!e) return false // Esc → 回 L1
+      if (e.action === "none") {
+        // 向导回退批（台账 #252）：占位/不可选行的 Enter 不再静默重开——给一行原因（按行型归因，
+        // 见 `notSelectableNote`）；占位行在拉取落地时本就实时消失，提示只答「刚才那下 Enter 为什么没发生事」。
+        pushLine(notSelectableNote(e), C.dim)
+        continue
+      }
       if (e.action === "switch") {
         await selectModel(e).catch((err) => pushLine(`[error] ${err.message}`, C.error))
         return true // 选定模型 ⇒ 关整个 picker
@@ -189,6 +195,16 @@ export function createModelPicker(ctx) {
     return { type: "item", text: "(loading…)", action: "none", placeholder: true }
   }
 
+  /** 占位/不可选行 Enter 的原因行（向导回退批 · 台账 #252 评审 #3）：按行型归因——拉取占位 ⇒ 仍在拉；
+   *  空态行（`empty:true`——零模型拉到的渠道）⇒ 行文本本身即原因读数（失败详情已在 header 与会话流），
+   *  回显它作答；其余 action:"none" 行 ⇒ 不可选。两消费点（openProviderMenu ∥ pickModelForSlot）共用。
+   *  归因标记用行型而非文本前缀——改文案不断链。 */
+  function notSelectableNote(e) {
+    if (e.placeholder) return "[model] still loading models for this provider…"
+    if (e.empty === true) return `[model] ${e.text} — nothing to select`
+    return "[model] nothing selectable on this row"
+  }
+
   /** 清占位行 + 在 `Available models` header 后填行（空结果/失败也给一条不可选行——
    *  picker 已打开，0 item 列表不可交互）。 */
   function fillAvailableModels(entries, rows, emptyText) {
@@ -198,7 +214,7 @@ export function createModelPicker(ctx) {
     if (headerIdx < 0) return
     entries[headerIdx].text = rows.length ? `Available models (${rows.length} — type to filter)` : "Available models (none)"
     if (rows.length) entries.splice(headerIdx + 1, 0, ...rows)
-    else entries.splice(headerIdx + 1, 0, { type: "item", text: emptyText, action: "none" })
+    else entries.splice(headerIdx + 1, 0, { type: "item", text: emptyText, action: "none", empty: true })
   }
 
   /** 渠道菜单的模型区填充（M2——候选 = 运行期拉取）：拉取结果直接可选，并入 `Available models` header 之后。
@@ -225,7 +241,7 @@ export function createModelPicker(ctx) {
       const phIdx = entries.findIndex((e) => e.placeholder)
       if (phIdx >= 0) entries.splice(phIdx, 1)
       entries[headerIdx].text = `Available models (fetch failed: ${sliceByWidth(error.message, 30)})`
-      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none" })
+      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none", empty: true })
       pushLine(modelListFailureText(error), C.error)
     }
     restoreSelection(entries, selKey)
@@ -306,7 +322,13 @@ export function createModelPicker(ctx) {
         pushLine(`[model] fetch models failed: ${err.message}`, C.error)
       })
       const me = await showPicker(`${e.provider} models`, entries)
-      if (!me?.model) continue // Esc from model list → back to provider list
+      if (!me) continue // Esc from model list → back to provider list
+      if (!me.model) {
+        // 向导回退批（台账 #252）：占位/不可选行的 Enter 不再静默弹回——给一行原因（同 openProviderMenu 支，
+        // 归因见 `notSelectableNote`）。
+        pushLine(notSelectableNote(me), C.dim)
+        continue
+      }
       return { provider: e.provider, model: me.model }
     }
   }
@@ -336,7 +358,7 @@ export function createModelPicker(ctx) {
       const phIdx = entries.findIndex((e) => e.placeholder)
       if (phIdx >= 0) entries.splice(phIdx, 1)
       entries[headerIdx].text = `Available models (fetch failed: ${sliceByWidth(error.message, 30)})`
-      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none" })
+      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none", empty: true })
     }
     restoreSelection(entries, selKey)
     renderPickerLines()
