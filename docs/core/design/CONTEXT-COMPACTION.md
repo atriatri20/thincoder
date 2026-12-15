@@ -33,7 +33,7 @@
 
 一轮的消息全部离开机读线（被摘要覆盖、被清理干净）时，它的轮元素整条移出外层，外层因此只装还在线上的轮；它的轮记录留在槽的 `turns` 键里（`SESSION.md` §2），人读回查与端侧 `_turns` 恢复读那里，两处不互读位置。
 
-**注入一条都不落 `agent.history`。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。会话头块只在装配期贴到消息的副本上再进请求（线上那条消息逐字不动）；A 其余 9 格并成一块，作为末尾独立消息追加，也不进线上。线上因此没有「不属于任何一轮」的消息，跨轮清理、保留窗与覆盖条数都不必判这一类。
+**注入一条都不落 `agent.history`。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。会话头块只在装配期贴到消息的副本上再进请求（线上那条消息逐字不动）；A 其余 8 格并成一块，作为末尾独立消息追加，也不进线上。线上因此没有「不属于任何一轮」的消息，跨轮清理、保留窗与覆盖条数都不必判这一类。
 
 ### 注入的三段：按存活期分
 
@@ -41,15 +41,17 @@
 
 | 段 | 判据 | 载体 | 装配位置 | 离开 |
 |---|---|---|---|---|
-| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 9 格并成一块，作为末尾独立一条消息追加（下「装配线」） | 写那一格即覆盖；没写过的格为 `null` |
+| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 8 格并成一块，作为末尾独立一条消息追加（下「装配线」） | 写那一格即覆盖；没写过的格为 `null` |
 | **B 一次性事件** | 模型下一轮看到就够，之后是垃圾 | `agent._pendingInject`：消息数组 | 接在 A 之后，全请求末尾 | 回合结束时清空（整回合内每次请求都带它） |
 | **C 累积内容** | 任务期间一直要 | `agent._retained`：按名字的条目 | 拼在 system 之后、对话之前 | 只追加、同名替换；离开只有一处——换会话 ∥ 复位时整段清空 |
 
 三段都不落 `agent.history`，会话头块也不落（下「会话头块」）。
 
-**A 的闭集 = 10 格**，次序表写在 `thincoder-core/context-push.mjs` 一处，列出顺序即装配顺序。例外是一格装配在对话之前：`compaction-summary`（下「装配线」「压缩摘要的位置」）。会话头块不在 A 里（下「会话头块」）：
+**A 的闭集 = 9 格**，次序表写在 `thincoder-core/context-push.mjs` 一处，列出顺序即装配顺序。例外是一格装配在对话之前：`compaction-summary`（下「装配线」「压缩摘要的位置」）。会话头块不在 A 里（下「会话头块」）：
 
-`compaction-summary` → `tasks` → `plan` → `work-state` → `peer` → `time` → `mode` → `turn-domain` → `run-overlay` → `editor`
+`compaction-summary` → `plan` → `work-state` → `peer` → `time` → `mode` → `turn-domain` → `run-overlay` → `editor`
+
+**`tasks` 格已删**（2026-12-15 批）：任务表不是每轮重渲染的「当前状态」——`agent.tasks` 由 `task` 工具与规划步 `<task_sync>` 随时改写，压缩时写进一格静态快照会冒充 current（旧格只在压缩那一瞬写一次、此后每轮重发同一份过期清单）。任务表改由压缩那一刻一次性并入压缩摘要正文（§6.1「压缩摘要的文本」）。
 
 **退役三格**：`env` ∥ `os` ∥ `manifest` 随本设计退场，落点是同一处——`INJECT_SLOTS` 去掉这三个名字，与三条写入点（`pushEnvStateReminder` ∥ `agent/setup.mjs` 的 `os` 段 ∥ `pushManifestStateReminder`）在同一次改动里落地。`setInject` 对闭集外的名字当场抛（「setInject: unknown slot」），漏掉一条写入点会立刻红，不会静默丢弃。
 
@@ -57,8 +59,8 @@
 
 | 格 | 写入方 | 写什么 |
 |---|---|---|
-| `compaction-summary` | `thincoder-core/context.mjs` 的压缩 | 压缩摘要正文（§6.1） |
-| `tasks` ∥ `work-state` | 同档 `reinjectAfterCompaction` 的两段（`context.mjs` 的 `TASK_REINJECT_PREFIX` 支 ∥ `workState` 支） | 任务表回注与工作状态块，各占一格 |
+| `compaction-summary` | `thincoder-core/context.mjs` 的压缩 | 压缩摘要正文 + 压缩时刻的任务表快照（有任务表时；§6.1） |
+| `work-state` | 同档 `reinjectAfterCompaction` 的 `workState` 支 | 工作状态块（在飞批档路径与未结台账行；任务表不另占格——压缩时并入压缩摘要正文，§6.1） |
 | `plan` | `agent-tools/plan.mjs` 的 `syncPlanSlot`（由 `plan` 工具、`agent/run-stages.mjs` 回合头与 `context.mjs` 压缩回注共用单源；`clearPlanMode` 清槽） | 规划态稳态策略 `PLAN_MODE_POLICY`（开启在位且幂等不击穿前缀缓存，关闭写 `null` 清格） |
 | `peer` | `agent/setup-reminders.mjs` 的 `pushPeerReminder` | 同目录活跃实例行（无同伴则清空该格） |
 | `time` | `agent/setup-reminders.mjs` 的 `pushTimeReminder`（`agent/setup.mjs` 的 run 起点无条件写入；`agent/run-stages.mjs` 的回合头传 `{ ifMissing: true }` 仅在格空时补齐） | 每 run 起点一次（分钟精度）；同一 run 内多轮工具调用保持冻结不覆写，避免改动位于工具轨迹之前的末尾 user 消息而击穿 KV Prefix Cache。naked 档在写入方内清空该格（什么都不注入） |
@@ -182,7 +184,7 @@ B 段那条 `pushInject(… OUTLINE_INJECT_PREFIX …)` 随载体换成块一并
 
 每轮路径上常态只有三格——`time` ∥ `peer` ∥ `mode`。
 
-读法是「普通档、未压过、端壳没给编辑器上下文的会话」：压缩后的会话另有 `tasks` ∥ `plan` ∥ `work-state` 三格；自动回合的 `turn-domain` 每 run 无条件写一次；端壳给了编辑器上下文时 `editor` 有内容。这几种格都并进同一块，只是出现的条件不同。
+读法是「普通档、未压过、端壳没给编辑器上下文的会话」：压缩后的会话另有 `plan` ∥ `work-state` 两格（任务表不占格——压缩时并入压缩摘要正文，§6.1）；自动回合的 `turn-domain` 每 run 无条件写一次；端壳给了编辑器上下文时 `editor` 有内容。这几种格都并进同一块，只是出现的条件不同。
 
 `Session start`、`model`、`resumed` 三项不进：`agent._sessionStart` 的消费点全部直接读该字段（会话文件身份键、防写错档、轨迹关联、令牌槽），提示词侧零消费者；`model` 由 provider 配置决定，`resumed` 是一次性事件。
 
@@ -261,7 +263,7 @@ A 的格位装的是内容而不是消息条目：`setInject` 把一格写成 `{
 请求消息的唯一构造点 = `assembleRequestMessages(agent, { systemPrompt })`（`thincoder-core/context-push.mjs`，与 `pushReal` 同档：一个档管消息怎么进线、怎么出线）：
 
 ```js
-// agent._inject = 固定次序上的 10 格，一格一个内容 { role: "user", content, transient: true }；没写过的格为 null
+// agent._inject = 固定次序上的 9 格，一格一个内容 { role: "user", content, transient: true }；没写过的格为 null
 // agent._retained = 累积条目，每项 { name, message }（message = { role: "user", content }），装配时取 message
 // agent._pendingInject = 一次性事件的消息数组，每项 { role: "user", content }
 // 会话头块不在 _inject：它是 agent._sessionHead 上一个字符串，装配时贴到第一条真实用户消息的副本末尾（下「会话头块」）
@@ -273,7 +275,7 @@ for (const entry of Array.isArray(agent?._retained) ? agent._retained : []) {
 }
 if (slots[summaryAt]) out.push(slots[summaryAt])               // 压缩摘要：会话历史流的头部
 const line = flattenHistory(agent?.history)                    // 拍平一次：下面三处都读这一份
-const turnBlock = slots.filter((m, i) => i !== summaryAt && m).map((m) => m.content).join("\n")  // A 其余 9 格并成一块
+const turnBlock = slots.filter((m, i) => i !== summaryAt && m).map((m) => m.content).join("\n")  // A 其余 8 格并成一块
 // 锚点只有一个：头块贴第一条真实用户消息（判据见「会话头块」）。它恒定——`_sessionHead` 一个 run 内不变、
 // 又是线里第一条合格用户消息 ⇒ 改它的副本不击穿前缀。
 const headAt = line.findIndex(isSessionHeadAnchor)
@@ -282,7 +284,7 @@ for (let i = 0; i < line.length; i += 1) {                      // 对话流：�
   if (i !== headAt) { out.push(m); continue }                   // 不贴的那条原样进请求
   out.push({ ...m, content: appendBlock(m.content, agent?._sessionHead) })
 }
-if (turnBlock) out.push({ role: "user", content: turnBlock })   // A 其余 9 格：末尾独立一条，不贴任何已有消息
+if (turnBlock) out.push({ role: "user", content: turnBlock })   // A 其余 8 格：末尾独立一条，不贴任何已有消息
 for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)  // B：一次性事件，发完即弃
 return out
 ```
@@ -292,7 +294,7 @@ return out
   - `isSessionHeadAnchor` = `existing but unusable:` 查过 `thincoder-core/history-window.mjs` 的 `isRealUserMsg`——它只认字符串内容，分片数组形整条落空（下「会话头块」）。
   - `appendBlock` = `none found:` 查过同档的导出（`INJECT_SLOTS` ∥ `beginTurn` ∥ `pushReal` ∥ `pushInject` ∥ `setInject` ∥ `retain` ∥ `pushRecord` ∥ `flattenHistory` ∥ `flatIndexOf` ∥ `positionOf` ∥ `assembleRequestMessages` ∥ `normalizeMachineLine`）——没有一条「在一段既有 `content` 末尾接一段文本、字符串与分片两形各一贴法」的现成面。
 - **三个载体各自判「在不在」**：`_retained` ∥ `_inject` ∥ `_pendingInject` 三处都先 `Array.isArray` 判这个数组在不在，再逐条 `if (m)` 判这一格空不空——两个守卫管两件事，缺任一个都与 §1「已知边界」的「A 段每请求重拼」条对不上。缺 `Array.isArray`，`_inject` 为 `null` 时取下标与遍历当场抛，而那一条写着「为空时一条都不拼」；缺 `if (m)`，没写过的格是 `null`，会照样进请求。
-- **次序为什么是 system → C → 压缩摘要 → 对话（头块贴在首条用户消息上）→ A 其余 9 格 → B**：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 整段对话（含贴过头块的那首条）——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；A 的其余 9 格里 `time` 每回合都变、`peer` ∥ `mode` 随时变，B 每回合进出。它们追加在末尾，因此变化的块只占末尾一处，历史里的旧字节一条都不被改写——这正是前缀缓存能复用的前提。
+- **次序为什么是 system → C → 压缩摘要 → 对话（头块贴在首条用户消息上）→ A 其余 8 格 → B**：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 整段对话（含贴过头块的那首条）——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；A 的其余 8 格里 `time` 每回合都变、`peer` ∥ `mode` 随时变，B 每回合进出。它们追加在末尾，因此变化的块只占末尾一处，历史里的旧字节一条都不被改写——这正是前缀缓存能复用的前提。
 - **压缩摘要为什么破一次前缀规则**：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，排在对话之后就成了「比全部真实对话都新」的一条。压缩是低频动作，一次压缩只让前缀失效当次一次；把 9 个高频格留在尾部这条理由对它不成立。例外只此一格，因此装配按格名摘它，不按「哪几格该提前」另立名单。
 - **角色**：A 与 C 一律 `role: "user"`，沿用这些注入原本的角色（`agent/setup.mjs` 与 `setup-reminders.mjs` 的写入点都是 `role: "user"`）；装配不补 `role`、不换角色，也不新造第二条 `system` 消息。
 - **B 的清空时机 = 回合结束**，不是 `chat` 返回处：一个回合内模型会发多次请求（每次工具调用一轮），在返回处清等于这条提醒只看得见一次，模型做到一半就丢掉「还要做什么」。整回合内每次请求照常带上它，回合收尾时清空；不在入队处清，两次发送之间到达的提醒因此不会被顺手丢掉。
@@ -307,7 +309,7 @@ return out
 
 A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格的次序照旧；并成一块发生在上节装配线的循环之后（独立追加，不进循环）。
 
-十个名字的去向：`compaction-summary` 仍单独排在对话之前；其余九格——`tasks` ∥ `plan` ∥ `work-state` ∥ `peer` ∥ `time` ∥ `mode` ∥ `turn-domain` ∥ `run-overlay` ∥ `editor`——按格序并进同一块。`agent-tools/context.mjs` 读 `_inject` 逐格取内容的那个面因此零改。
+九个名字的去向：`compaction-summary` 仍单独排在对话之前；其余八格——`plan` ∥ `work-state` ∥ `peer` ∥ `time` ∥ `mode` ∥ `turn-domain` ∥ `run-overlay` ∥ `editor`——按格序并进同一块。`agent-tools/context.mjs` 读 `_inject` 逐格取内容的那个面因此零改。
 
 **贴给哪一条**：判据只在拍平线（`flattenHistory` 的结果）上取位置，不缓存下标、不留活体引用。
 
@@ -364,7 +366,7 @@ A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格�
 
 `COMPACTION_SUMMARY_TOKEN_ESTIMATE`（`thincoder-core/token-window.mjs`）只量摘要正文一项：占位那一项没有别的读者，留着就是给一条不存在的消息留预算；压缩摘要不带固定前缀（§6.1），前缀那一项同样没有读者。
 
-**压缩摘要只有摘要正文本身**：不拼任何固定前缀、不恢复框定文本，摘要正文的口吻也不改——写进 `compaction-summary` 格的就是本次摘要正文逐字（§6.1）。
+**压缩摘要只有摘要正文（+ 任务表快照）**：不拼任何固定前缀、不恢复框定文本，摘要正文的口吻也不改——写进 `compaction-summary` 格的就是本次摘要正文逐字，其唯一附加物是压缩时刻的任务表快照（有任务表时；§6.1）。
 
 计量链不随位置变：`faceEstimate` 逐格累加 `_inject` 的内容、`COMPACTION_SUMMARY_TOKEN_ESTIMATE` 按预留额计（§2.5 ∥ §4），两处量的都是「这一格有没有内容、占多少」，与它在请求里排第几条无关。`fixed` ∥ `fixedFloor` ∥ `tailBudgetTokens` ∥ `post` 的算式因此一行不动。
 
@@ -992,7 +994,7 @@ VSC 面在同一族里：`thincoder-vscode/src/extension/panel-callbacks.mjs` �
 
 两个数的单点估算 = `faceEstimate(agent, extras)`（`thincoder-core/token-window.mjs`）：返回 `{ system, tools, retained, inject, compactionSummary, sessionHead, pending, fixed, history }`。下文三处读数都从它取，不各自累加。
 
-`inject` 含 10 格全部内容、`compactionSummary` 是其中压缩摘要那一格、`sessionHead` 是 `agent._sessionHead` 那一个字符串（未写过记 0）、`fixed` = `system + tools + retained + inject + sessionHead + pending`。
+`inject` 含 9 格全部内容、`compactionSummary` 是其中压缩摘要那一格、`sessionHead` 是 `agent._sessionHead` 那一个字符串（未写过记 0）、`fixed` = `system + tools + retained + inject + sessionHead + pending`。
 
 `contextUsage` 的返回面 = `{ basis, total, history, system, tools, overhead, retained, inject, compactionSummary, sessionHead, pending, fixed, fixedFloor, threshold, window }`。`overhead` 是 `system + tools` 两项（`fixed` 的子集，模型与参数预判面读它）；压缩链只读 `fixed − compactionSummary` 加压缩摘要预留额（§4 ∥ §5）。
 
@@ -1138,7 +1140,7 @@ tailBudgetTokens(provider, fixedOverhead, ratio)
 
 `threshold` 取当前生效的压缩线（显式 `agent.compactThreshold` 为正数时由调用方经 `thresholdOverride` 传入，否则取 §2.2 的派生线）；`ratio` = 校准比（`tokenRatioOf`）；`fixedOverhead` = 非对话面六项扣掉压缩摘要格当前内容，即 `fixed − compactionSummary`（`contextUsage` 的两个字段，§2.5）。
 
-减掉的这一项就是压缩摘要：`COMPACTION_SUMMARY_TOKEN_ESTIMATE` 只剩摘要正文一项（§6.1「压缩摘要的文本 = 摘要正文本身」），压缩之后请求里那格压缩摘要占的就是它，所以算式只减一次、没有第二项要加回。`COMPACTION_SUMMARY_TOKEN_ESTIMATE` 本身仍供 `post` 与 `fixedFloor` 用（§2.5），不因这里不再引用它而退场。
+减掉的这一项就是压缩摘要：`COMPACTION_SUMMARY_TOKEN_ESTIMATE` 只剩摘要正文一项（§6.1「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」），压缩之后请求里那格压缩摘要占的就是它，所以算式只减一次、没有第二项要加回。`COMPACTION_SUMMARY_TOKEN_ESTIMATE` 本身仍供 `post` 与 `fixedFloor` 用（§2.5），不因这里不再引用它而退场。
 
 压缩摘要按预留额算、不跟着量到的 `fixed` 走：压缩摘要格在没压过的会话里为空、压过一次之后非空（重开压过的会话由检查点把它播种回该格），两种状态都要为同一条压缩摘要留出同一份空间。量到的那份先减掉、再按预留额加回来，同一份不算两遍，也不因为「这一格恰好空着」就少留。§5 的 `post` 与这里同口径。
 
@@ -1335,7 +1337,15 @@ SUMMARIZE_PROMPT 保留当前任务、决策、文件、未决和约束，约束
 
 块只给指针与既定边界（`§1` 已定决定的头两条摘录）；未决项的正文留在批档与台账里，按路径读——需求 §4 的同一句，块不替它复述。
 
-**压缩摘要的文本 = 摘要正文本身**：成功路径的压缩摘要没有任何固定文本，`applyCompression` 收到的就是摘要正文，写进 `agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary`。位置与装配次序归 §1「压缩摘要的位置」，本节只规范这段文本是什么。
+**压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）**：成功路径的压缩摘要没有任何固定说明文本，`applyCompression` 收到的就是摘要正文；若此刻 `agent.tasks` 非空，机制在正文之后追加一段任务表快照（`taskSnapshotBlock`），整串写进 `agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary`。位置与装配次序归 §1「压缩摘要的位置」，本节只规范这段文本是什么。
+
+```text
+
+Task list at compaction (snapshot):
+- [<status>] <title>
+```
+
+**为什么任务表在此而不占 A 段一格**（2026-12-15 批）：A 段格是「当前状态、写即覆盖、每轮重渲染」，而任务表是 `agent.tasks` 单源、压缩之后仍被 `task` 工具与规划步 `<task_sync>` 改——写进一格静态快照会冒充 current（旧 `tasks` 格只在压缩那一瞬写一次、此后每轮重发同一份过期清单）。压缩摘要本身就是那一刻的 handover notes（`SUMMARIZE_PROMPT` 第一人称），任务表快照并进去一次性交代；之后的当前状态由 `task` 工具的 `list` 与规划步的 `buildPlanningTaskHint`（读实时 `agent.tasks`）给出。空表（或缺 `tasks` 字段）⇒ 不追加（文本 = 摘要正文逐字）。
 
 **为什么不留一段固定说明**：压缩摘要住 A 段 `compaction-summary` 格，`assembleRequestMessages` 每次装配都把它带上，所以它从第一次压缩起每轮都在请求里。摘要正文自带的标题已经说明它是什么；再叠一段说明只是多花 token——那一段每轮都在，说的却是「刚发生过压缩」这件已经过去的事。
 
@@ -1362,15 +1372,15 @@ SUMMARIZE_PROMPT 保留当前任务、决策、文件、未决和约束，约束
 
 摘要写超目标时 `COMPACTION_SUMMARY_TOKEN_ESTIMATE` 低估 `post`，方向与处置见 `context.mjs` 头注：低估不会把该压的格拦下，守卫面仍抛三实数。
 
-**注在哪里**：压缩摘要与回注块各住一格，不是同一件东西。压缩摘要（上文「压缩摘要的文本 = 摘要正文本身」）由 `applyCompression` 写进 `agent._inject` 的 `compaction-summary` 格；本条的工作状态块写进 `work-state` 格，由同一次 `applyCompression` 末尾调 `reinjectAfterCompaction` 写入。
+**注在哪里**：压缩摘要与回注块各住一格，不是同一件东西。压缩摘要（上文「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」）由 `applyCompression` 写进 `agent._inject` 的 `compaction-summary` 格；本条的工作状态块写进 `work-state` 格，由同一次 `applyCompression` 末尾调 `reinjectAfterCompaction` 写入。
 
-压完那一刻，要紧跟压缩的机制上下文只有四处：压缩摘要、任务表回注、plan 提醒（`if (agent.planMode)`）、本条工作状态块。四处各住 `agent._inject` 的一格——`compaction-summary` ∥ `tasks` ∥ `plan` ∥ `work-state`，位置由 10 格次序给出，与 push 先后无关；`compaction-summary` 一格例外：装配在对话之前（§1「压缩摘要的位置」）。
+压完那一刻，要紧跟压缩的机制上下文只有三处：压缩摘要（连同并入的任务表快照）、plan 提醒（`if (agent.planMode)`）、本条工作状态块。三处各住 `agent._inject` 的一格——`compaction-summary` ∥ `plan` ∥ `work-state`，位置由 9 格次序给出，与 push 先后无关；`compaction-summary` 一格例外：装配在对话之前（§1「压缩摘要的位置」）。
 
-后三处同住 `reinjectAfterCompaction(agent, workState)`；`planMode` 关掉的会话里 `plan` 格为 `null`、装配时跳过，格位不因此挪动。
+后两处同住 `reinjectAfterCompaction(agent, workState)`；`planMode` 关掉的会话里 `plan` 格为 `null`、装配时跳过，格位不因此挪动。
 
-把三处收在一处，是因为这三段是同一个概念——「压缩后把继续点放回模型眼前」。三格各写一次，读到的次序由 10 格的固定次序给出，与谁先写无关。
+把后两处收在一处，是因为这两段是同一个概念——「压缩后把继续点放回模型眼前」。两格各写一次，读到的次序由 9 格的固定次序给出，与谁先写无关。
 
-回注条不是对话：三段都进 `agent._inject`、不进 `agent.history`（A 段）。三处各是 `_inject` 固定次序里的一格（`tasks` ∥ `plan` ∥ `work-state`），写进那一格即覆盖旧条——摘旧版本是按格覆盖，不是字符串前缀扫描（§1「注入的三段：按存活期分」），`_inject` 里不堆历史版本。
+回注条不是对话：两段都进 `agent._inject`、不进 `agent.history`（A 段）。两处各是 `_inject` 固定次序里的一格（`plan` ∥ `work-state`），写进那一格即覆盖旧条——摘旧版本是按格覆盖，不是字符串前缀扫描（§1「注入的三段：按存活期分」），`_inject` 里不堆历史版本。
 
 **不落槽**：回注块只随机读线走，不进 `compactCheckpoint`（那里只有 `{ compactionSummary, turnsCovered }`，§6）。重启后摘要还在、块不在——块的内容由批档与台账现读得出，下一次压缩重新生成即可；落一份副本就是给同一批事实开第二个事实源，而它与盘上的批档、台账必然分叉。这一处不要紧：块缺席不等于工作消失，批档与台账都在盘上，下一次压缩会重新生成同一块。摘要不携带指针（上文「摘要不承担这条」），块的来源是机制回注，不在摘要正文里。
 
@@ -1453,7 +1463,7 @@ Continue from where you left off; read the batch record before acting on these.]
 
 - `WORK_STATE_REINJECT_PREFIX`（`thincoder-core/compaction-work-state.mjs`）——回注块的前缀常量，生成块用；摘旧版本由 `agent._inject` 固定次序上的那一格接手，不再按前缀过滤。
 - `workStateBlock({ cwd, boundary, hintPaths })` → `Promise<string | null>`：成功给整块文本，降级给 `null`；**不抛**（抛就是把可选事实源的失败升级成压缩失败）。单仓下沿既有 `resolveLedgerRoot(cwd, boundary)` 取根；多项目父工作区容器（`discoverProjects(cwd)` 判 `workspace` 且 `matched === "manifest"`）下，允许在 `boundary` 内部按 `hintPaths`（由 `collectWorkStateHintPaths(agent, flat)` 从 `_graphFullReadFiles` 与历史工具参数采集）定位活跃子仓项目根（或在容器仅含唯一带 manifest 子仓时取该子仓），并在输出条目路径前附子仓相对前缀；项目内层子目录（非 `workspace` 容器）仍严格止步于 `boundary` 返回 `null`。
-- `reinjectAfterCompaction(agent, workState)`（`thincoder-core/context.mjs`，档内不导出）——压缩后三段回注的唯一落点，唯一调用点 = 同档 `applyCompression`（切完元素、写好 `compaction-summary` 格之后调它一次）；三段都写进 `agent._inject`、不落机读线；顺序即上文「任务表 → plan 提醒 → 工作状态块」。它不读盘：`workState` 是调用方给的同一个值，与 `applyCompression` 的那个参数同源。它抛了只记一行 `logEvent`（`compaction:reinject-skip`），不升级成压缩失败——与 `pushSessionHeadBlock` 同一条纪律，理由见下「切完线之后不再抛」。`tasks` 按 `Array.isArray(agent.tasks) ? agent.tasks : []` 读（与 `turn-projection.mjs` 的 `buildTurnRecord` 同形）：缺字段的 agent 就是没有任务表，列表的空值是 `[]`，不是「读失败」。
+- `reinjectAfterCompaction(agent, workState)`（`thincoder-core/context.mjs`，档内不导出）——压缩后回注的唯一落点，唯一调用点 = 同档 `applyCompression`（切完元素、写好 `compaction-summary` 格之后调它一次）；两段都写进 `agent._inject`、不落机读线；顺序即上文「plan 提醒 → 工作状态块」。它不读盘：`workState` 是调用方给的同一个值，与 `applyCompression` 的那个参数同源。它抛了只记一行 `logEvent`（`compaction:reinject-skip`），不升级成压缩失败——与 `pushSessionHeadBlock` 同一条纪律，理由见下「切完线之后不再抛」。任务表不在此列：由同档 `taskSnapshotBlock(agent)` 先并进压缩摘要正文（`tasks` 按 `Array.isArray(agent.tasks) ? agent.tasks : []` 读，与 `turn-projection.mjs` 的 `buildTurnRecord` 同形；缺字段 ⇒ 空表 ⇒ 不追加）。
 - `applyCompression(agent, headEnd, tailStart, compactionSummary, workState, outline)`——`workState: string | null` 与 `outline: string` **都必填、无默认**：`workState` 非字符串且非 `null` 即抛，`outline` 非字符串即抛，两者都点名各自的参数名。默认值等于替调用方决定「这一格要不要指针」，与「压缩面一处拼装」相反。
   它是导出面，`workState` 这条契约就住在这个函数上（`compressFallback` 的入参由它的调用方备好，见下表）：不导出就只剩经 `compressFallback` 间接触达一条路，而那条路上 `workState` 已经不是它自己的参数。
   **切完线之后不再抛**：`agent.history = cutTurns(...)` 之后的每一步（三段回注 ∥ 会话头块 ∥ 检查点 ∥ 基线重定）都不许把错交给调用方。理由不是「错误不该冒出来」，而是调用方拿到的那个错会被读成「摘要失败」：`compressIfNeeded` 第 ⑥ 步随即走 `compressFallback`，在**已经切短的线**上再切一次，并把刚写好的摘要换成降级文本（实测形态 = 第二次切时 `_usageAt` 还停在切前的线上 ⇒ `flatIndexOf: invalid msg …`）。两处注入写入因此各包一层 `try/catch` 并各落一行 `logEvent`（`compaction:reinject-skip` ∥ `session-head:write-skip`）；检查点与基线重定排在它们之后，无条件执行。
@@ -1479,15 +1489,15 @@ Continue from where you left off; read the batch record before acting on these.]
 - `compaction-work-state.mjs` · `existing:` 回注块的家就是这一档（`workStateBlock` ∥ `WORK_STATE_*` 三个常量住在这里，`thincoder-core/context.mjs` 静态引它）；块文本只在这一档生成，摘旧由 `agent._inject` 的格位覆盖接手，因此不新立模块、不搬家。放别处不成面：`thincoder-core/context-echo.mjs` 只收回声归并、零 I/O；`thincoder-core/context.mjs` 是压缩面本体，读盘 ∥ 开库 ∥ 收窄混进去会把动态 import 的注意义务漏给每个 import 它的面。
 - `WORK_STATE_REINJECT_PREFIX` · `existing:` `thincoder-core/compaction-work-state.mjs` 已导出这个前缀常量，沿用、角色收成「生成块用」——摘旧版本交给 `agent._inject` 固定次序上的那一格；线上已无按前缀扫旧版本的读取，任务表那段同样写格（§1「连带面」）；不新立常量、不改名。
 - `workStateBlock` · `none found:` 查过 `thincoder-core/agent-tools/batch-lifecycle.mjs`（`findInFlightBatch(cwd, bases)` 只回答「唯一在飞批档」，多本在飞即抛）∥ `thincoder-core/agent-tools/batch-ledger-link.mjs`（`resolveBatchLedgerLink` 只回答「某本批档还有没有未结行」，是本档要问的反向）∥ `thincoder-core/ledger-cmd.mjs`（`ledgerQuery` 只出行，不与批档关联）。「在飞批档 + 未结台账行 → 一段文本」没有现成面。
-- `reinjectAfterCompaction` · `existing:` 住 `thincoder-core/context.mjs`、档内不导出：三段各写 A 段自己那一格（`tasks` ∥ `plan` ∥ `work-state`），顺序写死，`workState` 由调用方给、它不读盘；唯一调用点 = 同档 `applyCompression`。不复用 `pushReal` ∥ `pushRecord`（`thincoder-core/context-push.mjs`）：那两个写真实消息与轮记录，回注条是机制产物、进 `agent._inject`、不进 `_fullHistory`。
+- `reinjectAfterCompaction` · `existing:` 住 `thincoder-core/context.mjs`、档内不导出：两段各写 A 段自己那一格（`plan` ∥ `work-state`），顺序写死，`workState` 由调用方给、它不读盘；唯一调用点 = 同档 `applyCompression`。不复用 `pushReal` ∥ `pushRecord`（`thincoder-core/context-push.mjs`）：那两个写真实消息与轮记录，回注条是机制产物、进 `agent._inject`、不进 `_fullHistory`。
 
-`postCompactionTotal` 的 `COMPACTION_SUMMARY_TOKEN_ESTIMATE` 不含回注块——与任务表回注的既有残余同向（`context.mjs` 头注「同向低估…不会把本该压的格拦下」）：块有上限，低估有界，守卫面仍抛三实数。
+`postCompactionTotal` 的 `COMPACTION_SUMMARY_TOKEN_ESTIMATE` 不含回注块、也不含并入压缩摘要正文的任务表快照——与既有残余同向（`context.mjs` 头注「同向低估…不会把本该压的格拦下」）：两者有上限，低估有界，守卫面仍抛三实数。
 
 **需求落点**：本节承载需求 §4「摘要与双线」与 §10「验收」的这几条，一条落本节的一个小节。
 
-- 需求 §4「摘要与双线」的「压缩摘要的文本：成功路径只有摘要正文本身，不带任何固定前缀——前面再叠一段说明只是多花 token。降级路径（摘要没写出来、内容真丢了）仍有一段固定文本，要求重核任何依赖的状态。两条互不借用。」→ 本节「压缩摘要的文本 = 摘要正文本身」与「成功路径与降级路径的分界」。
+- 需求 §4「摘要与双线」的「压缩摘要的文本：成功路径的文本 = 摘要正文 + 压缩时刻的任务表快照（任务表非空时，一次性并入）——不带任何固定说明前缀——前面再叠一段说明只是多花 token。降级路径（摘要没写出来、内容真丢了）仍有一段固定文本，要求重核任何依赖的状态。两条互不借用。」→ 本节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」与「成功路径与降级路径的分界」。
 - 需求同节「压缩后的第一个动作不是重锚：压缩点之后的对话本体就是这段历史的记录——保留窗每轮裁掉保留轮数之外的旧工具过程，裁完剩下的对话即是记录——不做全量重读；只有不在对话里的那一类（盘上的档、别的会话或子代理的写入，以及被裁掉的旧工具过程）在依赖它时才读。」→ 本节「压缩后的第一动作不是重锚」，落到两个提示词面。
-- 需求 §10「验收」的「压缩成功后不再要求重核对话内已有的状态，只有降级路径（摘要没写出来）仍要求重核；成功路径的压缩摘要只有摘要正文本身，不含任何固定前缀文本。」→ 本节「压缩摘要的文本 = 摘要正文本身」，以及本档 §10 的那条验证行。
+- 需求 §10「验收」的「压缩成功后不再要求重核对话内已有的状态，只有降级路径（摘要没写出来）仍要求重核；成功路径的压缩摘要 = 摘要正文（+ 任务表快照，任务表非空时），不含任何固定说明前缀文本。」→ 本节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」，以及本档 §10 的那条验证行。
 - 需求 §4「摘要与双线」的「压缩后模型能看到机制回注的在飞工作状态块：在途批档的路径与其既定边界（`§1` 已定决定摘录）、台账未结项及其编号。块只给路径与继续点；未决项的正文留在批档里，按路径读。该块由机制生成，不落机读线（§5），不以摘要作者是否记得为准。读失败时压缩照常完成，且该块不出现；台账库不存在按空账处理，不算读失败，也不得回注「无在飞任务」的断言。」→ 本节「注在哪里」「块的形状」「降级」。
 - 需求同节「摘要保留当前任务、设计决策、文件、未决点和约束，区分已完成与进行中」→ `SUMMARIZE_PROMPT` 的既有各条（§6）；指针那一半由本节这条机制载体承担。
 - 需求 §10「验收」的「压缩后回注块出现、二次压缩只留一份、台账读失败时压缩照常且该块不出现、台账库不存在时按空账处理并照出块」→ 本节「块的形状」「降级」「零条」的读数。
@@ -1523,7 +1533,7 @@ Continue from where you left off; read the batch record before acting on these.]
 
 这三条不改变位置的选择：位置由需求定死，缓存命中是它的顺带结果。
 
-**不带说明前缀**：这一格里放的就是摘要正文本身（§6.1「压缩摘要的文本 = 摘要正文本身」），摘要请求里也不补「以下是上一份摘要」。`SUMMARIZE_PROMPT` 已要求摘要写成第一人称交班笔记，摘要作者读到的第一段就是自己上一份笔记；再加一段框是把同一句说第二遍，还多一个要维护的常量。
+**不带说明前缀**：这一格里放的就是摘要正文（加上并进来的任务表快照，§6.1「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」），摘要请求里也不补「以下是上一份摘要」。`SUMMARIZE_PROMPT` 已要求摘要写成第一人称交班笔记，摘要作者读到的第一段就是自己上一份笔记；再加一段框是把同一句说第二遍，还多一个要维护的常量。
 
 **降级文本照给、不分支**：上一次压缩走的是丢弃降级时，`compactionSummary` 里是 `FALLBACK_COMPACTION_SUMMARY`（§6.1）。它照样进摘要请求——那句说的是「被压掉的那段没有摘要」，是这段历史的真话；在累积里把它丢掉，那一整段就既无原文也无交代。不按「哪种文本算摘要」另立判据。
 
@@ -1663,7 +1673,7 @@ headless 没有回调 ⇒ 全链可选链（`callbacks?.onCompressStart?.` ∥ `
 
 也验证注入不进机读线：线上每条都是真的用户输入 ∥ 模型回复 ∥ 工具结果；会话头块不在线上，它只贴副本。
 
-装配次序为 system → C → 压缩摘要 → 对话 → A 其余 9 格 → B。会话头块不另占位（贴在线里第一条真实用户消息的副本上——它恒定、不击穿前缀）；A 其余 9 格并成一块，**作为末尾独立一条 user 消息追加**，不贴任何已有消息——贴到历史会改写已发出的字节，贴到最后一条又会被下一轮工具结果顶掉，两者都击穿前缀。`agent._inject` 的 `compaction-summary` 一格仍在对话之前，`agent._pendingInject` 再在其后。
+装配次序为 system → C → 压缩摘要 → 对话 → A 其余 8 格 → B。会话头块不另占位（贴在线里第一条真实用户消息的副本上——它恒定、不击穿前缀）；A 其余 8 格并成一块，**作为末尾独立一条 user 消息追加**，不贴任何已有消息——贴到历史会改写已发出的字节，贴到最后一条又会被下一轮工具结果顶掉，两者都击穿前缀。`agent._inject` 的 `compaction-summary` 一格仍在对话之前，`agent._pendingInject` 再在其后。
 
 `agent._pendingInject` 在回合结束时清空、不是每次 `chat` 返回处；中断占位由发送层按 `tool_call_id` 补，旧槽里带回的注入按原样装回、不被筛掉。
 
@@ -1679,10 +1689,11 @@ headless 没有回调 ⇒ 全链可选链（`callbacks?.onCompressStart?.` ∥ `
 
 也验证工作状态找回面：
 
-- 压缩后块住 `agent._inject` 的 `work-state` 那一格（10 格次序里排在 `compaction-summary` ∥ `tasks` ∥ `plan` 之后；装配序在对话之后——`compaction-summary` 是唯一一格装配在对话之前的）；同一会话压两次只留一份。
+- 压缩后块住 `agent._inject` 的 `work-state` 那一格（9 格次序里排在 `compaction-summary` ∥ `plan` 之后；装配序在对话之后——`compaction-summary` 是唯一一格装配在对话之前的）；同一会话压两次只留一份。
 - 台账读失败三形下块不出现而压缩照常完成（各留一行 `compaction:work-state-skip` 且 `reason` 对应）；台账库不存在与零条时块照出（条目区可为空）。
 - 块里每条批档行给出项目根相对路径与文档顺序头两条已定决定（超出的报条数）；越限收紧时条目级省略写出条数，字符级截断只留 `…`。
 - 成功路径的压缩摘要就是本次摘要正文逐字（`agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary` 两处同值），开头不含任何固定说明文本；降级压缩摘要（`FALLBACK_COMPACTION_SUMMARY`）与 §6.1「成功路径与降级路径的分界」那条里引的那句逐字相同，且成功路径的压缩摘要里不含 `Re-verify` 句。
+- 压缩时刻 `agent.tasks` 非空 ⇒ 压缩摘要 = 摘要正文 + 任务表快照（`- [status] title` 行）；空表或缺 `tasks` 字段 ⇒ 摘要正文逐字；`INJECT_SLOTS` 里没有 `tasks` 格，任务表在每轮请求里只随 `compaction-summary` 那一条出现，不再另有逐轮拼接的旧块。
 
 也验证保留窗与跨轮清理按外层轮元素成立：同一份槽重启前后数出同一个保留窗起点、重启后压缩切点与 prune 保护尾照常收紧、`shrinkOversized` 在窗内的消息一条不改、更早轮次的调用与结果在轮登记那一刻离开该轮内层而该轮其余消息原对象原序仍在、中断支的占位结果由发送层按 `tool_call_id` 配对补齐而不在线上、中断注记进待发队、也不在线上。压缩之后登记下一轮时，被清理的仍是窗宽之外那一轮：轮记录侧按 `_turns.length − N`、机读线侧按 `history.length − 1 − N` 各取下标，窗内那一轮的工具调用一条不少。
 

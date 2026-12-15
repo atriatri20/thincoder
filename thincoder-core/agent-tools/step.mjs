@@ -52,7 +52,7 @@ function clampMaxTurns(raw) {
  * 构造注入到末尾 `role: "tool"` 消息中的分叉指令。
  * 关键不变量：必须以 `role: "tool"` 闭合主会话悬空的 `assistant(tool_calls)`，
  * 绝不追加 `role: "user"` 消息——否则 `assembleRequestMessages` 中的 `turnAt`（最后一条
- * user 消息索引）会后移，导致贴在主会话末尾 user 上的 A 段 9 格搬家并击穿 KV Cache 前缀。
+ * user 消息索引）会后移，导致贴在主会话末尾 user 上的 A 段 8 格搬家并击穿 KV Cache 前缀。
  */
 export function buildStepDirective({ goal, verify, readonly, maxTurns }) {
   const lines = [
@@ -168,10 +168,10 @@ export function buildForkedAgent(parent, { toolCallId, goal, verify = "", readon
     _usageAt: (parent._lastPromptTokens != null && parent._usageFixedBase != null && parent._usageAt) ? { ...parent._usageAt } : null,
     _usageFixedBase: (parent._lastPromptTokens != null && parent._usageFixedBase != null && parent._usageAt) ? parent._usageFixedBase : null,
     _tokenSamples: Array.isArray(parent._tokenSamples) ? [...parent._tokenSamples] : [],
-    // 压缩面读的会话状态（`context.mjs` 的 `compressIfNeeded` ∥ `applyCompression` ∥ `reinjectAfterCompaction`）：
+    // 压缩面读的会话状态（`context.mjs` 的 `compressIfNeeded` ∥ `applyCompression` ∥ `taskSnapshotBlock`）：
     // 分叉是同一段对话的延续，压缩在分叉里必须看到与主会话同一份状态。
-    // - 缺 `tasks`：`reinjectAfterCompaction` 在切完线之后抛（`agent.tasks.length`），压缩被报成摘要失败，
-    //   再走一遍 `compressFallback`——第二次切同一条线，并把好摘要换成降级文本。
+    // - 缺 `tasks`：压缩时并入摘要正文的任务表快照（`taskSnapshotBlock`）与主会话那张表对不上，
+    //   分叉内压过一次之后任务清单就换了另一份。读面已由 `Array.isArray(agent.tasks) ? agent.tasks : []` 守卫。
     // - 缺 `_compactCheckpoint`：分叉的第一次压缩传 `previousSummary: null`，合并摘要丢掉主会话此前压出来的事实（§6.2）。
     // - 缺 `_tok` / `_tokRatio`：估算退回中性值 1，压缩判定比主会话偏晚。
     // 写面全是整体赋值（`agent.tasks = items` ∥ `agent._compactCheckpoint = {…}`），浅拷贝即隔离——分叉的写入不回主会话。

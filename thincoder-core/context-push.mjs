@@ -9,13 +9,13 @@
  * 轮的位置由结构给出（第 k 轮 = 外层第 k 个元素），消息上不带 `turn`，也不另立下标账。
  *
  * 注入一条都不落 `agent.history`，按存活期分三段（判据与格位表 = 设计档 §1「注入的三段：按存活期分」）：
- *   A 当前状态 → `agent._inject`（固定 10 格，写即覆盖；`INJECT_SLOTS` 的次序即装配次序，
+ *   A 当前状态 → `agent._inject`（固定 9 格，写即覆盖；`INJECT_SLOTS` 的次序即装配次序，
  *     唯一例外 = `compaction-summary` 一格，它装配在对话之前）
  *   B 一次性事件 → `agent._pendingInject`（回合结束时由调用方清空）
  *   C 累积内容 → `agent._retained`（按名字追加、同名替换）
  *
  * 会话头块另存 `agent._sessionHead` 一个字符串（不落三段、不落机读线），装配期贴到第一条真实用户消息的
- * 副本末尾；A 段其余 9 格并成一块，作为**末尾独立 user 消息**追加（不贴任何已发出的消息——Gitee #IKY0NZ）。
+ * 副本末尾；A 段其余 8 格并成一块，作为**末尾独立 user 消息**追加（不贴任何已发出的消息——Gitee #IKY0NZ）。
  * 头块贴副本、每轮块独立追加，两者都不改写历史里已有的字节
  * （机制 = 设计档「会话头块」∥「注入贴在哪一条消息上」）。
  *
@@ -34,7 +34,7 @@ import { isThinkingRequest } from "./think-off.mjs"
  *  （整个 run 都成立）；两格由 run 起点同一步写入，分居两格才活得下来各自的存活期
  *  （`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」）。 */
 export const INJECT_SLOTS = Object.freeze([
-  "compaction-summary", "tasks", "plan", "work-state", "peer", "time", "mode", "turn-domain", "run-overlay", "editor",
+  "compaction-summary", "plan", "work-state", "peer", "time", "mode", "turn-domain", "run-overlay", "editor",
 ])
 
 
@@ -259,7 +259,7 @@ export function appendBlock(content, text) {
 }
 
 /**
- * A 段其余 9 格（除 `compaction-summary` 外，按 `INJECT_SLOTS` 次序）拼成一块。
+ * A 段其余 8 格（除 `compaction-summary` 外，按 `INJECT_SLOTS` 次序）拼成一块。
  * 导出供 `context.mjs` / `explore-distill.mjs` → `compress-form.mjs#buildCompressMessages` 共用，
  * 保证蒸馏（及末条 user 落入中段的压缩）与回合请求在末条 `user` 消息副本上逐字节一致。
  */
@@ -270,16 +270,16 @@ export function turnBlockOf(agent) {
 }
 
 /**
- * assembleRequestMessages — 请求消息的**唯一构造点**（system → C → 压缩摘要 → 对话（头块贴首条用户消息）→ A 其余 9 格并成一块 → B）。
+ * assembleRequestMessages — 请求消息的**唯一构造点**（system → C → 压缩摘要 → 对话（头块贴首条用户消息）→ A 其余 8 格并成一块 → B）。
  * `toolsDeclared` 是实际请求是否携带工具声明的必填布尔值；缺参或非布尔在入口点名抛错。它参与完整历史缺回声退轮，
  * 有正文的退轮保留，纯工具空轮退出本次请求。
  * 次序的理由：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 对话——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；
- * A 其余的 9 格里有每回合都变的（`time`），B 每回合进出。块落在本轮用户消息上，因此变化的字节只落在当前
+ * A 其余的 8 格里有每回合都变的（`time`），B 每回合进出。块落在本轮用户消息上，因此变化的字节只落在当前
  * 这一轮里，旧轮次不被改动，前缀缓存不因它们失效。
  * `compaction-summary` 是这条前缀规则的唯一例外：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，
  * 排在对话之后就成了一条「比全部真实对话都新」的消息。例外只此一格，因此按格名摘这一个格，
  * 不另立「哪几格该提前」的名单——闭集次序表仍是唯一顺序源。
- * **前缀稳定性优先于「注入不另占消息位」**（2026-12-07 改，Gitee #IKY0NZ）：A 段其余 9 格并成一块、
+ * **前缀稳定性优先于「注入不另占消息位」**（2026-12-07 改，Gitee #IKY0NZ）：A 段其余 8 格并成一块、
  * 作为末尾独立 user 消息追加；会话头块仍贴第一条真实用户消息的副本。旧写法把两者都贴到最后一条用户消息
  * 的副本上，工具往返后那条消息的 `time` 变了 ⇒ 已发出的内容被改写、其后整段工具历史作废。
  * 代价 = 末位多一条消息；收益 = 历史里旧字节一条都不动（机制 = 设计档「注入贴在哪一条消息上」）。
@@ -314,7 +314,7 @@ export function assembleRequestMessages(agent, { systemPrompt, toolsDeclared } =
     toolsDeclared,
   })
   logOriginQuarantine({ site: "turn-request", providerName: agent.provider?.name, reading })
-  // A 其余 9 格并成一块（格序即 `INJECT_SLOTS` 的次序）。
+  // A 其余 8 格并成一块（格序即 `INJECT_SLOTS` 的次序）。
   const turnBlock = turnBlockOf(agent)
   // 头块贴第一条真实用户消息（判据见 `isSessionHeadAnchor`）：那条消息恒定——`_sessionHead` 一个 run 内不变，
   // 且它永远是线里第一条合格用户消息 ⇒ 改它的副本不击穿前缀。

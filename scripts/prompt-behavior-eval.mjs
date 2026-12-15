@@ -96,7 +96,7 @@ async function buildRealSurface(evalCase, mode, modelName = "claude-sonnet-5") {
       manifest: { phase: "initial-dev", rigor: "light", docRoot: evalCase.docRoot },
       config: { agent: { mode: effectiveMode === "tiny" ? "tiny" : "normal" } },
       tools,
-      _inject: new Array(10).fill(null),
+      _inject: new Array(9).fill(null),
       history: [],
     }
     pushSessionHeadBlock(fakeAgent, { outline: "" })

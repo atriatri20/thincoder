@@ -199,7 +199,7 @@ test("CLI 56-1 压缩后带得回在飞工作状态：内容随首请求的 A �
     assert.ok(ledgerLines(block).some((l) => l.includes(`[${status}]`)), `应含 ${status} 那一行`)
   }
 
-  // 贴法（2026-12-07 改，Gitee #IKY0NZ）：A 段其余九格并成一块，作为末尾独立消息追加；
+  // 贴法（2026-12-07 改，Gitee #IKY0NZ）：A 段其余八格并成一块，作为末尾独立消息追加；
   // `compaction-summary` 仍在对话之前（它仍是装配在这条前缀里的一格）。
   const assembled = assembleRequestMessages(agent, { systemPrompt: "S", toolsDeclared: false })
   // 行为判据（不是形状判据）：工作状态块的内容**确实**随这次请求发出，且**只出现一处**（不重复注入）。

@@ -38,7 +38,7 @@
 - 命中当前 `ctx._toolCallId` 的条目写入 `[step fork active]` 执行指令（含 `goal`、`readonly`、`verify`、`maxTurns`）。
 - 同轮并列的其他 `tool_call_id` 写入简短占位 `[deferred to parent turn — focus only on your active step]`，保证严格配对校验的 Provider 合法通过。
 
-**关键根因**：`context-push.mjs` 的 `assembleRequestMessages` 会把 A 段其余 9 格（`turnBlock`）附加在 `line.findLastIndex(m => m?.role === "user")` 处。若分叉在尾部追加一条新的 `role: "user"` 消息，`turnAt` 会后移，导致原主会话最后一条 user 消息的文本发生变化，从而提前击穿整条前缀缓存。以 `role: "tool"` 承载分叉指令使 `headAt` 与 `turnAt` 索引恒定不变。
+**关键根因**：`context-push.mjs` 的 `assembleRequestMessages` 会把 A 段其余 8 格（`turnBlock`）附加在 `line.findLastIndex(m => m?.role === "user")` 处。若分叉在尾部追加一条新的 `role: "user"` 消息，`turnAt` 会后移，导致原主会话最后一条 user 消息的文本发生变化，从而提前击穿整条前缀缓存。以 `role: "tool"` 承载分叉指令使 `headAt` 与 `turnAt` 索引恒定不变。
 
 ### 2.4 冻结三段注入且跨分钟不覆写 `time` 格
 分叉浅拷贝主会话当刻的 `_sessionHead`、`_retained`、`_inject`，并置 `_forkedStep = true` 与空 `_pendingInject`。`agent/run-stages.mjs` 的 `injectTurnReminders` 在 `agent._forkedStep === true` 时跳过 `syncPlanSlot(agent)` 与 `pushTimeReminder(agent)`，避免分叉运行修改 `_inject["plan"]` 或 `_inject["time"]` 槽位而击穿前缀缓存；同时分叉不借用 `planMode: true`。
@@ -47,7 +47,7 @@
 
 分叉是同一段对话的延续，压缩在分叉里必须看到与主会话同一份状态。`buildForkedAgent` 因此另继承九个字段：`tasks` ∥ `goal` ∥ `_turns` ∥ `_compactCheckpoint` ∥ `_tok` ∥ `_tokRatio` ∥ `_slot` ∥ `_logId` ∥ `_sessionStart`。
 
-**为什么必须继承 `tasks`**：分叉不走 `createAgent` 的构造初值、不走 `session-lifecycle.mjs` 的槽装回、也不走 `task` 工具——三条赋值面一条都不经过它，所以分叉的 `tasks` 恒缺。读面已由 `Array.isArray(agent.tasks) ? agent.tasks : []` 守卫（`CONTEXT-COMPACTION.md` §6.1），缺字段不再抛；继承的理由是**分叉与主会话看到同一份任务表**：压缩后的任务表回注块在分叉里必须贴出主会话那张表，否则模型在分叉内压过一次之后丢掉任务清单。
+**为什么必须继承 `tasks`**：分叉不走 `createAgent` 的构造初值、不走 `session-lifecycle.mjs` 的槽装回、也不走 `task` 工具——三条赋值面一条都不经过它，所以分叉的 `tasks` 恒缺。读面已由 `Array.isArray(agent.tasks) ? agent.tasks : []` 守卫（`CONTEXT-COMPACTION.md` §6.1），缺字段不再抛；继承的理由是**分叉与主会话看到同一份任务表**：压缩时并入压缩摘要正文的任务表快照在分叉里必须取主会话那张表，否则模型在分叉内压过一次之后丢掉任务清单。
 
 **改动前的实测形态**（本批修复的缺陷，留作回归判据）：守卫与继承都缺位时，分叉内每一次成功的摘要都会在切完线之后抛 `TypeError: Cannot read properties of undefined (reading 'length')`，被 `compressIfNeeded` 读成「摘要失败」，再走一遍 `compressFallback`：第二次切同一条线，并把刚写好的摘要换成降级文本——第二次切时 `_usageAt` 还停在切前的线上，于是抛 `flatIndexOf: invalid msg …`。
 
