@@ -56,8 +56,10 @@ import {
   loadSlotFile, sessionReading,
 } from "@thincoder/core/session.mjs"
 // 装配面（打开态播种出参）：`providersList` / `provider` 两值由核 `loadConfig` 出（单源）——
-// 档位取**本会话自己的槽**（`resolveSessionWorkMode(data, config.agent)`）：槽里的 `mode` 才是该会话的权威档，
-// 配置档只在槽未记档时兜底（`docs/core/design/SESSION.md` §8「mode 是会话级 tiny/normal/engineering 权威值」）。
+// 档位取**本会话自己的槽**（`resolveSessionWorkMode(data, agentConfig)`）：槽里的 `mode` 才是该会话的权威档，
+// 配置档**不是恢复权威**——槽未记 mode 时先看槽内旧 engineering 布尔，二者都缺 ⇒ `normal`
+// （`docs/core/requirements/SESSION.md` §6「二者都缺时使用 normal」∥ 核 `resolveSessionWorkMode` 头注同调）。
+// 配置里的 `agent.mode` 只播种**新会话**（见下 `newSession`），不参与恢复。
 // 与同回执的 `slotFlags` 同源：打开态百分比与模式位不会一屏两个分母。
 import { loadConfig, resolveSessionWorkMode } from "@thincoder/core/config.mjs"
 // 会话级 provider 态投影（2026-12-07 三端一致批）：判据单源 = 核 `model-ref.mjs` 的 `sessionProviderState`
@@ -223,7 +225,7 @@ export function pageHistory(cwd, payload) {
   const total = history.length
   const end = before == null ? total : Math.max(0, Math.min(before, total))
   const next = hasOlder ? Math.max(0, end - HISTORY_PAGE_SIZE) : null
-  // 同一次配置读同时供旧槽模式回退与 provider 投影；失败时 mode 走 core 的 normal 缺省。
+  // 同一次配置读同时供旧槽模式回退与 provider 投影；失败时 mode 走核的 normal 缺省（配置档不参与恢复）。
   let config = null
   try { config = loadConfig() } catch (error) { console.error("[session-slots] config unavailable:", error) }
   const receipt = { ok: true, messages, hasOlder, next, meta: slotMeta(data), flags: slotFlags(data, config?.agent) }

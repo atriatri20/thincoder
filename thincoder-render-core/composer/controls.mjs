@@ -1,7 +1,7 @@
 /**
- * controls.mjs — 控件行、四档会话模式与 AUTO 确认工厂。
+ * controls.mjs — 控件行、会话模式与 AUTO 确认工厂。
  *
- * `#mode-select` 只持 tiny/normal/engineering/tangping 一个状态；旧 `engineering` 推送只作读取迁移。
+ * `#mode-select` 只持 `WORK_MODES` 一个状态（值域单源 = `work-mode.mjs`，加档自动入表，本注不枚举档数）；旧 `engineering` 推送只作读取迁移。
  * engineering × PLAN 互斥；其余各档不限制 PLAN。模式变更统一发 `setMode { value }`。
  */
 import { t } from "../i18n.mjs"
