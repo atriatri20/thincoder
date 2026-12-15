@@ -160,8 +160,8 @@ function _checkAdvisorTimeout(value) {
 
 /** 档位上下文上限三键（`CONTEXT-COMPACTION.md` §2.1 ∥ `CONFIG.md` §5.6）的写面形状：值是正整数 K。
  *  0 ∥ 负数 ∥ 小数 ∥ 文本一律拒——与装载期回缺省那条谓词（`positiveIntValue`）同一族；逐键与整对象两半写法同判，
- *  键集 = `WORK_MODES` 闭集，表外键不落盘。 */
-const _CONTEXT_CAP_PATH = /^agent\.contextCaps\.(tiny|normal|engineering)$/
+ *  键集 = `WORK_MODES` 闭集（#263：正则由值域派生，加档零改），表外键不落盘。 */
+const _CONTEXT_CAP_PATH = new RegExp(`^agent\\.contextCaps\\.(${WORK_MODES.join("|")})$`)
 
 function _checkContextCapValue(path, value) {
   if (value === null) return
@@ -172,7 +172,7 @@ function _checkContextCapValue(path, value) {
 function _checkContextCapsTable(value) {
   if (value === null) return
   if (value === undefined || typeof value !== "object" || Array.isArray(value)) {
-    throw _expectsError("agent.contextCaps", "an object { tiny, normal, engineering } of positive integers in K", value)
+    throw _expectsError("agent.contextCaps", `an object { ${WORK_MODES.join(", ")} } of positive integers in K`, value)
   }
   for (const [key, v] of Object.entries(value)) {
     if (!WORK_MODES.includes(key)) throw _expectsError(`agent.contextCaps.${key}`, `a mode key (${WORK_MODES.join(" / ")})`, v)

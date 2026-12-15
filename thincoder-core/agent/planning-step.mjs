@@ -13,7 +13,7 @@
  */
 import { isAbsolute, join } from "node:path"
 
-import { DEFAULTS } from "../config.mjs"
+import { DEFAULTS, resolveWorkMode } from "../config.mjs"
 import { FILE_MUTATORS } from "./helpers.mjs"
 import { isWebSearchTool } from "./setup-reminders.mjs"
 import { isBashCodeFragmentCommand } from "../tools/bash.mjs"
@@ -194,6 +194,9 @@ export function resolvePlanningConfig(agent, {
 } = {}) {
   if (upstreamTurn) return null
   if (agent?.planMode === true) return null
+  // 躺平档不跑规划步（台账 #263）：「其他都交给模型自己决定」——规划步是 Harness 的主动插入，
+  // 与该档的语义正面相悖；判据经 resolveWorkMode（归一旧别名后取值），配置开关在其后照旧生效。
+  if (resolveWorkMode(agent?.config?.agent) === "tangping") return null
   const raw = agent?.config?.agent?.planningNextMoves
   if (!raw || raw === false) return null
   const obj = typeof raw === "object" && !Array.isArray(raw) ? raw : {}

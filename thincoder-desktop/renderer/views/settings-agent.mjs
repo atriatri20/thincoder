@@ -16,6 +16,8 @@
  * 零 `node:` / 零裸包 / 零 `store.mjs` import。
  */
 import { t } from "../i18n.mjs"
+// 档位值域单源 = render-core `work-mode.mjs`（browser 面唯一可达单源，parity 锁与核）——#263。
+import { WORK_MODES } from "/rc/work-mode.mjs"
 
 /** agent 段可编辑类型闭集（标量三型；`array` / `null` / 对象 ⇒ 不落具名控件（零行）—— 防类型损坏）。 */
 const EDITABLE_KINDS = Object.freeze(["string", "number", "boolean"])
@@ -47,11 +49,12 @@ export const NAMED_FIELDS = Object.freeze([
   { path: "agent.poolLimits.other", word: "settings.agent.poolLimits.other", kind: "number" },
   { path: "agent.poolLimits.advisor", word: "settings.agent.poolLimits.advisor", kind: "number" },
   { path: "agent.compactThreshold", word: "settings.agent.compactThreshold", kind: "number" },
-  // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1 ∕ CONFIG.md §5.6）：值是正整数 K（tiny 512 / normal 1024 / engineering 1024 缺省）。
+  // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1 ∕ CONFIG.md §5.6；#263 增 `tangping`）：值是正整数 K（tiny 512 / normal 1024 / engineering 1024 / tangping 1024 缺省）。
   // 控制空 = 不回写（键不在盘上 = 缺省生效）；0 ∥ 负 ∥ 小数 ∥ 文本到不了盘（主进程 `settings:agent` 拿核谓词拒）。
   { path: "agent.contextCaps.tiny", word: "settings.agent.contextCaps.tiny", kind: "number" },
   { path: "agent.contextCaps.normal", word: "settings.agent.contextCaps.normal", kind: "number" },
   { path: "agent.contextCaps.engineering", word: "settings.agent.contextCaps.engineering", kind: "number" },
+  { path: "agent.contextCaps.tangping", word: "settings.agent.contextCaps.tangping", kind: "number" },
   // 保留窗宽（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）：0 ∥ 缺省 = 全部轮次保留。
   // 取值域判定在主进程 `settings:agent` 写径（renderer 是浏览器环境、零直连核模块）；本行只管采集与显示。
   { path: "agent.keepToolTurns", word: "settings.agent.keepToolTurns", kind: "number" },
@@ -179,11 +182,11 @@ function effortOptions(section, current, target, withNone) {
   return selectOptions(values, current, t("settings.noneMark"))
 }
 
-/** 新会话默认工作模式：固定三档，无自由文本或额外清除态。 */
+/** 新会话默认工作模式：固定四档（单源 = render-core `work-mode.mjs`），无自由文本或额外清除态。 */
 function modeOptions(fields) {
   const current = fields.get("agent.mode")?.value
-  const selected = ["tiny", "normal", "engineering"].includes(current) ? current : "normal"
-  return ["tiny", "normal", "engineering"].map((value) => ({
+  const selected = WORK_MODES.includes(current) ? current : "normal"
+  return WORK_MODES.map((value) => ({
     tag: "option",
     props: value === selected ? { value, selected: true } : { value },
     children: [t(`settings.agent.mode${value[0].toUpperCase()}${value.slice(1)}`)],

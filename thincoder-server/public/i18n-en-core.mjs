@@ -80,6 +80,7 @@ export const EN_CORE = Object.freeze({
   "toolbar.modeTiny": "TINY",
   "toolbar.modeNormal": "NORMAL",
   "toolbar.modeEngineering": "ENG",
+  "toolbar.modeTangping": "TANGPING",
   "toolbar.settings": "Settings",
   // 控件面 a11y 九键（car2 批——新键：en = 核件现值；zh 新撰）
   "toolbar.sendMessage": "Send message",

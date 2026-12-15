@@ -18,7 +18,7 @@ apply_patch 在 hunk 阶段全预检，写盘阶段失败按真实已提交文�
 
 当前命令由 `thincoder-cli/src/tui/slash-commands.mjs` 注册，包括：
 
-- Agent：plan/auto/eng/advisor/model/submodel/goal/timers/think。
+- Agent：plan/auto/eng/tiny/normal/tangping/advisor/model/submodel/goal/timers/think。
 - Session：new/session/rename/clear/copy/fold/undo。
 - Project：init/skills/mcp/reindex/extract。
 - System：shell/upgrade/config/team/restore/exit/help。

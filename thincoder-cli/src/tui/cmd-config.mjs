@@ -156,7 +156,7 @@ export async function handleConfigCommand(ctx, args = []) {
       { type: "item", text: `并发池 agent.poolLimits = engCoder ${cur("engCoder")} / other ${cur("other")} / advisor ${cur("advisor")}（async 分域上限）`, action: "pool" },
       { type: "item", text: `agent.compactThreshold = ${ctDisplay}${ctSuffix}`, action: "agent.compactThreshold" },
       { type: "item", text: `agent.keepToolTurns = ${keepDisplay}`, action: "agent.keepToolTurns" },
-      { type: "item", text: `agent.contextCaps = tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")}（档位上下文上限——模型窗口大于它时按它算）`, action: "contextCaps" },
+      { type: "item", text: `agent.contextCaps = tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")} / tangping ${capsK("tangping")}（档位上下文上限——模型窗口大于它时按它算）`, action: "contextCaps" },
       { type: "header", text: "── 模式与默认模型 ──" },
       { type: "item", text: `config.defaultModel = ${agent.config?.defaultModel ?? "(未设置 — 新会话起点)"}`, action: "defaultModel" },
       { type: "item", text: `agent.mode = ${defaultMode}（新会话默认工作模式；当前会话 ${ac.mode ?? "normal"}）`, action: "agent.mode" },
@@ -201,7 +201,7 @@ export async function handleConfigCommand(ctx, args = []) {
       pushLine(`agent.goalJudgeModel: ${ac.goalJudgeModel ?? "(inherit subagentModel)"}（goal 裁判模型）`, C.dim)
       pushLine(`agent.compactThreshold: ${ctDisplay}${ctSuffix}`, C.dim)
       pushLine(`agent.keepToolTurns: ${keepDisplay}（保留窗宽——0 或缺省 = 全部轮次保留）`, C.dim)
-      pushLine(`agent.contextCaps: tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")}（请求窗口 = min(模型窗口, 上限)；模型窗口小于上限时用模型窗口）`, C.dim)
+      pushLine(`agent.contextCaps: tiny ${capsK("tiny")} / normal ${capsK("normal")} / engineering ${capsK("engineering")} / tangping ${capsK("tangping")}（请求窗口 = min(模型窗口, 上限)；模型窗口小于上限时用模型窗口）`, C.dim)
       pushLine(`agent.verifyGuard: ${ac.verifyGuard === true ? "on" : "off"}`, C.dim)
       pushLine(`agent.planningNextMoves: ${ac.planningNextMoves?.enabled === true ? "on" : "off"}（间隔 ${ac.planningNextMoves?.intervalTurns ?? DEFAULTS.agent.planningNextMoves.intervalTurns} 轮 · 独立规划模型轮 · 模型 ${ac.planningNextMoves?.model ?? "继承会话"} · 强度 ${ac.planningNextMoves?.reasoningEffort ?? "继承会话"}）`, C.dim)
       pushLine(`traces.enabled: ${tc.enabled === false ? "off" : "on"}（默认 off——发布隐私——本地分析可开）`, C.dim)
@@ -251,6 +251,7 @@ export async function handleConfigCommand(ctx, args = []) {
         { type: "item", text: "tiny — compact prompts with on-demand knowledge", action: "tiny" },
         { type: "item", text: "normal — full normal workflow", action: "normal" },
         { type: "item", text: "engineering — design-first engineering workflow", action: "engineering" },
+        { type: "item", text: "tangping — one-line persona, tools only; the model decides everything else", action: "tangping" },
       ])
       if (selected) {
         try {
@@ -446,6 +447,7 @@ export async function handleConfigCommand(ctx, args = []) {
         { type: "item", text: `tiny — ${capsK("tiny")}`, action: "tiny" },
         { type: "item", text: `normal — ${capsK("normal")}`, action: "normal" },
         { type: "item", text: `engineering — ${capsK("engineering")}`, action: "engineering" },
+        { type: "item", text: `tangping — ${capsK("tangping")}`, action: "tangping" },
       ])
       if (!mode) continue
       const input = await askQuestion(`agent.contextCaps.${mode.action} (current: ${capsK(mode.action)} — positive K, e.g. 256 = 256K):`)

@@ -7,6 +7,7 @@
  * ——零环。
  */
 import { logEvent, errText, headText } from "../log.mjs"
+import { resolveWorkMode } from "../config.mjs"
 import { offloadToolResult, FILE_MUTATORS, toolTouchPaths } from "./helpers.mjs"
 import { runHooks } from "../hooks.mjs"
 import { snapshotForUndo } from "../undo-stack.mjs"
@@ -78,9 +79,11 @@ function recordSessionGraphRead(agent, args) {
 
 async function computeEditGraphNote(agent, tool, args) {
   if (!agent?.cwd) return null
-  // 图谱被动注入开关（agent.injectGraphHints · CONFIG.md §5.9 / 台账 #262）：关 = 改码软提示不出——
-  // 与 turn-loop 被动未读包同判据同键（那边在 passiveGraphGuard 上闸）。显式 repo_graph 查询不读本键。
-  if (agent.config?.agent?.injectGraphHints === false) return null
+   // 图谱被动注入开关（agent.injectGraphHints · CONFIG.md §5.9 / 台账 #262）：关 = 改码软提示不出——
+   // 与 turn-loop 被动未读包同判据同键（那边在 passiveGraphGuard 上闸）。显式 repo_graph 查询不读本键。
+   if (agent.config?.agent?.injectGraphHints === false) return null
+   // 躺平档（台账 #263）：图谱被动注入关闭——与 turn-loop passiveGraphGuard 同判据同键源。
+   if (resolveWorkMode(agent.config?.agent) === "tangping") return null
   const rawPaths = toolTouchPaths(tool, args)
   const codePaths = rawPaths
     .filter((p) => typeof p === "string" && GRAPH_CODE_FILE_RE.test(p))

@@ -96,7 +96,7 @@ test("/eng、/tiny、/normal 与控件共用 setMode，帮助词表中英齐全"
   assert.deepEqual(commands.map((command) => command.name), ["/model", "/auto", "/plan", "/eng", "/tiny", "/normal", "/help"])
 
   for (const locale of ["en", "zh"]) {
-    for (const key of ["slash.desc.eng", "slash.desc.tiny", "slash.desc.normal", "toolbar.mode", "toolbar.modeTiny", "toolbar.modeNormal", "toolbar.modeEngineering", "settings.agent.mode", "settings.agent.modeTiny", "settings.agent.modeNormal", "settings.agent.modeEngineering", "status.banner.mode"]) {
+    for (const key of ["slash.desc.eng", "slash.desc.tiny", "slash.desc.normal", "toolbar.mode", "toolbar.modeTiny", "toolbar.modeNormal", "toolbar.modeEngineering", "toolbar.modeTangping", "settings.agent.mode", "settings.agent.modeTiny", "settings.agent.modeNormal", "settings.agent.modeEngineering", "settings.agent.modeTangping", "status.banner.mode"]) {
       assert.equal(typeof HOST_DICT[locale][key], "string", `${locale} 缺 ${key}`)
     }
   }
@@ -105,7 +105,7 @@ test("/eng、/tiny、/normal 与控件共用 setMode，帮助词表中英齐全"
   assert.equal(HOST_DICT.en["slash.desc.normal"], "select normal work mode")
 })
 
-test("设置页 agent.mode 是固定三选项，变更只写 settings:agent 默认值", async () => {
+test("设置页 agent.mode 是固定四选项，变更只写 settings:agent 默认值", async () => {
   const entry = NAMED_FIELDS.find((field) => field.path === "agent.mode")
   assert.equal(entry.kind, "mode")
   const rows = agentBody({
@@ -114,7 +114,7 @@ test("设置页 agent.mode 是固定三选项，变更只写 settings:agent 默�
   }, { onNamedField: () => {}, onToggleGuard: () => {} })
   const row = rows.find((node) => node.props["data-field-name"] === "agent.mode")
   const select = row.children.find((node) => node.tag === "select")
-  assert.deepEqual(select.children.map((option) => option.props.value), ["tiny", "normal", "engineering"])
+  assert.deepEqual(select.children.map((option) => option.props.value), ["tiny", "normal", "engineering", "tangping"])
   assert.equal(select.children.find((option) => option.props.selected === true)?.props.value, "tiny")
 
   const calls = []

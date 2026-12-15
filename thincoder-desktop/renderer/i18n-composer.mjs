@@ -53,7 +53,7 @@ export const COMPOSER_DICT = Object.freeze({
     "toolbar.modeTiny": "TINY",
     "toolbar.modeNormal": "NORMAL",
     "toolbar.modeEngineering": "ENG",
-    "toolbar.settings": "Settings",
+    "toolbar.modeTangping": "TANGPING",
     // a11y 六键（car2 批——控件行；值 = 核件现值）
     "toolbar.autoApproveToggle": "Toggle auto-approve",
     "toolbar.advisorToggle": "Toggle advisor review",
@@ -120,7 +120,7 @@ export const COMPOSER_DICT = Object.freeze({
     "toolbar.modeTiny": "TINY",
     "toolbar.modeNormal": "NORMAL",
     "toolbar.modeEngineering": "ENG",
-    "toolbar.settings": "设置",
+    "toolbar.modeTangping": "TANGPING",
     // a11y 六键（car2 批——同上）
     "toolbar.autoApproveToggle": "切换自动批准",
     "toolbar.advisorToggle": "切换 Advisor 评审",

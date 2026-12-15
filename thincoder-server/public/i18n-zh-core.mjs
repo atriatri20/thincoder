@@ -83,6 +83,7 @@ export const ZH_CORE = Object.freeze({
   "toolbar.modeTiny": "TINY",
   "toolbar.modeNormal": "NORMAL",
   "toolbar.modeEngineering": "ENG",
+  "toolbar.modeTangping": "TANGPING",
   "toolbar.settings": "设置",
   // 控件面 a11y 九键（car2 批——新键：en = 核件现值；zh 新撰）
   "toolbar.sendMessage": "发送消息",

@@ -1,13 +1,13 @@
 /**
  * session-flags.mjs — Desktop 会话旗标写面。
  *
- * `patch` 只接受 planMode/autoApprove/advisorGuard 三个布尔项与 mode 三档枚举。
+ * `patch` 只接受 planMode/autoApprove/advisorGuard 三个布尔项与 mode 四档枚举（值域单源 = 核 `WORK_MODES`）。
  * 所有字段先验完再写；旧 engineering 布尔不是写入口。合法 mode 经 core 写入唯一槽字段。
  * 活代理随后**定向重施**（只碰本次旗标字段 —— planMode / autoApprove / advisor.guard / mode ——
  * 保留 `history` 引用与内容：在飞未落盘历史零覆盖），并以写后规范值快照回执、推送 ev:flags；
  * 无活代理 ⇒ 以槽投影 `slotFlags`（`session-slots.mjs` 规范口径）兜底出同形 flags —— 成功回执恒携 `flags`。
  */
-import { loadConfig, resolveSessionWorkMode, setConfigWorkMode } from "@thincoder/core/config.mjs"
+import { loadConfig, resolveSessionWorkMode, setConfigWorkMode, WORK_MODES } from "@thincoder/core/config.mjs"
 import { clearPlanMode } from "@thincoder/core/agent-tools/plan.mjs"
 import { loadSlotFile } from "@thincoder/core/session.mjs"
 import {
@@ -16,7 +16,7 @@ import {
 import { attachManifest } from "./agent-assemble.mjs"
 import { slotFlags, slotOfKey } from "./session-slots.mjs"
 
-const MODES = Object.freeze(["tiny", "normal", "engineering"])
+// 档位值域单源 = 核 `WORK_MODES`（#263「都 import 核」裁定——本档是 Node 面，直引核，不另抄数组）。
 const FLAG_KEYS = Object.freeze(["planMode", "autoApprove", "advisorGuard", "mode"])
 const FLAG_WRITERS = Object.freeze({
   planMode: setSlotPlanMode,
@@ -32,7 +32,7 @@ function patchFailure(patch) {
   if (keys.length === 0 || keys.some((key) => !FLAG_KEYS.includes(key))) return "invalid-patch"
   for (const key of keys) {
     if (key === "mode") {
-      if (!MODES.includes(patch.mode)) return "invalid-patch"
+      if (!WORK_MODES.includes(patch.mode)) return "invalid-patch"
     } else if (typeof patch[key] !== "boolean") return "invalid-patch"
   }
   return null

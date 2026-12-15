@@ -118,7 +118,7 @@ DEFAULTS.agent.mode = normal。装载器读取合法 agent.mode；该键缺席�
 
 运行配置可向旧消费者派生 agent.engineering = (mode === "engineering")。这个派生值不参与通用 settings 写入，也不能被界面单独修改。
 
-settings 的 agent.mode 写值只接受 tiny、normal、engineering。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
+settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
 
 档名在这三档的每个称谓面同写：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
 
@@ -134,7 +134,7 @@ embedding 键的保存只补缺口、不改既有值：`embeddingPatch` 在磁�
 
 ### 5.6 档位上下文上限
 
-`agent.contextCaps` 是三个键的对象：`{ tiny, normal, engineering }`，值 = 正整数 K，缺省 512 / 1024 / 1024（`config-defaults.mjs` 的 `DEFAULTS.agent.contextCaps`，2026-11-30 用户裁定翻倍）。有效窗口 = min(模型窗口, 该档上限 × 1024)：模型窗口小于上限时用模型窗口，大于时用上限。
+`agent.contextCaps` 是四个键的对象：`{ tiny, normal, engineering, tangping }`，值 = 正整数 K，缺省 512 / 1024 / 1024 / 1024（`config-defaults.mjs` 的 `DEFAULTS.agent.contextCaps`，2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表）。有效窗口 = min(模型窗口, 该档上限 × 1024)：模型窗口小于上限时用模型窗口，大于时用上限。**加档必须同批加本表的键**：`window-policy.mjs` 的 `contextCapTokens` 按档位取键，缺键 ⇒ `undefined × 1024` = NaN ⇒ 有效窗口 NaN。
 
 读取：`window-policy.mjs` 的 `resolveContextCaps(config)` 把三键归一（缺键与非法值回 DEFAULTS），`contextCapTokens(provider)` 给出 token 封顶，`effectiveWindow` 与 `budgetOf` 各处封一次顶。
 
@@ -242,9 +242,9 @@ VSC 的 `agent.config` 由 `agent-state.mjs` 的 `applySlotSessionState` 整建�
 - VSC：设置面板、宿主监视和旧宿主配置迁移。
 - Desktop：复用 core 装载与渲染界面。
 - 任一端都不能因为宿主差异改变共享配置的键语义。
-- 读到旧字面 `minimal` 的各端在各自读取口归一为 `tiny`（值域与时机见 §5.4）。以下五处现行各自定义模式字面、不 import 核，故各面就地实现同一句映射，语义以 §5.4 为源、互不 import：`thincoder-desktop/renderer/events-flags.mjs` · `thincoder-render-core/composer/controls.mjs` · `thincoder-server/public/views-me-chat-composer.mjs` · `thincoder-server/src/agent/member-routes.mjs` · `thincoder-server/deploy/sandbox/member-shell/core-run-util.mjs`。
+- 读到旧字面 `minimal` 的各端在各自读取口归一为 `tiny`（值域与时机见 §5.4）。**值域单源制（#263，2026-12-15 用户裁定「都 import 核，不要各自硬编码」）**：权威单源 = 核 `config-migrate.mjs` 的 `WORK_MODES`（Node 面 import 它）；browser 面物理不可达核裸包（render-core 零依赖闸 ∥ 桌面 renderer 零裸包约束），故 render-core `work-mode.mjs` 是镜像单源（desktop renderer 经 `/rc/` ∥ VSC webview ∥ server public ∥ server `src` 经 render-core 裸包——后两者开发树只 link render-core，同步常量取镜像等价于取核值域）；两面不漂移由 `test/integration/work-mode-parity.test.mjs` 逐字锁死。旧「五处各自定义模式字面」的形态已废：`events-flags.mjs` ∥ `controls.mjs` ∥ `views-me-chat-composer.mjs` ∥ `member-routes.mjs` 均改为 import 单源；`core-run-util.mjs`（盒内壳）保留本地表——盒镜像是离线自足件（不依赖宿主 node_modules），属登记在册的例外。
 - 另两面走核归一、不另写映射：`thincoder-desktop/src/main/session-flags.mjs` 读槽 mode 走 `@thincoder/core/config.mjs` 的 `resolveSessionWorkMode`，其本地 `MODES` 数组只作写入校验；`thincoder-vscode/src/extension/panel-session-write.mjs` 在槽写回前以 `@thincoder/core/config-migrate.mjs` 的 `normalizeWorkMode` 归一 `extra.mode ?? existing.mode`，旧槽的 `minimal` 因此不会被原样写回。
-- 新会话默认档的选项表直接列出三个新值、不列 `minimal`：
+- 新会话默认档的选项表直接列出四个新值、不列 `minimal`（均 import 单源渲染，不再硬编码数组）：
   - `thincoder-desktop/renderer/views/settings-agent.mjs` 的 `modeOptions`
   - `thincoder-vscode/webview/settings-agent.js` 的 `agentCardHtml`
   - `thincoder-vscode/webview/index.html` 的 `#mode-select`
@@ -252,7 +252,7 @@ VSC 的 `agent.config` 由 `agent-state.mjs` 的 `applySlotSessionState` 整建�
 - 档位选项的标签由值派生（`settings.agent.mode${Mode}` 一形），故 i18n 键随值改：`toolbar.modeMinimal` → `toolbar.modeTiny`、`settings.agent.modeMinimal` → `settings.agent.modeTiny`、`slash.desc.minimal` → `slash.desc.tiny`。推理强度的 `reasoning.minimal` 是另一个值域，键名与同面的英文值 `Minimal` 都不动。
 - 英文值随档名走：`settings.agent.modeTiny` 显示 `Tiny`，`slash.desc.tiny` 是 `toggle tiny ↔ normal work mode`；非词表的内联说明同改，共两处：`thincoder-cli/src/tui/slash-commands.mjs` 的 `/tiny` 行，以及 `thincoder-cli/src/tui/cmd-config.mjs` 的档位选项文案 `tiny — compact prompts with on-demand knowledge`（同项的 `action` 也是值域取值）。
 - 源码注释里陈述值域的写法同改（`thincoder-core/config-defaults.mjs` 的一行、`thincoder-render-core/composer/controls.mjs` 的一行、`thincoder-cli/src/tui/cmd-eng.mjs` 的文件头注）：注释不改也跑得过测试，改后它教的是旧名。
-- 档位按钮缩写 `toolbar.modeTiny` 的值是 `TINY`（2026-11-28 用户裁决改 `MIN` → `TINY`：档名 `minimal` → `tiny` 后缩写随档名，不再保留旧名的 `MIN`）。它与 `NORMAL` ∥ `ENG` 同排。
+- 档位按钮缩写 `toolbar.modeTiny` 的值是 `TINY`（2026-11-28 用户裁决改 `MIN` → `TINY`：档名 `minimal` → `tiny` 后缩写随档名，不再保留旧名的 `MIN`）。它与 `NORMAL` ∥ `ENG` ∥ `TANGPING` 同排。
 - 中文值不动（`极简`）。
 
 ## 7. 关键决策

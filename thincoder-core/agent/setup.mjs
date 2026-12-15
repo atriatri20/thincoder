@@ -99,6 +99,10 @@ export async function prepareRun(agent, input, callbacks, {
   const mode = resolveWorkMode(agent.config?.agent)
   if (agent.config) setConfigWorkMode(agent.config, mode)
   const tiny = mode === "tiny"
+  // 躺平档（台账 #263）：系统提示词只留一句人格申明（`persona-tangping.md` 单槽）∥ 只注工具 ∥
+  // 全部被动注入关闭——文档 ∥ 项目规则 ∥ 记忆三开关在此强制为关（先于用户配置判据），
+  // 依赖大纲不构建；规划步与图谱被动提示的闸在各自消费点（planning-step ∥ turn-loop ∥ dispatch-run）。
+  const tangping = mode === "tangping"
   // 会话头块里的依赖大纲正文（最贵的一项）：只在 depth 0 构建，新建与续跑各构一次（见下方 depth-0 块）。
   // 声明在这里是因为它在 `if (!resume)` 之外被消费：下面的会话头块写入不判 depth。
   let outline = ""
@@ -107,11 +111,11 @@ export async function prepareRun(agent, input, callbacks, {
   const threshold = resolveCompactThreshold(agent.config?.agent?.compactThreshold, agent.provider, agent.config).value
   // 注入开关（PROMPT-SYSTEM.md §6.24 · 台账 #1420）：判据 `!== false`（缺省 = 现行为零变）——
   // 逐 run 现读 `agent.config` ⇒ `settings` 工具 ∕ `/config` 写入后本会话下一次组装即生效。
-  const injectDocs = !tiny && agent.config?.agent?.injectDocs !== false
+  const injectDocs = !tiny && !tangping && agent.config?.agent?.injectDocs !== false
   // 2026-10-15（PROMPT-SYSTEM.md §6.27 · 台账 #1465）：项目指令块独立开关——与 `injectDocs`
   // 完全正交（用户 05:05 裁）；判点 = 下方 `projectRules` 装配支（原读 `injectDocs` ⇒ 换读本变量）。
-  const injectProjectRules = agent.config?.agent?.injectProjectRules !== false
-  const injectMemories = !tiny && agent.config?.agent?.injectMemories !== false
+  const injectProjectRules = !tangping && agent.config?.agent?.injectProjectRules !== false
+  const injectMemories = !tiny && !tangping && agent.config?.agent?.injectMemories !== false
 
   agent._lastPromptTokens = null
   agent._usageAt = null
@@ -187,8 +191,9 @@ export async function prepareRun(agent, input, callbacks, {
   if (depth === 0) {
     await pushPeerReminder(agent)
     // 依赖大纲：会话头块里最贵的一项。构建坐在这里而不是 `if (!resume)` 里——续跑那一趟装回的线上没有块，
-    // 正需要重算一次；新建与续跑各构一次，`tiny` 档由 `sessionOutlineOf` 自己跳过。
-    outline = await sessionOutlineOf(agent)
+    // 正需要重算一次；新建与续跑各构一次，`tiny` 档由 `sessionOutlineOf` 自己跳过；
+    // `tangping` 档在调用点直接跳过（最贵的一项，与「只注工具」相悖）。
+    outline = tangping ? "" : await sessionOutlineOf(agent)
   }
   // A1（§2.5——端壳编辑器上下文注入，序位 = env/peer 之后、time 之前）：端采集内容写 A 段 `editor` 格
   // （N 条并成一条，条间换行）；缺省 null ⇒ 零行为。
@@ -244,12 +249,17 @@ export async function prepareRun(agent, input, callbacks, {
   // 工程子代理角色判定（家族段迁出 `./family-tools.mjs` 后本处保留——下方 prompt 场景映射
   // 消费；矩阵内的同判在单源档内。）
   const engChildRole = depth > 0 && (agent._role === "eng-coder" || agent._role === "eng-designer") ? agent._role : null
+  // 场景判定：consult 恒优先（特殊模块自含基底）∥ 躺平档主会话（depth 0）走单句场景——
+  // mode 与 engineering 布尔互斥（`setConfigWorkMode` 派生），两分支不可能同中；
+  // 子代理（depth > 0）不受躺平档影响——各角色照自己的场景表装配（躺平档管的是主会话的提示词面）。
   const { prompt: base, warnings: slotWarnings } = assemblePrompt(
     agent._role === "consult"
       ? "consult"
-      : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
-        ? (engChildRole ?? "engineering")
-        : (depth === 0 ? "normal" : agent._role ?? "normal"),
+      : tangping && depth === 0
+        ? "tangping"
+        : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
+          ? (engChildRole ?? "engineering")
+          : (depth === 0 ? "normal" : agent._role ?? "normal"),
     mode,
     { tools: toolByName },
   )

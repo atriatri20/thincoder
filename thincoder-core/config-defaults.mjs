@@ -53,9 +53,11 @@ export const DEFAULTS = {
     // 缺省即「一条工具过程也不删」，而补一个 2 就把「未配置」静默改成保留两轮，方向与这条键的缺省相反。
     // 这条注记本身就是那件要说的事——没有它，下一位维护者会把空位当成漏项补回来。
     // 档位上下文上限（K，CONTEXT-COMPACTION.md §2.1）：有效窗口 = min(模型窗口, 上限 × 1024)。
-    // 三键与 `WORK_MODES` 同一闭集（tiny / normal / engineering），值只收正整数 K；0、负数、小数与数字串以外的值在装载期回落到本表的同一个键，并告警一条点名键与取值。
-    // 有默认值是这条规则本身的输入：没有上限就无所谓「按档封顶」。
-    contextCaps: { tiny: 512, normal: 1024, engineering: 1024 },
+    // 四键与 `WORK_MODES` 同一闭集（tiny / normal / engineering / tangping），值只收正整数 K；0、负数、小数与数字串以外的值在装载期回落到本表的同一个键，并告警一条点名键与取值。
+    // 有默认值是这条规则本身的输入：没有上限就无所谓「按档封顶」。**缺档即炸**——`window-policy.mjs`
+    // 的 `contextCapTokens` 按 `DEFAULTS.agent.contextCaps[mode]` 取值，档位入 `WORK_MODES` 而本表缺键 ⇒
+    // `undefined × 1024` = NaN ⇒ 有效窗口为 NaN（两处封顶都吃它）。加档必须同批加本表的键。
+    contextCaps: { tiny: 512, normal: 1024, engineering: 1024, tangping: 1024 },
     verifyGuard: false,  // push model back to verify when files were mutated but verify not run (opt-in)
     // Multi-model consultation ("会诊") + escalate ("飞刀") — CLI parity with the VS Code plugin.
     // consultModels: candidate pool for BOTH consult and escalate ({ provider, model, effort? }, up to 5).

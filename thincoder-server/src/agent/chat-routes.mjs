@@ -19,7 +19,7 @@
  * 注入口径（单元测试档替身）：`deps`（`chat` 假模型出口 ∥ `tools` 假工具面 ∥ `imageGate` 图片门核件替身 ∥ `runtime`/`config`/`env`/`fetchImpl`/`guard` 工具面装配上下 ∥ `budget`）。
  */
 import { recordAudit } from "../accounts/audit.mjs"
-import { WORK_MODES } from "./member-routes.mjs" // 档位值域单源（服务端本地一份——`@thincoder/core` 在服务端只走动载，不静态 import）
+import { WORK_MODES } from "./member-routes.mjs" // 档位值域单源（member-routes 转口 render-core `work-mode.mjs`——#263）
 import { requireAdmin } from "../accounts/session.mjs"
 import { HttpError, sendJson } from "../gateway/errors.mjs"
 import { listProviderEntries } from "../gateway/providers.mjs"

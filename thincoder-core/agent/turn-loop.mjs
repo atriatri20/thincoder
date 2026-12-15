@@ -7,7 +7,7 @@
 import { resolve } from "node:path"
 import { pushReal, pushInject, pushRecord, flattenHistory, summarizeRunExplorations } from "../context.mjs"
 import { abortError, annotateAbort, interruptLine } from "../abort-provenance.mjs"
-import { specForModel, assistantEchoMessage, assistantTextMessage, isThinkingRequest } from "../config.mjs"
+import { specForModel, assistantEchoMessage, assistantTextMessage, isThinkingRequest, resolveWorkMode } from "../config.mjs"
 // 服务端实测窗口的写面（L1b 层）：400 报文里的数字由 `provider/errors.mjs` 解析出来，本档写进核。
 // `model-context.mjs` 只 import 零依赖的 `config-warn.mjs`，本档引它不成环。
 import { recordObservedContext } from "../model-context.mjs"
@@ -526,8 +526,10 @@ async function runTurnLoopBody(agent, {
     // 而本条（搜索后确定性未读包，不占模型轮）仍只在 depth === 0 生效，两条不是同一条机制。
     // 图谱被动注入开关（agent.injectGraphHints · CONFIG.md §5.9 / 台账 #262）：关 = 两条被动面都不注入——
     // 本路（被动未读包）在此闸掉；改码软提示在 computeEditGraphNote 首行同判据闸掉。显式 repo_graph 查询不读本键。
-    const passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode
-      && agent.config?.agent?.injectGraphHints !== false
+     const passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode
+       && agent.config?.agent?.injectGraphHints !== false
+       // 躺平档（台账 #263）：图谱被动注入关闭——「其他都交给模型自己决定」，未读包不注入。
+       && resolveWorkMode(agent.config?.agent) !== "tangping"
     if (planningCfg || passiveGraphGuard) {
       recordPlanningTurnOutcome(planningState, {
         results, toolByName, cwd: agent.cwd, sessionFullReadFiles: agent._graphFullReadFiles,

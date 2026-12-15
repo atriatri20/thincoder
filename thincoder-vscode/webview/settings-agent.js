@@ -6,6 +6,8 @@ import { escHtml } from "./ui.js"
 import { t } from "./i18n.js"
 import { SS, effortSelectView, advisorEffortCurrent, advisorEffortPayloadValue } from "./settings-state.js"
 import { readConsultRowsFromDom, collectConsultRows, mountModelMenus, bindConsultRows } from "./settings-models.js"
+// 档位值域单源 = render-core `work-mode.mjs`（VSC webview 经 node_modules 取核件——同 `input.js` 先例；parity 锁与核）——#263。
+import { WORK_MODES } from "../node_modules/@thincoder/render-core/work-mode.mjs"
 
 /** 规划步推理档的归属模型（CONFIG.md §5.7）：优先取已配的规划模型（`agent.planningNextMoves.model`，
  *  可能是 `provider:model` 复合串 —— 取模型段），缺 ⇒ **回落会话模型**（与核同源：核
@@ -36,8 +38,8 @@ export function agentCardHtml() {
   // ─── Agent card (run parameters + subagent model assignments) ───
   const as = SS.agentSettings || {}
   html += `<section class="settings-card"><h4 class="settings-card-title">${t("settings.agentSection")}</h4><div class="settings-card-body">`
-  const defaultMode = ["tiny", "normal", "engineering"].includes(as.defaultMode) ? as.defaultMode : "normal"
-  html += `<div class="key-field"><label title="${t("settings.agent.modeHelp")}">${t("settings.agent.mode")}</label><select id="ag-mode">${["tiny", "normal", "engineering"].map((mode) => `<option value="${mode}" ${defaultMode === mode ? "selected" : ""}>${t(`settings.agent.mode${mode[0].toUpperCase()}${mode.slice(1)}`)}</option>`).join("")}</select></div>`
+  const defaultMode = WORK_MODES.includes(as.defaultMode) ? as.defaultMode : "normal"
+  html += `<div class="key-field"><label title="${t("settings.agent.modeHelp")}">${t("settings.agent.mode")}</label><select id="ag-mode">${WORK_MODES.map((mode) => `<option value="${mode}" ${defaultMode === mode ? "selected" : ""}>${t(`settings.agent.mode${mode[0].toUpperCase()}${mode.slice(1)}`)}</option>`).join("")}</select></div>`
   html += `<div class="key-field"><label title="${t("settings.maxTurnsHelp")}">${t("settings.maxTurns")}</label><input id="ag-maxturns" type="number" min="1" value="${as.maxTurns ?? 200}"></div>`
   html += `<div class="key-field"><label title="${t("settings.subagentTurnsHelp")}">${t("settings.subagentTurns")}</label><input id="ag-subturns" type="number" min="1" value="${as.subagentTurns ?? 100}"></div>`
   // §11.1/§11.2（R14/R13——POOL-CONFIG-UNIFIED 2026-09-09）：并发池三域容量
@@ -49,13 +51,14 @@ export function agentCardHtml() {
   html += `<div class="key-field"><label title="${t("settings.compactThresholdHelp")}">${t("settings.compactThreshold")}</label><input id="ag-compact" type="number" min="0" step="1" placeholder="auto" value="${as.compactThreshold ?? ""}"></div>`
    // 保留窗宽（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）：0 ∥ 留空 = 全部轮次保留。
    // 取值域判定在扩展侧写面（`saveAgentSettingsFromPanel` 拿核谓词判）——本档只采集，不判规则。
-   // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6）：单位 K，缺省 512 / 1024 / 1024。
+   // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6；#263 增 `tangping`）：单位 K，缺省 512 / 1024 / 1024 / 1024。
   // 本档只采集原始文本，值域判在写面（`positiveIntValue`）——采集层折成 null 会把用户手写的键当「没填」删掉。
   // 缺省值不在这里抄第二份：快照恒交三键整表，缺键即空控件（禁假造）。
   const caps = as.contextCaps || {}
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsTiny")}</label><input id="ag-cap-tiny" type="number" min="1" step="1" value="${caps.tiny ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsNormal")}</label><input id="ag-cap-normal" type="number" min="1" step="1" value="${caps.normal ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsEngineering")}</label><input id="ag-cap-eng" type="number" min="1" step="1" value="${caps.engineering ?? ""}"></div>`
+  html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCaps.tangping")}</label><input id="ag-cap-tangping" type="number" min="1" step="1" value="${caps.tangping ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.keepToolTurns")}">${t("settings.keepToolTurns")}</label><input id="ag-keeptoolturns" type="number" min="0" step="1" value="${as.keepToolTurns ?? ""}"></div>`
   html += `<label class="switch" title="${t("settings.verifyGuardHelp")}"><input type="checkbox" id="ag-verifyguard" ${as.verifyGuard ? "checked" : ""}> ${t("settings.verifyGuard")}</label>`
   // #17：autoThink 档位开关（verifyGuard 后位；两态 = `SS.agentSettings.autoThink` 驱动——键面 ∕ 控型与桌面同）

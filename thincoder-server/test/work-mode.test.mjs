@@ -71,8 +71,8 @@ test("Server composer renders three localized modes and sends setMode through th
   })
   const select = root.querySelector("#mode-select")
   const plan = root.querySelector("#plan-btn")
-  assert.deepEqual(select.options.map((option) => option.value), ["tiny", "normal", "engineering"])
-  assert.deepEqual(select.options.map((option) => option.textContent), ["TINY", "NORMAL", "ENG"])
+  assert.deepEqual(select.options.map((option) => option.value), ["tiny", "normal", "engineering", "tangping"])
+  assert.deepEqual(select.options.map((option) => option.textContent), ["TINY", "NORMAL", "ENG", "TANGPING"])
   assert.equal(select.value, "engineering")
   assert.equal(plan.disabled, true, "legacy plan residue must not survive engineering restore")
   assert.equal(plan.classList.contains("active"), false)
@@ -93,7 +93,7 @@ test("Server composer renders three localized modes and sends setMode through th
 })
 
 test("Server mode reader migrates legacy engineering without exposing a second writable flag", () => {
-  assert.deepEqual(WORK_MODES, ["tiny", "normal", "engineering"])
+  assert.deepEqual(WORK_MODES, ["tiny", "normal", "engineering", "tangping"])
   assert.deepEqual(FLAG_KEYS, ["autoApprove", "advisorGuard", "planMode"])
   assert.equal(workModeOf({ mode: "minimal", engineering: true }), "tiny", "旧值 minimal 归一为 tiny（读兼容夹具）")
   assert.equal(workModeOf({ mode: "normal", engineering: true }), "normal")

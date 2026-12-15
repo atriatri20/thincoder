@@ -28,6 +28,8 @@ import { formatHelp } from "/rc/composer/slash.mjs"
 import { clearPending, markPending, QUEUED_MAX_ITEMS } from "/rc/flow/queued-mark.mjs"
 import { fmtK } from "/rc/lib.mjs"
 import { showToast } from "/rc/toast.mjs"
+// 档位值域单源 = render-core `work-mode.mjs`（browser 面唯一可达单源，parity 锁与核）——#263。
+import { WORK_MODES as RENDER_WORK_MODES } from "/rc/work-mode.mjs"
 import { specForDisplay } from "./model-specs-snapshot.mjs"
 
 /** 核件样式档（`<link>` 注入面——桌面 `mount-composer.mjs` 同式；幂等键 = `data-rc-css`）∥ 会话内搜索样式档（核件单源）。 */
@@ -37,9 +39,10 @@ export const SEARCH_CSS = "/rc/search.css"
 export const QUIET_MS = 10000
 /** context 段警示阈（§2.1④——≥80% ⇒ 警示色段）。 */
 export const CONTEXT_WARN_PCT = 80
-/** 会话布尔开关与工作模式值域。旧 engineering 只在读面迁移，不是写面字段。 */
+/** 会话布尔开关与工作模式值域。旧 engineering 只在读面迁移，不是写面字段。
+ *  值域单源 = render-core `work-mode.mjs`（`/rc/` 相对路径取件，同 `lib.mjs` ∥ `toast.mjs` 先例）——本档 re-export 保既有导入面。 */
 export const FLAG_KEYS = Object.freeze(["autoApprove", "advisorGuard", "planMode"])
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
+export const WORK_MODES = RENDER_WORK_MODES
 export const CONTROL_KEYS = Object.freeze([...FLAG_KEYS, "mode"])
 /** 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法，只在读取口归一。 */
 const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })

@@ -164,9 +164,11 @@ export function setSlotPlanMode(cwd, slot, value) {
   return writeFlag(cwd, slot, (d) => { d.planMode = value })
 }
 
-/** 会话级互斥工作模式——槽是会话真值来源；旧 engineering 字段在写入时退役。 */
+/** 会话级互斥工作模式——槽是会话真值来源；旧 engineering 字段在写入时退役。
+ *  值域单源 = 核 `WORK_MODES`（L40 已 import）——不得在端侧或本档另抄档位数组（台账 #263：
+ *  第四档 `tangping` 入值域时此处曾因硬编码数组拒写，槽写静默 false）。 */
 export function setSlotMode(cwd, slot, value) {
-  if (!["tiny", "normal", "engineering"].includes(value)) return false
+  if (!WORK_MODES.includes(value)) return false
   return writeFlag(cwd, slot, (d) => {
     d.mode = value
     if (value === "engineering") d.planMode = false

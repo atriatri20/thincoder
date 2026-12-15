@@ -57,6 +57,9 @@ async function selectWorkMode(ctx, target, command) {
       pushLine(`  → cleared ${clearedExpired} expired design token${clearedExpired === 1 ? "" : "s"}; valid tokens from prior reviews stay usable`, C.dim)
     }
   }
+  if (target === "tangping") {
+    pushLine("  → minimal mode: one-line persona, tools only — docs/rules/memories/graph hints and planning are all off", C.dim)
+  }
 }
 
 export async function handleEngCommand(ctx) {
@@ -67,6 +70,11 @@ export async function handleEngCommand(ctx) {
 export async function handleTinyCommand(ctx) {
   const current = resolveWorkMode(ctx.agent.config?.agent)
   await selectWorkMode(ctx, current === "tiny" ? "normal" : "tiny", "/tiny")
+}
+
+export async function handleTangpingCommand(ctx) {
+  const current = resolveWorkMode(ctx.agent.config?.agent)
+  await selectWorkMode(ctx, current === "tangping" ? "normal" : "tangping", "/tangping")
 }
 
 export async function handleNormalCommand(ctx) {

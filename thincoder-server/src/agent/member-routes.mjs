@@ -34,19 +34,25 @@ import { registerMemberGitCredentialRoutes } from "./member-git-credentials.mjs"
 import { createPullRegistry, pullProjectOf } from "./member-pull.mjs"
 import { SESSION_BUSY_MESSAGE, createMemberRelay } from "./member-relay.mjs"
 import { providerModelRefs } from "./run.mjs"
+// 档位值域单源 = `@thincoder/render-core` 的 `work-mode.mjs`（#263「都 import 单源」裁定的落地）。
+// 为什么不是 `@thincoder/core`：`config-migrate.mjs` 零依赖、内容可静态 import，但 server 包的 `@thincoder/core`
+// 依赖只在打包/镜像期落位（开发树只 link render-core），且服务端全走动态 `import()`（`chat-compact.mjs` ∥
+// `chat-env-tools.mjs` 先例）——`WORK_MODES` 是同步常量，静态核 import 在开发树即炸（实测 ERR_MODULE_NOT_FOUND）。
+// render-core 是 server `src` 已静态依赖的包（`member-relay.mjs` L22 先例），且其 `work-mode.mjs` 与核值域由
+// `test/integration/work-mode-parity.test.mjs` 逐字锁死 ⇒ 等价于 import 核值域，不本地硬编码。
+// 本档 re-export 供 `chat-routes.mjs` ∥ `member-session-patch.mjs`（helpers 传入）消费——两处导入面不变。
+import { WORK_MODES, normalizeWorkMode } from "@thincoder/render-core/work-mode.mjs"
+export { WORK_MODES }
 
 /** 成员面工作区动作集（§3.7——本人资源自管四件；轮换/快照恢复 = 管理面）。 */
 export const MEMBER_WORKSPACE_ACTIONS = Object.freeze(["start", "stop", "destroy"])
 
-/** 会话设置面字段集（PATCH 一次一件）。旧 engineering 只读迁移，不接受写入。 */
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
-/** 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法，只在读取口归一。 */
-const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })
 /** 会话行 mode 读面：合法 mode 优先（旧值先归一），旧槽仅从 engineering 布尔迁移。 */
 function workModeFromFlags(flags) {
-  const mode = LEGACY_MODE_ALIASES[flags?.mode] ?? flags?.mode
+  const mode = normalizeWorkMode(flags?.mode)
   return WORK_MODES.includes(mode) ? mode : (flags?.engineering === true ? "engineering" : "normal")
 }
+/** 会话设置面字段集（PATCH 一次一件）。旧 engineering 只读迁移，不接受写入。 */
 export const SESSION_SETTING_KEYS = Object.freeze(["model", "reasoning", "title", "autoApprove", "planMode", "mode", "advisorGuard"])
 
 /** 子代理键形（`<role>#<id>`——核 `agent/relay-prefix.mjs` 文法同形；`abort { key }` 形门）。 */

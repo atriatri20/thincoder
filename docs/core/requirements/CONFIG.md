@@ -22,8 +22,8 @@
 | F10 | 团队配置 | team 段只由团队登录与退出流程维护，不进入通用 settings 写面 |
 | F11 | 并发池 | agent.poolLimits 提供 engCoder、other、advisor 的正整数配置和当前默认值 |
 | F12 | 网络后端 | websearch.backend 与 fetch.backend 支持 auto / local，并使用当前消费规则 |
-| F13 | 互斥工作模式 | agent.mode 只接受 tiny / normal / engineering，缺省 normal；不存在独立的极简开关或第二枚可写 engineering 布尔状态 |
-| **F14** | 档位上下文上限 | `agent.contextCaps.{tiny,normal,engineering}` 收正整数 K（缺省 512 / 1024 / 1024）；CLI `/config` 菜单、VSC 设置面板、桌面设置页三面同键同值域；有效窗口 = min(模型窗口, 该档上限）|
+| F13 | 互斥工作模式 | agent.mode 只接受 tiny / normal / engineering / tangping，缺省 normal；不存在独立的极简开关或第二枚可写 engineering 布尔状态。tangping = 躺平档（#263）：提示词只留一句人格申明、只注工具，全部自动注入面关闭、规划步不跑 |
+| **F14** | 档位上下文上限 | `agent.contextCaps.{tiny,normal,engineering,tangping}` 收正整数 K（缺省 512 / 1024 / 1024 / 1024）；CLI `/config` 菜单、VSC 设置面板、桌面设置页三面同键同值域；有效窗口 = min(模型窗口, 该档上限）|
 | **F15** | goal mode 两键 | `agent.goalTurns`（正整数，缺省 200）与 `agent.goalJudgeModel`（非空字符串，缺省 null = 回落 `subagentModel`）都有消费点与设置 UI；CLI `/config` 主菜单两项同键同值域 |
 | **F16** | 规划步模型与思考强度 | `agent.planningNextMoves.model`（非空字符串，缺省 null = 继承会话模型；接受 `provider:model` 复合串或裸模型名）与 `.reasoningEffort`（非空字符串，缺省 null = 继承会话）都有消费点与设置 UI；CLI `/config` 主菜单、VSC 设置面板 agent 卡、桌面设置页 agent 段三面同键同值域，且三面都可回「继承」（清空 = 删键）|
 | **F17** | 图谱被动注入开关 | `agent.injectGraphHints`（布尔，缺省 true，判据 `!== false`）管 turn-loop 被动未读包与 dispatch-run 改码软提示两条被动面；关 = 两路都不注入，显式 `repo_graph` 查询与规划步图谱预热不受影响；CLI `/config` 注入组、VSC 设置面板、桌面设置页三面同键同值域 |
@@ -55,7 +55,7 @@
 
 ## 6. 工作模式配置
 
-agent.mode 是配置里的工作模式默认值，取值范围 tiny / normal / engineering，不由模型大小自动猜测切换。它不作为新会话起点：恢复会话取会话历史（槽 mode），`/new` 取当前会话槽，启动无可恢复会话时 normal。
+agent.mode 是配置里的工作模式默认值，取值范围 tiny / normal / engineering / tangping，不由模型大小自动猜测切换。它不作为新会话起点：恢复会话取会话历史（槽 mode），`/new` 取当前会话槽，启动无可恢复会话时 normal。
 
 旧配置只有 agent.engineering 时，装载器读取该旧键不得出工程模式：键逗留时取 normal。该旧字段不进入通用 settings 写面，不与 agent.mode 同时作为两份权威状态。
 
@@ -63,11 +63,11 @@ agent.mode 是配置里的工作模式默认值，取值范围 tiny / normal / e
 
 运行期旧消费者可读取由 mode 派生的 engineering 布尔事实，但它只服务于内部兼容。界面、settings 和新代码使用 mode。
 
-CLI、VSC 与 Desktop 使用固定三选项。修改全局默认模式不改变既有会话槽中保存的模式；当前会话由命令或会话模式控件切换，并从下一轮生效。
+CLI、VSC 与 Desktop 使用固定四选项。修改全局默认模式不改变既有会话槽中保存的模式；当前会话由命令或会话模式控件切换，并从下一轮生效。
 
 ### 验收
 
-- 三个合法值均可保存和读取，非法值、空值和布尔值明确拒绝。
+- 四个合法值均可保存和读取，非法值、空值和布尔值明确拒绝。
 - 缺省为 normal；启动与配置回退面读到旧 engineering=true/false 配置均为 normal（恢复会话的模式只看会话槽）。
 - 旧值 `minimal` 在配置文件与会话槽里都恢复为 `tiny`；写入面拒绝 `minimal`。
 - settings 列表和界面不把派生 engineering 显示为第二个可写配置项。

@@ -21,7 +21,9 @@
  *    本档被 `config.mjs` import ⇒ 不得反向 import（循环）——故 ② 保持纯函数形态。
  */
 
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
+/** 工作模式唯一值域（四档）。`tangping` = 躺平档（2026-12-15）：提示词只留一句人格申明、只注工具，
+ *  全部自动注入面（文档 ∥ 项目规则 ∥ 记忆 ∥ 图谱被动提示）一律关，规划步不跑——「其他都交给模型自己决定」。 */
+export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping"])
 
 /** 旧值读取别名（CONFIG §5.4）：`minimal` 是 `tiny` 的历史写法。归一只在读取面发生——读一次
  * 比一次，不写盘；写入面仍以 WORK_MODES 为唯一值域，旧字面走既有拒绝语义。 */
