@@ -65,7 +65,7 @@ export const BUDGET_FLOOR_TOKENS = 1
 
 /**
  * 有效窗口（§2.1）：本 run 参与预算算式和一切上下文百分比分母的输入窗口。它 = min(模型窗口, 档位上限)，
- * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal 与 engineering 封 1024K（2026-11-30 用户裁定翻倍），三键都可经 `/config` 改。
+  * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal ∥ engineering ∥ tangping 封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表），四键都可经 `/config` 改。
  * 模型事实仍只由 `providerSpec` 回答，本档不改它；渠道在配置里用 `modelContext` 按模型声明了覆盖时，
  * 解析链把覆盖值排在规格之前，本函数随之取覆盖值——覆盖是渠道事实，不是档位策略。
  * 窗口派生的一切读数（threshold ∥ limit ∥ 尾部两式 ∥ 百分比分母）全从本函数取，端侧不另立算式。
@@ -79,7 +79,7 @@ export function effectiveWindow(provider, settings) {
 }
 
 
-/** 档位上限表（K）归一：三键只认正整数（数字或十进制整数文本），缺键 ∥ 非法值回落到 `DEFAULTS.agent.contextCaps` 的同一个键。
+/** 档位上限表（K）归一：逐档只认正整数（数字或十进制整数文本；档集 = `WORK_MODES` 现值域——加档自动入循环），缺键 ∥ 非法值回落到 `DEFAULTS.agent.contextCaps` 的同一个键。
  *  收整份 config（读 `agent.contextCaps`），与 `bindProviderContextPolicy(provider, config)` 同形。 */
 export function resolveContextCaps(config) {
   const raw = config?.agent?.contextCaps

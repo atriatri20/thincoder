@@ -103,8 +103,9 @@ async function runTurnLoopBody(agent, {
     : []
   agent._deliveredAsyncItems = []
   agent._deliveredAdvisorReviews = []
-  // 三档主会话（tiny/normal/engineering）与全部子代理一律生效，不再按 mode 特判；plan 模式 / 上行问询轮
+  // 三档主会话（tiny/normal/engineering/tangping）与全部子代理一律生效，不再按 mode 特判；plan 模式 / 上行问询轮
   // 分别由 agent.planMode、upstreamTurn 排除（子代理自 2026-12-03 批，台账 #142 起不再由 depth 排除）。
+  // 躺平档（#263）由 `resolvePlanningConfig` 内部返回 null 排除——规划步在躺平档不跑。
   // 曾经传过的 `mode` 实参已随特判拆除而删除（形参从未接收它）。
   const planningCfg = resolvePlanningConfig(agent, {
     autoTurn, upstreamTurn, timerTurn,

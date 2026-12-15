@@ -120,7 +120,7 @@ DEFAULTS.agent.mode = normal。装载器读取合法 agent.mode；该键缺席�
 
 settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
 
-档名在这三档的每个称谓面同写：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
+档名在每一档的每个称谓面同写（#263 起四档；加档即适用——称谓面清单同族全改，不留半档不对称）：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
 
 只改键不改值，用户看见的仍是旧名：键与值是同一件事的两半，改名时两者同轮改。
 

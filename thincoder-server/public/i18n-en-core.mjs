@@ -39,6 +39,7 @@ export const EN_CORE = Object.freeze({
   "slash.desc.plan": "toggle plan mode (design first, then implement)",
   "slash.desc.eng": "toggle engineering ↔ normal work mode",
   "slash.desc.tiny": "toggle tiny ↔ normal work mode",
+  "slash.desc.tangping": "toggle tangping ↔ normal work mode (one-line persona, tools only)",
   "slash.desc.normal": "select normal work mode",
   "slash.desc.new": "start a new chat",
   "slash.desc.help": "this list",

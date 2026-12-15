@@ -167,6 +167,7 @@ export function createSlashCommands(handlers = {}) {
     { name: "/plan", aliases: ["/p"], group: "Agent", descKey: "slash.desc.plan", rejectKey: "toolbar.planDisabled", run: (ctx) => ctx.actions.togglePlan() === true },
     { name: "/eng", group: "Agent", descKey: "slash.desc.eng", run: (ctx) => ctx.actions.toggleEng() === true },
     { name: "/tiny", group: "Agent", descKey: "slash.desc.tiny", run: (ctx) => ctx.actions.setMode(handlers.mode?.() === "tiny" ? "normal" : "tiny") },
+    { name: "/tangping", group: "Agent", descKey: "slash.desc.tangping", run: (ctx) => ctx.actions.setMode(handlers.mode?.() === "tangping" ? "normal" : "tangping") },
     { name: "/normal", group: "Agent", descKey: "slash.desc.normal", run: (ctx) => ctx.actions.setMode("normal") },
     { name: "/new", aliases: ["/n"], group: "Session", descKey: "slash.desc.new", run: () => handlers.newChat?.() === true },
     { name: "/help", aliases: ["/h"], group: "System", descKey: "slash.desc.help", run: () => handlers.help?.() === true },

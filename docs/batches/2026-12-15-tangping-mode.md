@@ -48,6 +48,45 @@
 **收敛判据**：`/tangping` 可切 ∥ tangping 下请求只含单句 system + 工具 schema（无 common/discipline/family/注入）∥ 三端 UI 出现第四档 ∥ parity 测试锁 render-core==核 ∥ server 集成 ∥ lint ∥ `graph golden` ∥ 桌面集成全绿。
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|------|----------|-------|
+| 1 | 🔴 | New | 盒内壳值域仍是三档：`thincoder-server/deploy/sandbox/member-shell/core-run-util.mjs` 的 `WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])`；而 server 侧 `member-session-patch.mjs` 已按四档放行（`mode 须为 ${WORK_MODES.join(" ∥ ")} 之一`）⇒ 成员面 PATCH `mode:"tangping"` 会被盒内 `core-run.mjs` `patchSession` 的 `if (hasMode && !WORK_MODES.includes(args.mode)) throw new ShellError("invalid_request_error", …)` 拒。`core-run-util.mjs` 零核 import，加一个字符串不是物理约束；设计档 CONFIG.md §6 把「离线自足」的例外登记在 `core-run-util.mjs` 名下，未覆盖本条写径 |
+| 2 | 🟡 | New | VSC 面只加控件不加采集：`thincoder-vscode/webview/settings-agent.js` 渲染了 `id="ag-cap-tangping"`，但 `buildAgentPayload` 的 `contextCaps` 只 `put("tiny"…)/("normal"…)/("engineering"…)`，`EDIT_FIELDS` 亦无 `"ag-cap-tangping"` ⇒ 该档上限在 VSC 面板改不动（需求档 CONFIG.md F14「三面同键同值域」） |
+| 3 | 🟡 | New | 两处词键缺面：`thincoder-vscode/locales/en.json` ∥ `zh.json` 无 `settings.contextCaps.tangping`（其余三档走 `settings.contextCapsTiny/Normal/Engineering`），而 `settings-agent.js` 的 tangping 行取的是 `t("settings.contextCaps.tangping")`；`thincoder-desktop/renderer/i18n-views.mjs` 无 `settings.agent.contextCaps.tangping`，而 `renderer/views/settings-agent.mjs` 的 `NAMED_FIELDS` 第四键用的正是该词键（桌面 `t()` 缺键回 `String(key)`） |
+| 4 | 🟡 | New | 设计档 `docs/core/design/CONFIG.md` §5.4 仍写「settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping」的前一句「档名在这三档的每个称谓面同写」——同节内四档/三档并存；`docs/core/design/CONTEXT-COMPACTION.md` §2.1 亦仍写「三键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改」（现为四键） |
+| 5 | 🟡 | New | 注释与代码教旧值域：`thincoder-core/config-defaults.mjs` 的 `agent.mode` 行注仍写 `tiny | normal | engineering`；`thincoder-core/window-policy.mjs` 的 `resolveContextCaps` 头注写「三键只认正整数」（循环已按 `WORK_MODES` 走四键）；`thincoder-core/agent/turn-loop.mjs` 仍写「三档主会话（tiny/normal/engineering）」（`planning-step.mjs` 的 tangping 闸在函数内，注记未跟上） |
+| 6 | 🟡 | New | `thincoder-server/public/views-me-chat-composer.mjs` 的 `createSlashCommands` 只有 `/eng` ∥ `/tiny` ∥ `/normal`，无 `/tangping`；同族 CLI 侧 `thincoder-cli/src/tui/slash-commands.mjs` 已注册。需求档 CONFIG.md §6 只钉三端选项，斜径命令面未见用户原话（原话 = 批档 §1 编制行的「增加第四工作模式 /tangping 躺平模式」，未点名各端命令面），故按形态不一致报 |
+| 7 | 🔵 | New | `thincoder-desktop/renderer/events-flags.mjs` 已 import `WORK_MODES`，但 `modeOfFlags` 仍用档内自抄的 `LEGACY_MODE_ALIASES`；render-core `work-mode.mjs` 已导出同名件，且 `thincoder-render-core/composer/controls.mjs` 走的是「import `LEGACY_MODE_ALIASES`」这一形态 |
+| 8 | 🔵 | New | `test/integration/work-mode-parity.test.mjs` 顶层 `import { WORK_MODES as SERVER_WORK_MODES } from "../../thincoder-server/src/agent/member-routes.mjs"` —— 整份路由档（gateway/sandbox 全族）被拉进一条值域单测，任一传递依赖破损都会把 parity 锁变成模块解析红 |
+| 9 | 🔵 | New | `thincoder-vscode/locales/en.json` ∥ `zh.json` 的 `settings.contextCapsHelp` 仍写「Defaults: tiny 256, normal 512, engineering 512」，与 `DEFAULTS.agent.contextCaps` 的 512/1024/1024 不符（既有漂移，非本批引入，随第四键一并修更省） |
+
+VERDICT: changes-required
+
+计数：🔴 1 · 🟡 5 · 🔵 3
+
+### 轮次 2（主 agent 代记 · 处置响应）
+
+| # | Severity | Status | Evidence |
+|---|------|----------|-------|
+| 1 | 🔴 | Fixed | `core-run-util.mjs` `WORK_MODES` 加 `tangping` + 头注记「有意保留的本地副本 · 加档必须同批改这里」+ 本条事故经过（server 四档放行 ∥ 盒内三档拒写 ⇒ 成员面 PATCH 被拒）。盒内壳保留本地表的裁定不变（离线自足），但**保副本≠免同步**——这条写进注释。锁：parity 新档第四断言。 |
+| 2 | 🟡 | Fixed | `settings-agent.js` 三处补齐：`buildAgentPayload` 的 `put("tangping", "ag-cap-tangping")` ∥ `EDIT_FIELDS` 加 `"ag-cap-tangping": ["contextCaps"]` ∥ 两处「三键」注释改四键。VSC 面第四档上限现在采得到、发得出。 |
+| 3 | 🟡 | Fixed | 四处词键补齐：VSC `en.json` ∥ `zh.json` 各加 `settings.contextCaps.tangping` ∥ 桌面 `i18n-views.mjs` en ∥ zh 各加 `settings.agent.contextCaps.tangping`。缺键回 `String(key)` 的面已封。 |
+| 4 | 🟡 | Fixed | 设计档 `CONFIG.md` §5.4「档名在这三档的每个称谓面同写」→「每一档…同写（加档即适用——不留半档不对称）」∥ `CONTEXT-COMPACTION.md` §2.1「三键都可经 `/config`…改」→「四键」（同轮补 `tangping` 缺省 1024K 与第四档来历）。 |
+| 5 | 🟡 | Fixed | 五处注释旧值域改齐：`config-defaults.mjs` `agent.mode` 行注 ∥ `window-policy.mjs` 两处（头注「三键都可经 /config 改」→「四键」∥ `resolveContextCaps` 头注「三键只认正整数」→「逐档…档集 = WORK_MODES 现值域——加档自动入循环」）∥ `turn-loop.mjs` 规划步注（补「躺平档由 resolvePlanningConfig 内部返回 null 排除」）。 |
+| 6 | 🟡 | Fixed | server `views-me-chat-composer.mjs` 命令表加 `/tangping`（切 tangping ↔ normal，同 `/tiny` 形）∥ server i18n en ∥ zh 各加 `slash.desc.tangping`。三端命令面形态对齐。 |
+| 7 | 🔵 | Fixed | `events-flags.mjs` 的 `LEGACY_MODE_ALIASES` 改从 `/rc/work-mode.mjs` import（与 `controls.mjs` 同形——值域与别名同表同源，加档与改别名不会只动一边）。 |
+| 8 | 🔵 | Fixed | parity 测试重写为四断言两段式：**源码路径断言**（六处 browser 面消费方的 import 字面逐档核 + 反向锁「不得再自抄完整档位数组」）∥ **镜像逐字锁**（与核相等）∥ tangping 双在场 ∥ 盒内壳例外档含第四档。不再拉整份路由栈——任一断言失败都能直接指认根因。 |
+| 9 | 🔵 | Fixed | VSC `contextCapsHelp` 双语的缺省值「tiny 256 / normal 512 / engineering 512」→「512 / 1024 / 1024 / 1024」与 `DEFAULTS.agent.contextCaps` 实值对齐（既有漂移随第四键一并修）。 |
+
+**复跑读数**：parity 4/4 ∥ VSC 53/53 ∥ server 21/21 ∥ 桌面 14/15（唯一红 = 既有债，stash 干净树同红坐实，见 §5 记账第 3 条）。
+
+VERDICT: pass
+
+计数：🔴 0 · 🟡 0 · 🔵 0（9 条全 Fixed）
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
@@ -81,6 +120,12 @@
 **权威档同轮**：设计 `CONFIG.md` §5.4（值域四档）∥ §5.6（四键 + NaN 理由）∥ §6（**推翻旧「五处各自定义」形态**，改记值域单源制与盒内壳例外）∥ 需求 `CONFIG.md` F13 ∥ F14 ∥ §6 四句 ∥ `FEATURES.md` §2（登记 `/tangping`，同族漏登的 `tiny` ∥ `normal` 一并补齐）∥ `CLI` `/config` 面四处（caps 显示行 ×2 ∥ mode picker ∥ caps picker）。
 
 盒内壳 `core-run-util.mjs` **保留本地表**——盒镜像是离线自足件（不依赖宿主 node_modules），属登记在册的例外，已写进设计档 §6。
+
+**评审响应轮（2026-12-15）**：轮次 1 九条全处置（表见 §3）。三处值得留档的修复形态：
+
+1. **盒内壳漏档（🔴#1）**：`core-run-util.mjs` 的本地表加了第四档并写进注释「保副本 ≠ 免同步」——本条是「都 import 单源」裁定的唯一例外面，例外必须登记且必须可检（parity 第四断言锁住）。
+2. **parity 测试解耦（🔵#8）**：从「import 整份路由档」改为「源码路径断言 + 镜像逐字锁」两段式——六处消费方的 import 字面逐档核 + 反向锁禁自抄数组。值域单测不再被无关模块破损污染成解析红。
+3. **VSC 采集断链（🟡#2）**：控件加了、采集没加 = 改不动的假控件——本批自己造的，随轮修齐。
 
 ## §6 验证与收口（父代理）
 
