@@ -237,9 +237,6 @@ export async function prepareRun(agent, input, callbacks, {
   // 裸奔档（台账 #264）：工具表只留 `bash` 一件——用户裁「连工具也只注入一个 bash，其他都不提供」。
   // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
   // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
-  // `depth === 0` 半句是保护面不是开口：派单/会诊/advisor 三家皆工具、同被本闸剔除 ⇒
-  // 裸奔会话无从派生子代理，depth > 0 一支不可达。留它是防「派生可达」那日：consult 子代理
-  // 取父会话 `agent.tools`（本闸只改合成后的局部量、不回写），届时剥成只剩 bash 即废。
   const tools = sortToolsByName(naked && depth === 0 ? allTools.filter((t) => t?.name === "bash") : allTools)
   // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode；`agent._role === "consult"` 取完整档
   // ——consult 与主链共用这处装配，取会话档就等于把 requirements §9.1「独立基底不被极简装配改写」撤掉。
