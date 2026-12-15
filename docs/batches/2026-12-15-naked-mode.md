@@ -82,6 +82,31 @@
 | thincoder-vscode/test/2026-11-13-vsc-work-mode.test.mjs | — |
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
+
+### 轮次 1（主 agent）
+
+### 轮次 1（主 agent 代记）· 面 = 本批 17 档改动 · 台账 #264
+
+| # | 档 | 严重度 | 发现 | 处置 |
+|---|---|---|---|---|
+| 1 | config-defaults.mjs | 🔴 | `mode:` 行注值域句漏 `naked`，同档 `contextCaps` 注已写五键——同档两行自相矛盾 | Fixed：值域句补 `naked`（称谓面句，设计 CONFIG §5.4 明列） |
+| 2 | desktop views/settings-agent.mjs | 🟡 | `modeOptions` 上方注释写「固定四档」而 `WORK_MODES.map` 实渲染五档 | Fixed：改为「值域 = 单源 `WORK_MODES`，加档自动入表」——不写死档数，下次加档不再漂 |
+| 3 | vsc settings-panel-write.mjs | 🟡 | 拒绝文案硬编码 `{ tiny, normal, engineering }`，而同函数下一行按 `WORK_MODES` 现算——同一机制两种写法 | Fixed：文案改 `WORK_MODES.join(" / ")` 现算（既有债，但它正是本批要求写径的报错出口） |
+| 4 | setup.mjs | 🟡 | 工具合成表达式逐字抄两遍（只差过滤谓词），改来源时静默漏改另一支 | Fixed：合成一次 `allTools`，单点喂 `sortToolsByName` |
+| 5 | setup.mjs | 🔵 | naked 工具闸带 `depth === 0`，子代理仍拿全套工具，但该例外未成文 | Fixed：按「显式裁定」处置——需求 F13 naked 分句补 depth 边界（主会话裸奔、派单照旧，与 tangping 同族），代码不改 |
+| 6 | slash-commands.mjs | 🔵 | `/naked` 两行带多余前导空格 | Fixed：对齐；**连带**同表 `/tangping` 两行（#263 遗留同款）一并去空格 |
+
+**评审的形态判定**（原文）：「实现侧 `setup.mjs` 的 `naked` 五闸 ∥ 四端入口 ∥ 需求 F13/F14 的 naked 分句均已核到原文，未发现『要 A 给 B』的形态缺口。」
+
+VERDICT: pass
+
+计数：🔴1（修）∥ 🟡3（修）∥ 🔵2（修）——六条全处置，无遗留、无「留作下批」项。
+
+**处置后定向验证**：lint 4 档 Syntax OK ∥ parity fail 0 ∥ 桌面 renderer fail 0 ∥ VSC 53/53。
+
 ## §4 用户批准（主 agent）
 
 - **用户裁定 ①（2026-12-15）**：「再增加一个/naked模式，不光提示词只有一句，连工具也只注入一个 bash，其他都不提供。」

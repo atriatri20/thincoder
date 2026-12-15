@@ -231,14 +231,13 @@ export async function prepareRun(agent, input, callbacks, {
     // 参数面——缺省 undefined ⇒ 核默认形态逐字零变，CLI ∕ desktop 不传即零变）。
     decorate: toolDecorate,
   })
-  // 两段式：绑定值（基础集）→ 家族段 → caller 注入面（§2.3F 不相交义务在注入方），再按名码点排序保前缀缓存稳定。
-  const tools = sortToolsByName([
-    // 裸奔档（台账 #264）：工具表只留 `bash` 一件——用户裁「连工具也只注入一个 bash，其他都不提供」。
-    // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
-    // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
-    ...(naked && depth === 0 ? [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])].filter((t) => t?.name === "bash") : []),
-    ...(naked && depth === 0 ? [] : [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])]),
-  ])
+  // 三段工具来源（绑定值 ∥ 家族段 ∥ caller 注入面）合成一次；裸奔档的过滤与排序各只一处（评审 #4：
+  // 同段表达式抄两遍 ⇒ 改工具来源时静默漏改另一支）。
+  const allTools = [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])]
+  // 裸奔档（台账 #264）：工具表只留 `bash` 一件——用户裁「连工具也只注入一个 bash，其他都不提供」。
+  // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
+  // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
+  const tools = sortToolsByName(naked && depth === 0 ? allTools.filter((t) => t?.name === "bash") : allTools)
   // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode；`agent._role === "consult"` 取完整档
   // ——consult 与主链共用这处装配，取会话档就等于把 requirements §9.1「独立基底不被极简装配改写」撤掉。
   const toolMode = agent._role === "consult" ? "normal" : (mode === "naked" ? "normal" : mode)

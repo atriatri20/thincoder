@@ -183,7 +183,7 @@ function effortOptions(section, current, target, withNone) {
   return selectOptions(values, current, t("settings.noneMark"))
 }
 
-/** 新会话默认工作模式：固定四档（单源 = render-core `work-mode.mjs`），无自由文本或额外清除态。 */
+ /** 新会话默认工作模式：值域 = 单源 `WORK_MODES`（render-core `work-mode.mjs`，加档自动入表），无自由文本或额外清除态。 */
 function modeOptions(fields) {
   const current = fields.get("agent.mode")?.value
   const selected = WORK_MODES.includes(current) ? current : "normal"

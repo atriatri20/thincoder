@@ -86,7 +86,7 @@ export function saveAgentSettingsFromPanel(payload) {
     if (caps === null || caps === undefined) {
       patch.contextCaps = undefined
     } else if (typeof caps !== "object" || Array.isArray(caps)) {
-      return "agent.contextCaps expects an object { tiny, normal, engineering } of positive integers in K"
+      return `agent.contextCaps expects an object of per-work-mode keys (${WORK_MODES.join(" / ")}) of positive integers in K`
     } else {
       // 键集闭集 = `WORK_MODES`：表外档名整载荷零写（与桌面端 `_checkContextCapsTable` 同判）。
       for (const key of Object.keys(caps)) {
