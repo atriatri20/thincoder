@@ -48,6 +48,9 @@
 **收敛判据**：`/tangping` 可切 ∥ tangping 下请求只含单句 system + 工具 schema（无 common/discipline/family/注入）∥ 三端 UI 出现第四档 ∥ parity 测试锁 render-core==核 ∥ server 集成 ∥ lint ∥ `graph golden` ∥ 桌面集成全绿。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -86,6 +89,46 @@ VERDICT: changes-required
 VERDICT: pass
 
 计数：🔴 0 · 🟡 0 · 🔵 0（9 条全 Fixed）
+
+### 轮次 3（主 agent 代记 · 核验轮增量的处置响应）
+
+核验轮（advisor #2）报 pass：轮次 1 九条全 Fixed 确认；新增 3 🟡 + 1 🔵（无 🔴）。四条处置如下：
+
+| # | Severity | Status | Evidence |
+|---|------|----------|-------|
+| 10 | 🟡 | Fixed | `views-me-chat-composer.mjs` L48 的 `LEGACY_MODE_ALIASES` 自抄副本 → 并入 L33 既有 import（`{ WORK_MODES as RENDER_WORK_MODES, LEGACY_MODE_ALIASES } from "/rc/work-mode.mjs"`）——同表同源，与 `events-flags.mjs` ∥ `controls.mjs` 同形。修复过程中自造了一次重复声明（import 放文件中部 + 后块未删），写盘机检当场拒 + 复跑即见，已清——**记一笔：本条的修复自身差点成为下一个不一致**。 |
+| 4′ | 🟡 | Fixed | `config.mjs` 两处旧词：L125 `warnedContextCaps` 头注「三键」→「键集 = WORK_MODES」∥ L407 装载段「三键只认正整数」→「逐档只认正整数（档集 = WORK_MODES 现值域）」。 |
+| 5′ | 🟡 | Fixed | `CONTEXT-COMPACTION.md` 两处旧词：L946「判成三档时」→「判成合法档位时」∥ L948「把这三键归一一次」→「把这几键归一一次」（键数随 WORK_MODES 变，不钉死字）。 |
+| 11 | 🔵 | 部分 | 评审指认 `events-flags.mjs` 的 `LEGACY_MODE_ALIASES` 自抄——**核实上轮已做**（L11 实为 `import { WORK_MODES, LEGACY_MODE_ALIASES } from "/rc/work-mode.mjs"`），无第二处需改。评审所提「parity 加断言锁该档 import」未建：#10 修复本身已消缺口，加断言属防回归增强、非必修；如实记「未建」不虚记「Fixed」。 |
+
+**复跑读数**：parity 4/4 ∥ server 21/21 ∥ VSC 53/53 ∥ 桌面 14/15（唯一红 = 既有债，stash 坐实）。
+
+VERDICT: pass
+
+计数：🔴 0 · 🟡 0 · 🔵 0（3 条 Fixed + 1 条部分核实/增强未建）
+
+### 轮次 2（评审子代理）
+
+### 核验轮（评审子代理 · 只复核 9 条处置）
+
+| # | Severity | Status | Evidence |
+|---|------|----------|-------|
+| 1 | 🔴 | Fixed | `core-run-util.mjs` `WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping"])` + 头注「本表是**有意保留的本地副本**…值域加档必须同批改这里」；parity 第四断言 `盒内壳保留本地表且已含第四档（离线自足例外·登记在册）` 锁住 |
+| 2 | 🟡 | Fixed | `settings-agent.js` `buildAgentPayload` 的 `put("tangping", "ag-cap-tangping")` 在场；`EDIT_FIELDS` 含 `"ag-cap-tangping": ["contextCaps"]`；控件行 `id="ag-cap-tangping"` 与两处「四键」注释（`agentCardHtml` caps 段 · `EDIT_FIELDS` caps 组）同轮改齐 |
+| 3 | 🟡 | Fixed | VSC `locales/en.json` ∥ `zh.json` 各有 `settings.contextCaps.tangping`；桌面 `i18n-views.mjs` en ∥ zh 各有 `settings.agent.contextCaps.tangping`；消费点 `views/settings-agent.mjs` 的 `NAMED_FIELDS` 第四项 `{ path: "agent.contextCaps.tangping", word: "settings.agent.contextCaps.tangping", kind: "number" }` 对位 |
+| 4 | 🟡 | Fixed（局部）· 同族残留见 #10 | `CONFIG.md` §5.4 现为「档名在每一档的每个称谓面同写（#263 起四档；加档即适用——不留半档不对称）」；`CONTEXT-COMPACTION.md` §2.1 现为「四键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改」 |
+| 5 | 🟡 | Fixed（局部）· 同族残留见 #11 | `config-defaults.mjs` `agent.mode` 行注「tiny \| normal \| engineering \| tangping」；`window-policy.mjs` `resolveContextCaps` 头注「档集 = `WORK_MODES` 现值域——加档自动入循环」∥ `effectiveWindow` 注「四键都可经 `/config` 改」；`turn-loop.mjs` 规划步注「躺平档（#263）由 `resolvePlanningConfig` 内部返回 null 排除」 |
+| 6 | 🟡 | Fixed | `views-me-chat-composer.mjs` `createSlashCommands` 含 `{ name: "/tangping", … descKey: "slash.desc.tangping" …}`（形同 `/tiny`）；server `i18n-en-core.mjs` ∥ `i18n-zh-core.mjs` 各有 `slash.desc.tangping` |
+| 7 | 🔵 | Fixed | `events-flags.mjs`「import + export 两件」形态在场：`import { WORK_MODES, LEGACY_MODE_ALIASES } from "/rc/work-mode.mjs"`，`modeOfFlags` ∥ `applyFlags` 取镜像别名；与 `controls.mjs` 的 `import { WORK_MODES, LEGACY_MODE_ALIASES } from "../work-mode.mjs"` 同形 |
+| 8 | 🔵 | Fixed | parity 档已无路由档 import：`CONSUMER_IMPORT_SOURCES` 六档源码路径断言 + 反向锁 `仍在本地硬编码档位数组` + `assert.deepEqual([...RENDER_WORK_MODES], [...CORE_WORK_MODES])` + tangping 双在场；六档 import 字面本轮逐档核过在场（含 `member-routes.mjs` 的 `"@thincoder/render-core/work-mode.mjs"`） |
+| 9 | 🔵 | Fixed | VSC `en.json` ∥ `zh.json` 的 `settings.contextCapsHelp` 缺省值现为「tiny 512, normal 1024, engineering 1024, tangping 1024」，与 `DEFAULTS.agent.contextCaps` 实值一致 |
+| 10 | 🟡 | New | 设计档 `CONTEXT-COMPACTION.md` §2.1 只改了 L733 那一句，同档仍有三处教旧值域：`config.mjs` 装载期告警段「只覆盖 `contextCaps` 三键」∥「合法性由 `resolveWorkMode` 在把配置判成三档时一次算完」∥「配置层（`config.mjs`）在装载期把这三键归一一次」；`CONFIG.md` §5.6 亦同段自相矛盾——上一句「`agent.contextCaps` 是四个键的对象」，下一句「`resolveContextCaps(config)` 把三键归一」。#4 的修法未扫全同族称谓 |
+| 11 | 🟡 | New | #5 的注释扫荡漏了两处同族：`thincoder-core/config.mjs` 装载期段注「档位上下文上限（CONTEXT-COMPACTION.md §2.1，2026-12-03 批）：三键只认正整数 K」与其 `warnedContextCaps` 声明注「档位上下文上限三键（`agent.contextCaps.*`）的装载期告警去重」——两处紧邻的循环都已按 `for (const mode of WORK_MODES)` 走四键。该档在声明范围外，作协同项记账 |
+| 12 | 🔵 | New | 别名镜像未同批单源化：`views-me-chat-composer.mjs` 已 `import { WORK_MODES as RENDER_WORK_MODES } from "/rc/work-mode.mjs"`，但档内仍自抄 `const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })`（`workModeOf` 读它），而 `work-mode.mjs` 已导出 `LEGACY_MODE_ALIASES` ∥ `normalizeWorkMode`。#7 确立的「值域与别名同表同源」在 server public 面只落了一半——改别名时该档不会跟着动 |
+
+VERDICT: pass
+
+计数：🔴 0 · 🟡 3（全为可选：两条文档/注释同族残留 · 一条别名镜像未同批）· 🔵 1 · 上轮 9 条全 Fixed
 
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）

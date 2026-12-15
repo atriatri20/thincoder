@@ -122,7 +122,7 @@ export { sanitizeSubagentModel, sanitizeSubagentModels, normalizeProxy, normaliz
  * 只报不管：清键由调用点做（那一处才知道该键的缺省语义落到哪个值上），本函数不碰配置对象。
  */
 const warnedConfigCounts = new Set()
-/** 档位上下文上限三键（`agent.contextCaps.*`）的装载期告警去重：一个进程内同一个键只响一条。 */
+ /** 档位上下文上限（`agent.contextCaps.*`，键集 = `WORK_MODES`）的装载期告警去重：一个进程内同一个键只响一条。 */
 const warnedContextCaps = new Set()
 /** 显式压缩线越上限（`agent.compactThreshold > policyBudget().limit`）的装载期告警去重：
  *  去重键 = `取值:上限`——换了档位或换了模型，新的组合该单独响一条。 */
@@ -404,7 +404,7 @@ export function loadConfig(cwd) {
   merged.agent.compactThresholdAuto = thresholdResolved.auto
   if (rawThreshold != null && rawThreshold !== "" && thresholdValue === null) warnConfigCountOnce("compactThreshold", rawThreshold)
 
-  // 档位上下文上限（CONTEXT-COMPACTION.md §2.1，2026-11-28 用户裁决）：三键只认正整数 K。
+   // 档位上下文上限（CONTEXT-COMPACTION.md §2.1，2026-11-28 用户裁决）：逐档只认正整数 K（档集 = `WORK_MODES` 现值域——加档自动入循环）。
   // 数字串（"256"）归一为数字——与 `config.modelContext` 的 K 值同口径，是手改文件的容错而不是写面；其余值（0 / 负数 / 小数 / 布尔 / 对象）清出内存镜像、回落 DEFAULTS 的同键，并告警一条点名键与取值。
   // 空串与缺键同义（未配置），不告警。
   const rawCaps = config.agent?.contextCaps

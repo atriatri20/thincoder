@@ -943,9 +943,9 @@ threshold = max(1, floor(COMPACT_TOTAL_RATIO × window) - reserve)
 
 理由：默认值把「忘传」静默成一条不下上限的窗口，压缩线随之上移，人要等到账单才发现；一个能在入口喊出参数名的拒绝，比一条静默放行的默认便宜。
 
-窗口与压缩线的算式收档位（§2.1），但档位取值域不在这些入口另开一道校验：`effectiveWindow` ∥ `policyBudget` ∥ `resolveCompactThreshold` 只问 `settings` 上的那一对来源（`agent.contextCaps` ∥ `config.modelContext`），合法性由 `resolveWorkMode` 在把配置判成三档时一次算完（`WORK_MODES` 闭集）。在入口再加一道 `assertWorkMode` 没有对象可判。
+窗口与压缩线的算式收档位（§2.1），但档位取值域不在这些入口另开一道校验：`effectiveWindow` ∥ `policyBudget` ∥ `resolveCompactThreshold` 只问 `settings` 上的那一对来源（`agent.contextCaps` ∥ `config.modelContext`），合法性由 `resolveWorkMode` 在把配置判成合法档位时一次算完（`WORK_MODES` 闭集）。在入口再加一道 `assertWorkMode` 没有对象可判。
 
-档位的取值域校验不重开：`settings` 上 `mode` ∥ `contextCaps` 缺字段或非法时，`providerWorkMode` 回 `normal`、`contextCapTokens` 回 DEFAULTS 表。配置层（`config.mjs`）在装载期把这三键归一一次，并在值和磁盘不一致时告警一条。
+档位的取值域校验不重开：`settings` 上 `mode` ∥ `contextCaps` 缺字段或非法时，`providerWorkMode` 回 `normal`、`contextCapTokens` 回 DEFAULTS 表。配置层（`config.mjs`）在装载期把这几键归一一次，并在值和磁盘不一致时告警一条。
 
 VSC 面在同一族里：`thincoder-vscode/src/extension/panel-callbacks.mjs` 的 `onUsage` 握有 `panel._agent`，状态行读数走 agent 面（§2.5）。`specs.mjs` 的 `ctxUsageForHistory` ∥ `ctxPercentForHistory` 保留作无 agent 面的转口；切换后是否还有调用方，以仓库里的实际调用点为准，为零即记为导出面残留。
 
