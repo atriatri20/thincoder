@@ -256,6 +256,10 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.88 (2026-12)
+- **Core `^0.12.4`** — two new work modes: `/tangping` (one-line persona, tools only) and `/naked` (one-line prompt, bash-only); glob dialect revision (separator-less patterns match file names at any depth); repo_graph query-signal improvements.
+- `/config` menus cover all five modes; new `agent.injectGraphHints` switch (passive graph hints on/off).
+
 ### 0.12.87 (2026-12)
 - **Core `^0.12.3`** — team-ledger auto bidirectional sync on every end; `repo_graph` now parses 10 languages (incl. SQL, C/C++, Java, Markdown docs); tool parameter names unified (`old_string`/`new_string`, `timeout`).
 - Menu UX pass: `/config` grouped menus, per-key apply-timing labels, wizard back-step, picker Esc hint; MCP AI-failure offers retry / transport / cancel.
