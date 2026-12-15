@@ -3,6 +3,23 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.4] — 2026-12-15
+
+### Added
+
+- **两个新工作模式：tangping（躺平）∥ naked（裸奔）**：五档值域单源（`config-migrate.mjs` 的 `WORK_MODES`）；tangping = 单行人设、仅工具面，naked = 单行提示词、`bash` 为唯一工具——其余决定权交模型；派生闸限 depth===0 的 spawn 家族（#263 ∥ #264）。
+- **`agent.injectGraphHints` 图谱被动注入开关**：未读文档包提醒与改码软提示可关（默认开）；显式 `repo_graph` 与规划步不受影响（#262，三端 UI 同键）。
+- **规划步防跑偏约束**：查探动作须点名证据缺口；interval 步逐轮核对支线。
+
+### Changed
+
+- **glob 方言修订**：无分隔符模式按文件名在任意深度匹配（与 ripgrep/git 惯例一致）；前导斜杠锚定搜索根；非法 extglob 显式报错不静默零匹配（#256）。
+- **repo_graph 查询信号面改进**：context 第 5 级排序补文件名亲和轴；断链存在性判据跨仓化；跨仓消音面按实测重校准（#258 ∥ #259 ∥ #260）。
+
+### Fixed
+
+- **glob 绝对路径判据跨平台收严**（评审响应轮）。
+
 ## [0.12.3] — 2026-12-14
 
 ### Added

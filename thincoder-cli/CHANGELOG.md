@@ -1,3 +1,14 @@
+## [0.12.88] — 2026-12-15
+
+### Added
+
+- **`/tangping` ∥ `/naked` 斜杠命令**：直达两个新工作模式（躺平 = 单行人设仅工具；裸奔 = 单行提示词仅 bash），与 `/eng` ∥ `/tiny` ∥ `/normal` 同族切换。
+- **`/config` 面补全五档**：模式选择菜单、`agent.contextCaps` 与模式档补 tangping ∥ naked 两键；新增 `agent.injectGraphHints` 开关项。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.4`（随核本次发行——核含新工作模式、glob 方言修订、图谱信号面改进等）。
+
 ## [0.12.87] — 2026-12-14
 
 ### Added

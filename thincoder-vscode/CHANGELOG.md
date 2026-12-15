@@ -2,6 +2,19 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.4] — 2026-12-15
+
+### Added
+
+- **两个新工作模式上 UI**：工具栏模式钮（TANGPING ∥ NAKED）、设置面板默认模式与上下文上限五键（中英双语文案）。
+- **`injectGraphHints` 设置项**：图谱提示注入开关（未读文档提醒与改码软提示）。
+
+### Changed
+
+- **模式值域改走 render-core 单源**：webview 模式列表 import `work-mode.mjs` 的 `WORK_MODES`，与核 parity 锁死，不再端侧各抄数组。
+- **随核升 0.12.4**：内嵌核带新工作模式、glob 方言修订、图谱信号面改进。
+- **依赖核声明收正**：`^0.12.4`（随核本次发行）。
+
 ## [0.12.3] — 2026-12-14
 
 ### Added
