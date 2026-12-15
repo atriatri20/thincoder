@@ -386,9 +386,9 @@ A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，九格�
 摘要正文写进 `_compactCheckpoint`（`{ compactionSummary, turnsCovered }`）。`applyCompression` 因此只做这几件事：
 
 - 切外层元素（含 `turn` 那一轮的内层头段）；
-- 写压缩摘要格（`setInject(agent, "compaction-summary", compactionSummary)`）；
+- 写压缩摘要格（`setInject(agent, "compaction-summary", summaryText)`，其中 `summaryText = compactionSummary + taskSnapshotBlock(agent)`——§6.1「压缩摘要的文本」）；
 - 写检查点；
-- 调 `reinjectAfterCompaction(agent, workState)` 回注（§6.1 的三段各写自己那一格）；
+- 调 `reinjectAfterCompaction(agent, workState)` 回注（§6.1 的两段各写自己那一格）；
 - 按 §3.1 重定实测基线（`rebaseMeasured`）。
 
 回注是调用而不是内联：回注三段各有自己的格与生成方，收在那一处函数里，`applyCompression` 只管按序调它一次。`workState` 的契约检查在函数体开头（`assertWorkState`，§6.1「契约」）。

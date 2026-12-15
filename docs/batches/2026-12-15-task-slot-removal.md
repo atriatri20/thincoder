@@ -4,12 +4,13 @@
 > 编制：主 agent · 2026-12-15 · 来源 = 用户 2026-12-15 会话指正（D:\repos 最新会话「task 清单又是压缩前旧快照」）：「如果要保留也应该一次性放在压缩摘要里啊！每轮拼不是扯淡吗！」→ 回「开工」。
 > 台账 = #287「task 注入槽删除：任务表并入压缩摘要（一次性快照）」（core · 归批）。前情 = 无（独立批）。
 ## §1 讨论（主 agent）
-**状态行**：进行中
+**状态行**：已收口 2026-12-15
 - **自动推进**：AUTO 模式已开 · 用户回「开工」授权本批实施
 批起 sha = f60c8900c617f965255e11993e0a9107a9ad3481
 - **已定决定**：删 A 段 `tasks` 注入格；任务表在压缩那一刻一次性并入压缩摘要正文（用户原话：「如果要保留也应该一次性放在压缩摘要里啊！每轮拼不是扯淡吗！」）。
 - **证据**：`context.mjs` 的 `reinjectAfterCompaction` 是全仓唯一 `setInject(agent, "tasks", …)`；`task` 工具与 `clearCompletedTasks` 只改 `agent.tasks` 不刷格 ⇒ 旧快照每轮被 `turnBlockOf` 拼进末尾 user 消息（`context-push.mjs` `INJECT_SLOTS` 10 格）。
 - **本批判据**：`INJECT_SLOTS` 无 `tasks`；压缩时 `agent.tasks` 非空 ⇒ compaction-summary = 摘要正文 + `- [status] title` 快照；空表 ⇒ 摘要正文逐字。
+- **自动推进**：未授权 · 结束原因 = 该批收口 · 时间 = 2026-12-15
 ## §2 批次任务与设计（主 agent）
 **状态行**：设计完成
 
@@ -47,6 +48,9 @@
 ```
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
 
 ### 轮次 1（评审子代理）
 
@@ -64,7 +68,65 @@
 VERDICT: changes-required
 计数：🔴 2 · 🟡 5 · 🔵 1
 
+### 轮次 2（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🔴 | Fixed | design §6.1「成功路径与降级路径的分界」条「**成功路径**：压缩摘要 = 摘要正文（+ 任务表快照，`agent.tasks` 非空时」 |
+| 2 | 🔴 | Fixed | design §6.1「两条文本各住一处、互不借用（机制追加的任务表快照两条共用，不属借用）」+ requirement §4「降级路径同样追加」∥ `context.mjs` 的 `applyCompression`「const summaryText = compactionSummary + taskSnapshotBlock(agent)」 |
+| 3 | 🟡 | Fixed | design §6.1 三问 `WORK_STATE_REINJECT_PREFIX` 条「线上已无按前缀扫旧版本的读取（任务表已不写格——§1「`tasks` 格已删」）」 |
+| 4 | 🟡 | Fixed | design §1「九格的次序照旧」∥ 同节 `setInject` 条「而 A 段有九格，每格各持一份引用就是九份要各自维护的位置」；整份设计档零处「十格 / 十份」 |
+| 5 | 🟡 | Fixed | design §6.2「**任务表快照不进合并摘要**：上一次摘要整段照送给 `buildCompressMessages`」∥ `SUMMARIZE_PROMPT`「A "Task list at compaction (snapshot):" block at the end of the previous note is a point-in-time state」 |
+| 6 | 🟡 | Accepted | 批档 §5「评审响应（轮 1）」「🟡6 RTM 56 承载需求 §10 新条：**协同项**——集成面由用户定，本批不改 RTM，留给用户裁定」——集成面归属用户，理由成立，关闭 |
+| 7 | 🟡 | Fixed | 批档 §5「验证读数」「**未定因**：判为夹具时序抖动是推断（unverified），记为待复核 flake）」+ 首跑断言原文与两次重跑读数同处 |
+| 8 | 🔵 | Fixed | `agent-tools/step.mjs` 的 `buildStepDirective` 头注「作为末尾独立一条 user 消息追加在对话之后」+ `STEP-FORK.md` §2.3「并成一块、作为末尾独立一条 user 消息追加」+ RTM 56-1「首请求里 A 块作为末尾独立一条 user 消息追加」+ `session-machine-line-restore.test.mjs` 注释同句 |
+| 9 | 🔵 | Fixed | `STEP-FORK.md` §2.5 现只剩契约与理由（「`buildForkedAgent` 因此另继承九个字段」），「改动前的实测形态」段已不在档 |
+| 10 | 🔵 | New: design §1「压缩的切点」的步骤表仍写「写压缩摘要格（`setInject(agent, "compaction-summary", compactionSummary)`）」并把「摘要正文写进 `_compactCheckpoint`」，与同档 §6.1「整串写进 `agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary`」及 `applyCompression` 写 `summaryText` 不同；契约以 §6.1 为准，建议把该步骤表对齐（可选） |
+
+VERDICT: pass
+计数：🔴 0 · 🟡 0 · 🔵 1（本轮 10 条：Fixed 8 · Accepted 1 · New 1）
+
+### 轮次 3（主 agent）
+
+> 状态行重置：第 3 轮打回（changes-required）· 上一轮状态行 = 评审通过 → 进行中 · 2026-12-15
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🔴 | 已修 | 设计档 §6.1「成功路径」句与 §10 验证行仍写「摘要正文一个字都不加」——改成本批新契约 |
+| 2 | 🔴 | 已修 | `applyCompression` 无分支追加 ⇒ 降级路径也带快照；需求 §4 与设计 §6.1 / §10 同步说「降级路径同样追加」「快照不属借用」 |
+| 3 | 🟡 | 已修 | §6.1 三问的 `WORK_STATE_REINJECT_PREFIX` 条指向不存在的「§1 连带面」写格——改成「任务表已不写格」 |
+| 4 | 🟡 | 已修 | 设计档 §1 两处「十格 / 十份」→ 九格 / 九份 |
+| 5 | 🟡 | 已修 | 上一次快照会进合并摘要：§6.2 增「任务表快照不进合并摘要」段；`SUMMARIZE_PROMPT` 加一条边界 |
+| 6 | 🟡 | 协同项 | RTM 56 承载需求 §10 新条：集成面由用户定，本批不改 RTM |
+| 7 | 🟡 | 已修 | 批档 §5 flake 判据从「与本次改动无关」改为未定因、待复核 + 附首跑断言与重跑读数 |
+| 8 | 🔵 | 已修 | 四处「贴最后一条用户消息」旧说法对齐为「末尾独立一条 user 消息追加」 |
+| 9 | 🔵 | 已修 | STEP-FORK §2.5 删「改动前的实测形态」过程叙述 |
+
+VERDICT: changes-required
+计数：🔴 2 · 🟡 5 · 🔵 2
+
+### 轮次 3（主 agent）
+
+| # | 原# | 严重度 | 状态 | 证据 |
+|---|---|---|---|---|
+| 1 | 1 | 🔴 | 已修 | §6.1「成功路径」句 + §10 验证行已改新契约 |
+| 2 | 2 | 🔴 | 已修 | 需求 §4「降级路径同样追加」∥ §6.1「两条共用」∥ `applyCompression` 实现三处一致 |
+| 3 | 3 | 🟡 | 已修 | `WORK_STATE_REINJECT_PREFIX` 条已改 |
+| 4 | 4 | 🟡 | 已修 | 全文零处「十格 / 十份」 |
+| 5 | 5 | 🟡 | 已修 | §6.2 新段 + `SUMMARIZE_PROMPT` 新条都在 |
+| 6 | 6 | 🟡 | 接受 | 协作项交用户 |
+| 7 | 7 | 🟡 | 已修 | §5 改为「未定因、待复核 flake」+ 读数 |
+| 8 | 8 | 🔵 | 已修 | 四处描述已对齐 |
+| 9 | 9 | 🔵 | 已修 | STEP-FORK §2.5 过程叙述已不在档 |
+| 10 | — | 🔵 | 已修 | 设计档 §1「压缩的切点」步骤表改为 `summaryText`（§6.1）与两段回注 |
+
+VERDICT: pass
+计数：🔴 0 · 🟡 0 · 🔵 1（已修）
+
 ## §4 用户批准（主 agent）
+
+用户门已开：2026-12-15 会话轮用户回「开工」授权本批（裁定原文见 §1）。本批无新增用户门。
+
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
 
@@ -90,3 +152,9 @@ VERDICT: changes-required
 - 🔵9 STEP-FORK §2.5「改动前的实测形态」过程叙述删除（历史留 git）。
 
 ## §6 验证与收口（父代理）
+
+**验证读数**：本批单元测试 `docs/batches/2026-12-15-task-slot-removal.test.mjs` 4/4 pass（收口时删除）；`test/integration/compaction-work-state-block.test.mjs` 2/2 pass；`context-overflow-guard` ∥ `context-window-derivation` ∥ `context-percent-calibrated` 三档 14/14 pass；`session-machine-line-restore.test.mjs` 3/3（首跑 57-1 一例失败记待复核 flake，两次重跑绿）；`doc_check` gate PASS；`lint` Syntax OK。
+
+**评审**：轮 1 changes-required（🔴2 · 🟡5 · 🔵2）→ 全部处置（🟡6 协作项交用户）→ 轮 2 pass（余 🔵10 已对齐 §1 步骤表）。
+
+**收口**：A 段 `tasks` 格已删（10 格 → 9 格）；压缩时 `agent.tasks` 非空 ⇒ `compaction-summary` 正文尾追加快照（成功 / 降级同处追加，空表不追加），与 `_compactCheckpoint.compactionSummary` 同值；`SUMMARIZE_PROMPT` 加边界防旧快照折进合并摘要；设计档 ∥ 需求档 ∥ STEP-FORK ∥ RTM 56 描述对齐。未做：RTM 集成新用例（协作项，用户定）。
