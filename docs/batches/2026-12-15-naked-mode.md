@@ -107,6 +107,24 @@ VERDICT: pass
 
 **处置后定向验证**：lint 4 档 Syntax OK ∥ parity fail 0 ∥ 桌面 renderer fail 0 ∥ VSC 53/53。
 
+### 轮次 1（主 agent）
+
+### 响应轮 · 六条处置 + `depth === 0` 一判据的核死（主 agent）
+
+评审轮次 1（advisor #5）核验：六条全 **Fixed** ∥ 新增一条 🔵（unverified）——「工具闸 `naked && depth === 0` 未排 consult，评审未沿 spawn 链核死」。本侧把它核死了，结论是**该支不可达**，三处原文：
+
+- `setup.mjs` `prepareRun`：过滤只产出局部量 `allTools` ∥ `tools`，`agent.tools` **从不回写**；
+- `run-start.mjs` `beginRun`：取回 `{ maxTurns, threshold, toolSchemas, toolByName, systemPrompt }` 即返回——无回写面；
+- `agent-tools/consult.mjs` `runConsultChild`：子代理工具 = `excludeSubagentTools(deriveReadonlyTools(agent.tools ?? [], …))` —— 读的是**父会话未过滤**的清单。
+
+⇒ 若派生可达，会诊席确会拿到整套只读面（评审的机制陈述成立）。但 `consult_start` ∥ `subagent` ∥ `advisor` ∥ `escalate` **全是工具**，裸奔档只留 `bash` ⇒ 模型无从派生子代理，`depth > 0` 一支在本档内不可达。
+
+**处置 = 不改判据、写成文**：去掉 `depth === 0` 在本档内零行为差异，却会在「派生可达」那日把 consult 子代理剥成只剩 `bash`（废掉会诊）。守卫注释补上不可达性与留判据的理由 ∥ 需求 F13 naked 分句改为「派单/会诊/advisor 工具同被本闸剔除，故裸奔会话里不产生子代理——`depth === 0` 是派单族的保护面，不是开口」。
+
+**响应轮验证**：lint Syntax OK ∥ parity 4/4 fail 0 ∥ doc_check gate PASS。
+
+VERDICT: pass
+
 ## §4 用户批准（主 agent）
 
 - **用户裁定 ①（2026-12-15）**：「再增加一个/naked模式，不光提示词只有一句，连工具也只注入一个 bash，其他都不提供。」
