@@ -232,6 +232,10 @@ VSC 的 `agent.config` 由 `agent-state.mjs` 的 `applySlotSessionState` 整建�
 
 写入面：CLI `/think`（`on|off|effort <level>|temp <value>`）；VSC 面板推理档经 `agent/setup.mjs` 落 `agent.modelParams`。桌面端无模型语义控件（其源码 `reasoning` ∥ `thinking` 零命中）。
 
+### 5.9 图谱被动注入开关
+
+`agent.injectGraphHints`（布尔，缺省 true，判据 `!== false`——与 `injectDocs` ∥ `injectProjectRules` ∥ `injectMemories` 同形）管两条被动图谱注入面：turn-loop 的「搜索后确定性未读包」（`injectPassiveGraphReadingPack`）∥ dispatch-run 的改码软提示（`computeEditGraphNote`，两条调用路径共用该函数首行判据）。关 = 两路都不注入、也不记被动侧 outcome；显式 `repo_graph` 查询与规划步的图谱预热/催读（归 `planningNextMoves.enabled`）不在本键管辖。三端界面写同一键：CLI `/config` 注入组 ∥ VSC 设置面板 agent 卡 ∥ 桌面设置页 agent 段；`settings` 工具经 DEFAULTS 派生类型表自动收录，零端侧特判。
+
 ## 6. 端侧适配
 
 - CLI：TUI 设置、模型选择和命令。

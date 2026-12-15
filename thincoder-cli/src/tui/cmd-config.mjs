@@ -170,6 +170,7 @@ export async function handleConfigCommand(ctx, args = []) {
       { type: "item", text: `agent.injectProjectRules = ${ac.injectProjectRules !== false ? "on" : "off"}（项目指令注入——AGENTS.md / project_rules.md——默认开）`, action: "agent.injectProjectRules" },
       { type: "item", text: `agent.injectDocs = ${ac.injectDocs !== false ? "on" : "off"}（文档注入——相关文档自动检索——默认开）`, action: "agent.injectDocs" },
       { type: "item", text: `agent.injectMemories = ${ac.injectMemories !== false ? "on" : "off"}（记忆注入——往期相关记忆召回——默认开）`, action: "agent.injectMemories" },
+      { type: "item", text: `agent.injectGraphHints = ${ac.injectGraphHints !== false ? "on" : "off"}（图谱被动注入——未读包提醒与改码软提示——默认开）`, action: "agent.injectGraphHints" },
       { type: "header", text: "── 会诊 ──" },
       { type: "item", text: `agent.consultModels = ${consultCount} model(s)${consultCount ? ` (${(ac.consultModels ?? []).map((m) => m.provider + ":" + m.model).join(", ")})` : ""}`, action: "consult" },
       { type: "item", text: `agent.consultTurns = ${ac.consultTurns ?? 40}`, action: "agent.consultTurns" },
@@ -209,6 +210,7 @@ export async function handleConfigCommand(ctx, args = []) {
       pushLine(`agent.injectProjectRules: ${ac.injectProjectRules !== false ? "on" : "off"}（项目指令注入——AGENTS.md / project_rules.md——默认开）`, C.dim)
       pushLine(`agent.injectDocs: ${ac.injectDocs !== false ? "on" : "off"}（文档注入——相关文档自动检索——默认开）`, C.dim)
       pushLine(`agent.injectMemories: ${ac.injectMemories !== false ? "on" : "off"}（记忆注入——往期相关记忆召回——默认开）`, C.dim)
+      pushLine(`agent.injectGraphHints: ${ac.injectGraphHints !== false ? "on" : "off"}（图谱被动注入——未读包提醒与改码软提示——默认开）`, C.dim)
       pushLine(`agent.consultModels: ${(ac.consultModels ?? []).map((m) => `${m.provider}:${m.model}${m.effort ? ` (${m.effort})` : ""}`).join(", ") || "(none)"}`, C.dim)
       pushLine(`agent.poolLimits: { engCoder: ${cur("engCoder")}, other: ${cur("other")}, advisor: ${cur("advisor")} }（async 分域上限——默认 4/4/4——agent.poolLimits 可配）`, C.dim)
       pushLine(`agent.consultTurns: ${ac.consultTurns ?? 40}`, C.dim)
@@ -422,8 +424,8 @@ export async function handleConfigCommand(ctx, args = []) {
       continue // 回主菜单（Esc 退出）
     }
 
-    if (choice.action === "agent.injectProjectRules" || choice.action === "agent.injectDocs" || choice.action === "agent.injectMemories") {
-      // 注入开关（PROMPT-SYSTEM.md §6.24 §6.27 · 台账 #1420 #1465）：判据 `!== false`（缺省 = 开）——三键共用一支；
+    if (choice.action === "agent.injectProjectRules" || choice.action === "agent.injectDocs" || choice.action === "agent.injectMemories" || choice.action === "agent.injectGraphHints") {
+      // 注入开关（PROMPT-SYSTEM.md §6.24 §6.27 · 台账 #1420 #1465 #262）：判据 `!== false`（缺省 = 开）——四键共用一支；
       // 保存经 saveProxy（写盘 + reloadConfig 即热——下一次提示词组装生效，无「重启」注）。
       const key = choice.action.slice("agent.".length)
       const newVal = ac[key] === false // 现为关 ⇒ 写 true；现为开（含缺省）⇒ 写 false

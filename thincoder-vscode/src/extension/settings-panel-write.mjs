@@ -105,10 +105,11 @@ export function saveAgentSettingsFromPanel(payload) {
   }
   if (payload.verifyGuard !== undefined) patch.verifyGuard = !!payload.verifyGuard
   if (payload.autoThink !== undefined) patch.autoThink = !!payload.autoThink // 显式布尔写（false 亦写——同 verifyGuard 式）
-  // #1420 #1465（PROMPT-SYSTEM.md §6.24 §6.27）：注入开关三键——显式布尔写（false 亦写；默认 true）
+  // #1420 #1465 #262（PROMPT-SYSTEM.md §6.24 §6.27）：注入开关四键——显式布尔写（false 亦写；默认 true）
   if (payload.injectProjectRules !== undefined) patch.injectProjectRules = !!payload.injectProjectRules
   if (payload.injectDocs !== undefined) patch.injectDocs = !!payload.injectDocs
   if (payload.injectMemories !== undefined) patch.injectMemories = !!payload.injectMemories
+  if (payload.injectGraphHints !== undefined) patch.injectGraphHints = !!payload.injectGraphHints
   // 规划步（CONFIG.md §5.7 / AGENT-LOOP.md §7.3）：enabled / intervalTurns / model / reasoningEffort 四键。
   // 空控件 = 不回写（键不落盘 = 缺省生效）。intervalTurns 值域 = 核谓词 `positiveIntValue`，非正整 ⇒ 整载荷零写并点名该键。
   // model（`provider:model` 复合串或裸模型名）/ reasoningEffort：空串 = 不回写（继承会话）。

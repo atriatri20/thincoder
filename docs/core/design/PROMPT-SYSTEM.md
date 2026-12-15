@@ -210,7 +210,7 @@ tiny 下 prepareRun 跳过相关文档、历史记忆和项目目录大纲的自
 
 OS、工作目录与会话起始这一行仍经既有 reminder 通道注入；git 上下文与工作目录树快照当下暂停（§7.1）。
 
-normal 与 engineering 的自动注入保持现状。injectDocs、injectProjectRules、injectMemories 等既有键不在 tiny 中形成第二套互相矛盾的模式状态；tiny 的注入策略由唯一 mode 决定。
+normal 与 engineering 的自动注入保持现状。injectDocs、injectProjectRules、injectMemories、injectGraphHints 等既有键不在 tiny 中形成第二套互相矛盾的模式状态；tiny 的注入策略由唯一 mode 决定。
 
 注入面送进模型可见文本的外部内容按不可信内容包裹：XML 转义后放进 `<untrusted_*>` 标签，标签名说明这一块是什么（项目指令 ∥ 记忆召回 ∥ 文档片段）。注入面自身的顺序与准入规则归 `docs/core/design/AGENT-LOOP.md` §4.2「注入面」。本档只裁定分工：包裹在注入缝完成，槽母版与知识主题正文里不出现包裹标签。**为什么**：需求 §8 要求「模型不可信输入明确包裹」，而内容是在注入缝进入模型可见文本的；标签写进母版，同一份母版每个装配点就各抄一份语法，抄漏一处就有一路内容裸奔。
 

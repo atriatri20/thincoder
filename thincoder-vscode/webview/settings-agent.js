@@ -64,6 +64,7 @@ export function agentCardHtml() {
   html += `<label class="switch" title="${t("settings.injectProjectRulesHelp")}"><input type="checkbox" id="ag-injectprojectrules" ${as.injectProjectRules !== false ? "checked" : ""}> ${t("settings.injectProjectRules")}</label>`
   html += `<label class="switch" title="${t("settings.injectDocsHelp")}"><input type="checkbox" id="ag-injectdocs" ${as.injectDocs !== false ? "checked" : ""}> ${t("settings.injectDocs")}</label>`
   html += `<label class="switch" title="${t("settings.injectMemoriesHelp")}"><input type="checkbox" id="ag-injectmemories" ${as.injectMemories !== false ? "checked" : ""}> ${t("settings.injectMemories")}</label>`
+  html += `<label class="switch" title="${t("settings.injectGraphHintsHelp")}"><input type="checkbox" id="ag-injectgraphhints" ${as.injectGraphHints !== false ? "checked" : ""}> ${t("settings.injectGraphHints")}</label>`
   // 规划步（CONFIG.md §5.7）：总开关 + 节拍两控件。勾选态判据与运行同向：`enabled !== true` 即不跑。
   html += `<label class="switch" title="${t("settings.planningNextMovesHelp")}"><input type="checkbox" id="ag-planning" ${as.planningNextMoves?.enabled === true ? "checked" : ""}> ${t("settings.planningNextMoves")}</label>`
   html += `<div class="key-field"><label title="${t("settings.planningIntervalTurnsHelp")}">${t("settings.planningIntervalTurns")}</label><input id="ag-planning-interval" type="number" min="1" step="1" value="${as.planningNextMoves?.intervalTurns ?? 4}"></div>`
@@ -185,10 +186,11 @@ export function bindAgentControls() {
         consultTimeoutMs: (() => { const m = get("consult-timeout"); return m ? String(Math.round(Number(m) * 60000)) : undefined })(),
         verifyGuard: chk("ag-verifyguard"),
         autoThink: chk("ag-autothink"),
-        // #1420 #1465 注入开关（恒携布尔——默认开）
+        // #1420 #1465 #262 注入开关（恒携布尔——默认开）
         injectProjectRules: chk("ag-injectprojectrules"),
         injectDocs: chk("ag-injectdocs"),
         injectMemories: chk("ag-injectmemories"),
+        injectGraphHints: chk("ag-injectgraphhints"),
         // 规划步（CONFIG.md §5.7）：enabled 显式布尔；intervalTurns 采集原串，空串 = 不回写，值域由写面 `positiveIntValue` 判。
         // model：空槽（`""`）⇒ `null`（**显式删键** = 回继承会话模型）；非空 = `provider:model` 复合串。
         // reasoningEffort：select 未渲染（枚举空）⇒ **不发**该字段（缺席 ≠ 清空——手写键存活，沿 advisor 面的 `advEffortEl` 守卫）；
@@ -226,6 +228,7 @@ export function bindAgentControls() {
     "ag-verifyguard": ["verifyGuard"], "ag-autothink": ["autoThink"], "ag-pool-engcoder": ["poolLimits"],
     "ag-injectprojectrules": ["injectProjectRules"],
     "ag-injectdocs": ["injectDocs"], "ag-injectmemories": ["injectMemories"],
+    "ag-injectgraphhints": ["injectGraphHints"],
     // 规划步四控件（CONFIG.md §5.7）：同类字段组提交 —— 只发 `planningNextMoves` 这一组。
     "ag-planning": ["planningNextMoves"], "ag-planning-interval": ["planningNextMoves"],
     "ag-planning-effort": ["planningNextMoves"],

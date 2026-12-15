@@ -222,6 +222,7 @@ export const VIEWS_DICT = Object.freeze({
     // #1420 #1465 注入开关（PROMPT-SYSTEM.md §6.24 §6.27——值逐字同 VSC `locales/en.json` 同名键）
     "settings.injectProjectRules": "Project instruction injection (AGENTS.md / project_rules.md)",
     "settings.injectDocs": "Document injection (automatic relevant-doc recall)",
+    "settings.injectGraphHints": "Graph hint injection (passive reminders after search and soft hints after edits)",
     "settings.injectMemories": "Memory injection (recall from previous sessions)",
     // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/en.json` 同名键。
     "settings.planningNextMoves": "Planning step (a planning reminder every N turns)",
@@ -437,6 +438,7 @@ export const VIEWS_DICT = Object.freeze({
     // #1420 #1465 注入开关（同上——值逐字同 VSC `locales/zh.json` 同名键）
     "settings.injectProjectRules": "项目指令注入（AGENTS.md / project_rules.md）",
     "settings.injectDocs": "文档注入（相关文档自动检索）",
+    "settings.injectGraphHints": "图谱提示注入（未读文档提醒与改码软提示）",
     "settings.injectMemories": "记忆注入（往期相关记忆召回）",
     // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/zh.json` 同名键。
     "settings.planningNextMoves": "规划步（每 N 轮提醒一次回任务）",

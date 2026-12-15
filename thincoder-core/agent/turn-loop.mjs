@@ -524,7 +524,10 @@ async function runTurnLoopBody(agent, {
 
     // 注意：本条护栏与规划步的生效面**不同**——规划步自 2026-12-03 批（台账 #142）起对子代理生效，
     // 而本条（搜索后确定性未读包，不占模型轮）仍只在 depth === 0 生效，两条不是同一条机制。
+    // 图谱被动注入开关（agent.injectGraphHints · CONFIG.md §5.9 / 台账 #262）：关 = 两条被动面都不注入——
+    // 本路（被动未读包）在此闸掉；改码软提示在 computeEditGraphNote 首行同判据闸掉。显式 repo_graph 查询不读本键。
     const passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode
+      && agent.config?.agent?.injectGraphHints !== false
     if (planningCfg || passiveGraphGuard) {
       recordPlanningTurnOutcome(planningState, {
         results, toolByName, cwd: agent.cwd, sessionFullReadFiles: agent._graphFullReadFiles,

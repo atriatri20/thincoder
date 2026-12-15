@@ -55,6 +55,7 @@ export function loadAgentSettings() {
     injectProjectRules: a?.injectProjectRules ?? d.injectProjectRules, // #1465（§6.27）：① 项目指令注入独立键
     injectDocs: a?.injectDocs ?? d.injectDocs, // #1420：注入开关（默认 true——判据 `!== false`）
     injectMemories: a?.injectMemories ?? d.injectMemories,
+    injectGraphHints: a?.injectGraphHints ?? d.injectGraphHints, // #262：图谱被动注入开关（默认 true——判据 `!== false`）
     mode: resolveWorkMode(a),
     consultTurns: a?.consultTurns ?? d.consultTurns,
     consultTimeoutMs: a?.consultTimeoutMs ?? d.consultTimeoutMs,
@@ -223,6 +224,7 @@ export function agentSettings(session) {
     injectProjectRules: s.injectProjectRules, // #1465：读链补环（loadAgentSettings 已载）
     injectDocs: s.injectDocs, // #1420：读链补环（loadAgentSettings 已载）
     injectMemories: s.injectMemories,
+    injectGraphHints: s.injectGraphHints, // #262：读链补环（loadAgentSettings 已载）
     defaultMode: s.mode,
     mode: resolveSessionWorkMode(slotData, { mode: s.mode }),
     consultTurns: s.consultTurns,

@@ -89,6 +89,10 @@ export const DEFAULTS = {
     injectDocs: true,
     injectProjectRules: true,
     injectMemories: true,
+    // 图谱被动注入开关（2026-12-15 · 台账 #262）：关 = 两条被动图谱注入面都不注入——turn-loop 的
+    // 「搜索后确定性未读包」（injectPassiveGraphReadingPack）∥ dispatch-run 的改码软提示（computeEditGraphNote）。
+    // 判据 `!== false`；显式 repo_graph 查询与规划步的图谱预热/催读不读本键。
+    injectGraphHints: true,
     // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（tiny/normal/engineering 三档主会话与全部子代理均生效；非 planMode、非子代理上行问询轮 upstreamTurn 时生效；2026-12-03 批，台账 #142）；
     // model / reasoningEffort 为空时复用当前会话 provider 与 KV 前缀缓存，可单独配强模型或更高思考力度。
     planningNextMoves: {
