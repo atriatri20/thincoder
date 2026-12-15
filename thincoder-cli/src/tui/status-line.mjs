@@ -61,8 +61,10 @@ export function renderStatus(state, agent, cols, slashCommands) {
   // 五档恒显（2026-12-15 用户裁定），色面保留既有区分：engineering 亮绿，其余 tool 青。
   const mode = resolveWorkMode(agent.config?.agent)
   const modeColor = mode === "engineering" ? C.advisor : C.tool
-  const modeBanner = `${modeColor} ${MODE_LABELS[mode]}${ansi.reset}${ansi.dim}│`
-  const bannerPrefix = (agent.planMode ? " PLAN│ " : "") + (agent.autoApprove ? " AUTO│ " : "") + (agent.config?.advisor?.guard === true ? " ADVISOR│ " : "") + ` ${MODE_LABELS[mode]}│ `
+  // `?? mode` 兜底（评审响应轮）：词面表漏行时渲出档名本身优于 `undefined`——加档自动入表的意图成真。
+  const modeLabel = MODE_LABELS[mode] ?? mode
+  const modeBanner = `${modeColor} ${modeLabel}${ansi.reset}${ansi.dim}│`
+  const bannerPrefix = (agent.planMode ? " PLAN│ " : "") + (agent.autoApprove ? " AUTO│ " : "") + (agent.config?.advisor?.guard === true ? " ADVISOR│ " : "") + ` ${modeLabel}│ `
   // 第 33 批（TUI.md §4 状态栏与活动）：attention 态 = chip 行首 + 整行注意力色对包裹（blocked >
   // awaiting；blocked 内 permission > question——与按键分发优先级同序）；平态零注入。
   const kind = attentionKind(state)

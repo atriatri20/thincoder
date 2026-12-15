@@ -29,6 +29,40 @@
 授权口径：用户 2026-12-15 实机报障 + 裁定「normal 也要显式」——范围 = 五档全显式，无自由发散。
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
+
+### 轮次 1（评审子代理）
+
+代码评审轮（范围 = `thincoder-cli/src/tui/status-line.mjs` 五档恒显横幅 + 需求/设计同轮收正）：
+
+- 需求契合：F21（`docs/cli/requirements/TUI.md` §3「状态行常显当前档位——五档闭集全部显式（含 normal，2026-12-15 用户裁定）」）与用户裁定「normal模式也要显式」已实现——`MODE_LABELS` 五档闭集 + `renderStatus` 横幅恒注入，读核 `resolveWorkMode` 单源（依据 `thincoder-cli/src/tui/status-line.mjs`「const modeBanner = `${modeColor} ${MODE_LABELS[mode]}${ansi.reset}${ansi.dim}│`」）。设计档 `docs/cli/design/TUI.md` §4「工作模式横幅（五档恒显，2026-12-15 用户裁定）」段与实现一致（色面 engineering 亮绿 ∥ 其余 `C.tool`；加档补词面表一行的口径一致）。
+- 单源与回退：`resolveWorkMode`（`thincoder-core/config-migrate.mjs`）「A present but invalid mode falls back to normal」——返回值必在 `WORK_MODES`，`MODE_LABELS[mode]` 不会 undefined；`agent.config?.agent` 为 undefined 时走缺省参数 `{}` → `"normal"`，无 null 风险。
+- 切换可见性：五枚模式命令（`cmd-eng.mjs` `selectWorkMode`）经 `setConfigWorkMode(agent.config, target)` 写同一内存字段，`renderStatus` 每帧读 `resolveWorkMode(agent.config?.agent)` —— 切档下一帧即显，报障场景（切躺平/光屁股无显示）闭环。
+- 宽度账：`bannerPrefix` 恒含模式段，`statusMax = cols - 1 - stringWidth(bannerPrefix) - stringWidth(attentionPad)` 计入占位，chip 路径 `replaceAll(ansi.reset, …)` 对 modeBanner 内 reset 同样生效——无 SGR 泄露。
+- 旧布尔退役：ENG 旧显示判据 `agent.config?.agent?.engineering` 已不在档内（整档 read 核无残面）；与设计档「旧 `engineering` 布尔不再作显示判据」一致。
+
+| # | Severity | Status | Evidence |
+|---|------|----------|-------|
+| 1 | 🔵 | New | `status-line.mjs` `MODE_LABELS`——词面表与核 `WORK_MODES` 无机械绑定（设计档 §4 认可手补一行）；若未来加档忘补表，横幅渲出 `undefined`。建议：`MODE_LABELS[mode] ?? mode` 兜底或加档清单注释（可选，非必修） |
+
+VERDICT: pass
+
+计数：🔴 0 · 🟡 0 · 🔵 1
+
+### 轮次 2（主 agent）
+
+| # | 严重度 | 状态 | 证据 |
+|---|---|---|---|
+| 1 | 🔵 | 已修 | `MODE_LABELS` 漏行风险 → 加 `MODE_LABELS[mode] ?? mode` 兜底（`status-line.mjs` 评审响应轮）——漏行时渲档名本身优于 `undefined`；重跑五档探针全真 ∥ 直导测试 4/4 pass |
+
+评审自报已核绿面：F21 与用户裁定「normal 也要显式」均实现——五档闭集恒显 ∥ `resolveWorkMode` 单源（无效/缺 mode 兜回 normal 不 miss 表项）∥ 色面与宽度账正确 ∥ 设计档 §4 与实现一致 ∥ 旧 ENG 布尔无残面。
+
+VERDICT: pass
+
+计数：🔴 0 ∥ 🟡 0 ∥ 🔵 1（当轮已修）
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
@@ -42,3 +76,5 @@
 - 未验：真机 TTY 目视——交用户实机确认（收敛判据 = 用户看到五档横幅）。
 
 ## §6 验证与收口（父代理）
+
+收口验证读数（全量重跑于评审响应轮后）：① 五档横幅探针全真（tiny/normal/engineering/tangping/naked 各含对应词面，实跑 `renderStatus`）；旧布尔残面显 NORMAL。② 直导集成测试 4/4 pass exit 0（`context-percent-calibrated` ∥ `context-window-derivation`）。③ doc-check gate PASS。④ 评审 VERDICT pass（🔵1 当轮已修）。集成面本轮未跑全量（改动面 = 状态栏渲染单点；仓根全量 = 发布闸职责，不在本批）。未验：真机 TTY 目视——交用户实机确认；升级路径：用户机上 CLI 需 ≥ 0.12.89（本修复随下一发布轮出厂）。
