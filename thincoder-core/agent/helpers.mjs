@@ -9,6 +9,7 @@ import { promisify } from "node:util"
 // 只读变体的描述取值面（§6.29 ①「描述」行：档名 → `DESC` → `loadToolDoc`，档定义期读一次）
 import { DESC } from "../tools/shared.mjs"
 import { setInject } from "../context-push.mjs"
+import { resolveWorkMode } from "../config-migrate.mjs"
 export { offloadToolResult, cleanupOldToolResults, TMP_RETENTION_MS } from "./offload.mjs"
 
 /** Single source for the AUTO-mode reminder (was duplicated in agent.mjs +
@@ -18,6 +19,13 @@ export const AUTO_REMINDER = "[System reminder: AUTO mode is active — all tool
 /** AUTO 行的载体 = A 段的 `mode` 格（§1.1 格位表）：写即覆盖，不再靠扫线按内容相等去重。
  *  AUTO 关掉时写 `null` 清掉那一格——状态格留着一行「AUTO 已开」就是不实的一句话。 */
 export function ensureAutoReminder(agent) {
+  // naked 档（CONFIG §5.4「naked 档的注入面闭集」）：AUTO 审批横幅不进上下文——写空即清格。
+  // 审批行为本身不变（autoApprove 仍由它控制），关的只是这条状态行。
+  // 闸只判 mode 不判 depth：naked 子代理无入口（用户 2026-12-15 裁定），depth>0 不经本函数。
+  if (resolveWorkMode(agent?.config?.agent) === "naked") {
+    setInject(agent, "mode", null)
+    return
+  }
   setInject(agent, "mode", agent.autoApprove ? AUTO_REMINDER : null)
 }
 

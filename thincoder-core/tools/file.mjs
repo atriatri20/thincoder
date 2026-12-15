@@ -23,9 +23,10 @@ import { specForModel } from "../config.mjs";
 // 层标识（机制 = `docs/core/design/DOC-SYSTEM.md` §3.1「层标识」）：`read` 的输出就是一份档，
 // 所以它带层标识；它**不**参与默认排除（点名读是显式请求——`docs/core/design/TOOLS.md` §7.1）。
 import { docLayerName, layerLabel } from "./process-doc-mark.mjs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
-import { join, relative, dirname } from "node:path";
+import { join, relative, dirname, extname } from "node:path";
+import { tmpdir } from "node:os";
 
 const MAX_FILE_READ_BYTES = 10_000_000
 const MAX_IMAGE_BYTES = 15_000_000
@@ -165,14 +166,26 @@ export const readImageTool = {
   parameters: {
     type: "object",
     properties: {
-      path: { type: "string", description: "Path to image file (relative to cwd or absolute). Supports png, jpg, gif, webp. svg files are returned as text source (no vision API accepts svg)." },
+      path: { type: "string", description: "Path to image file (relative to cwd or absolute). Supports png, jpg, gif, webp. svg files are returned as text source (no vision API accepts svg). Omit it when fetching from a remote host via `sshId` + `remotePath`." },
+      sshId: { type: "string", description: "Fetch the image from this ssh session host (form \"ssh#N\" from `ssh` connect) and show it in one step — the file is copied to a scratch local path first (the remote file is never modified), then read as usual. Requires `remotePath`; `path` is not used with it." },
+      remotePath: { type: "string", description: "Path of the image on the `sshId` session's host (e.g. `/flash/shot.png`). Use it together with `sshId`." },
     },
-    required: ["path"],
+    required: [],
   },
   readonly: true,
   multimodal: true, // returns JSON { text, images } — agent loop converts to multimodal user message
   /** Returns JSON: { text, images }, for the agent layer to convert into multimodal user messages */
   async execute(args, ctx) {
+    // 远端取图（台账 #276）：`sshId` + `remotePath` = 先从会话主机拉到暂存点，再走下面同一条读图路径。
+    // 为什么不给 ssh ∥ bash 挂工具级 multimodal 旗：那两道旗是**工具级**的——挂上后该工具**所有**回执
+    // 都跳过 offload（`agent/dispatch-run.mjs` 按 `tool?.multimodal` 判），与图多大无关。`read_image` 本来就是
+    // multimodal 工具（注入链现成），远端形只是多一个取字节的前段 ⇒ 零新旗、零 offload 回归。
+    if (args?.sshId !== undefined && args?.sshId !== null && args?.sshId !== "") {
+      return await fetchRemoteImage(args, ctx)
+    }
+    if (typeof args?.path !== "string" || !args.path.trim()) {
+      throw new Error("read_image: path is required (or `sshId` + `remotePath` to fetch from a remote host)")
+    }
     const abs = resolveInCwd(ctx, args.path)
     const ext = abs.slice(abs.lastIndexOf(".") + 1).toLowerCase()
 
@@ -215,6 +228,51 @@ export const readImageTool = {
     })
     return result
   },
+}
+
+/**
+ * 暂存点名（台账 #276 评审 #1/#4）：**必须带远端文件的扩展名**——回落路径的格式闸按文件名后缀查
+ * `IMAGE_EXTENSIONS`，scp 落盘名 = `basename(localPath)`，名字里没扩展名 ⇒ 每次成功传输后必报
+ * `Unsupported image format`（第 1 轮评审实撞：全绿照断，因为批内单测当时只测了缺参拒与失败上抛）。
+ * 远端没后缀就不造一个——后缀未知时让格式闸如实拒（它报的就是真实情形），不拿 `.png` 冒充。
+ * 唯一性 = pid + 毫秒戳 + 4 字节随机：只读工具可并行（`docs/core/design/TOOLS.md` §2「只读可并行」），
+ * 同进程同毫秒两笔远端取图不能撞同名（`overwrite:false` 下第二笔会报 target exists）。
+ */
+export function scratchPathFor(remotePath) {
+  const ext = extname(String(remotePath ?? ""))
+  const rand = randomBytes(4).toString("hex")
+  return join(tmpdir(), `thincoder-read-image-${process.pid}-${Date.now()}-${rand}${ext}`)
+}
+
+/**
+ * 远端取图（台账 #276 · 用户裁定「看屏幕截图，这他妈能有多大」）：一步把会话主机上的图送进会话。
+ *
+ * 传输件**动态 import**（W8 契约② 同式，`tools/ssh.mjs` 先例）：`agent-tools/ssh-session.mjs` 静态链达
+ * `node:sqlite`——端壳静态闭包须保持零命中，所以这里不能静态引。
+ * 传输件失败时 `transferSsh` **返回**可读句（不 throw，`tools/ssh.mjs` 档头契约）⇒ 这里把 `error` 原样上抛。
+ * 拉下来的文件**不删**（与 `ssh get` 同口径：落点是用户的盘，删它属于 `delete` 的活）；回执首行点明落点，
+ * 要复用 ∥ 要清都在那里。
+ */
+async function fetchRemoteImage(args, ctx) {
+  const id = String(args.sshId)
+  const remotePath = typeof args.remotePath === "string" ? args.remotePath : ""
+  if (!remotePath.trim()) {
+    throw new Error(`read_image: sshId "${id}" requires remotePath (the image path on that session's host) — pass both, or use \`path\` for a local file`)
+  }
+  const scratch = scratchPathFor(remotePath)
+  // 传输件动态 import（同上）：缺它 / 起不动都是可读错，不裸抛。
+  let xfer
+  try {
+    xfer = await import("../agent-tools/ssh-transfer.mjs")
+  } catch (e) {
+    throw new Error(`read_image: the ssh transfer module could not be loaded (${e?.message ?? e}) — remote fetch is unavailable in this shell`)
+  }
+  const res = await xfer.transferSsh(ctx?.agent ?? null, ctx, {
+    action: "get", id, remotePath, localPath: scratch, overwrite: false, protocol: null, timeoutMs: null,
+  })
+  if (res?.error) throw new Error(res.error)
+  // 落到下面的同一条读图路径：格式闸 ∥ 15MB 闸 ∥ 视觉闸 ∥ 编码——一条不重实现。
+  return readImageTool.execute({ path: scratch }, ctx)
 }
 
 // ---------------------------------------------------------------- write

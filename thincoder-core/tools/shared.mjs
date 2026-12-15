@@ -180,7 +180,7 @@ export function expandToolDescription(text, mode) {
   if (mode === undefined) throw new Error(`tool description: mode is required — pass one of ${WORK_MODES.join(" / ")}; no default is applied (a missing mode silently renders another tier's text)`)
   if (!WORK_MODES.includes(mode)) throw new Error(`tool description: mode must be one of ${WORK_MODES.join(" / ")} — got ${JSON.stringify(mode)}`)
   if (typeof text !== "string") return text
-  return expandKnowledgeTopics(text, { tiny: mode === "tiny" })
+  return expandKnowledgeTopics(text, { tiny: mode === "tiny", naked: mode === "naked" })
 }
 
 /** Convert to OpenAI tools parameter format.
@@ -189,9 +189,16 @@ export function expandToolDescription(text, mode) {
  *  调用点与各自传的档见设计 TOOLS §1 的表：主链按会话现读的 mode，其余五面取完整档 `"normal"`。
  *  非字符串 description 恒等过（无锚可替换）。
  *  `descriptionPostProcess`（可选钩子）跑在两者之后：宿主端对某端不存在的动作做行级剔除，剔的必须是
- *  **装配完的那份描述**（设计 TOOLS §1.1）——锚展开在装配期，剔除点放在展开之前就看不到展开面的内容。*/
-export function toOpenAISchema(tool, mode) {
-  const assembled = applyPromptInjections(expandToolDescription(tool.description, mode))
+ *  **装配完的那份描述**（设计 TOOLS §1.1）——锚展开在装配期，剔除点放在展开之前就看不到展开面的内容。
+ *  opts（可选）：`shellIdentityLine` —— 当次实测执行器身份行（`shellVersionLine` 出参），由 `prepareRun`
+ *  对 bash 工具传入（台账 #273，2026-12-15 用户裁定方案 B）：描述里的 {{identity:shell-line}} 锚行
+ *  在**每一次装配**（五档）被该行替换——身份事实随描述走，naked 档「什么也没有」不豁免它；
+ *  不传 = 零变（其余五面不传该 opts）。*/
+export function toOpenAISchema(tool, mode, opts = {}) {
+  let assembled = applyPromptInjections(expandToolDescription(tool.description, mode))
+  if (typeof opts.shellIdentityLine === "string") {
+    assembled = assembled.replace("{{identity:shell-line}}", opts.shellIdentityLine)
+  }
   return {
     type: "function",
     function: {

@@ -58,7 +58,7 @@ export const SCENARIO_SLOT_FILES = {
   // 「其他都交给模型自己决定」：装配只出这一句；注入面（文档 ∥ 项目规则 ∥ 记忆 ∥ 图谱被动 ∥ 规划步）
   // 全关在 `setup.mjs` 的 tangping 支（那里逐开关闸），本表只承载提示词侧。
   tangping: ["persona-tangping.md"],
-  // 裸奔档（台账 #264 · CONFIG.md §6 第五档）：躺平档同构 + 工具表只留 `bash`（闸在 `setup.mjs` 的 naked 支）。
+  // 裸奔档（台账 #264 · CONFIG.md §6 第五档）：躺平档同构 + 工具表白名单三件 bash ∥ read_image ∥ websearch（#271；闸在 `setup.mjs` 的 naked 支）。
   naked: ["persona-naked.md"],
 }
 

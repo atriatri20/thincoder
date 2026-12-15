@@ -43,7 +43,7 @@ export const ZH_CORE = Object.freeze({
   "slash.desc.eng": "切换工程 ↔ 普通工作模式",
   "slash.desc.tiny": "切换极简 ↔ 普通工作模式",
   "slash.desc.tangping": "切换躺平 ↔ 普通工作模式（单句人格申明，只注工具）",
-  "slash.desc.naked": "切换裸奔 ↔ 普通工作模式（单句提示词，只注 bash）",
+  "slash.desc.naked": "切换裸奔 ↔ 普通工作模式（单句提示词，只注 bash/read_image/websearch 三件）",
   "slash.desc.normal": "选择普通工作模式",
   "slash.desc.new": "新建会话",
   "slash.desc.help": "本清单",

@@ -120,6 +120,10 @@ DEFAULTS.agent.mode = normal。装载器读取合法 agent.mode；该键缺席�
 
 settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping、naked。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
 
+naked 档的注入面闭集（2026-12-15 用户裁定「什么也没有」）：会话头块、时间提醒、AUTO 审批横幅三条槽外注入在 naked 主会话一律关闭，闸落在写入方单点（`pushSessionHeadBlock` ∥ `pushTimeReminder` ∥ `ensureAutoReminder`）内按 mode 判：头块写空串、`time` 格清空、`mode` 格清空。第四条（#272，同日裁定）：bash 回执的 code-read hint（`tools/bash.mjs` 的 `codeReadViaBashHint`——指向 `read`/`grep`/`glob`/`repo_graph`）在 naked 不附，闸在 `bashTool.execute` 的 hints 数组、判据 `resolveWorkMode(ctx.agent?.config?.agent) === "naked"`——hint 指向的工具全在白名单外，附了是噪声。工具描述只留常驻面：`toolMode` 原样传 `"naked"`，描述装配的 naked 支把锚行整行删去、展开面不内联。子代理在 naked 档没有入口，depth>0 装配链不受这三条闸影响。
+
+naked 档工具白名单（#271，2026-12-15 用户裁定「read_image 与 websearch 靠 bash 实现不了，开放」）：`thincoder-core/agent/setup.mjs` 的 `NAKED_TOOL_WHITELIST` 收 `bash` ∥ `read_image` ∥ `websearch` 三件，过滤点仍在合成处（`prepareRun` 的 naked 支——`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽不变）；提示词槽 `persona-naked.md` 同步列三件工具名，档名称谓面（`/config` 选项文案 ∥ `/naked` 切档提示）同轮改列三件。加一件工具只改这张表。
+
 档名在每一档的每个称谓面同写（#263 起多档；加档即适用——称谓面清单同族全改，不留半档不对称）：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
 
 只改键不改值，用户看见的仍是旧名：键与值是同一件事的两半，改名时两者同轮改。

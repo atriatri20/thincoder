@@ -47,7 +47,7 @@ export const SLASH_COMMANDS = [
   { name: "/tiny", group: "Agent", desc: "toggle tiny ↔ normal work mode" },
   { name: "/normal", group: "Agent", desc: "select normal work mode" },
   { name: "/tangping", group: "Agent", desc: "toggle tangping ↔ normal work mode (minimal prompt, tools only)" },
-  { name: "/naked", group: "Agent", desc: "toggle naked ↔ normal work mode (one-line prompt, bash only)" },
+  { name: "/naked", group: "Agent", desc: "toggle naked ↔ normal work mode (one-line prompt, three tools: bash/read_image/websearch)" },
   { name: "/advisor", group: "Agent", desc: "advisor settings (model, thinking, review gate)" },
   { name: "/model", group: "Agent", desc: "select model & manage providers" },
   { name: "/submodel", group: "Agent", desc: "subagent model per type (explore/plan/coder/eng-coder/eng-designer)" },

@@ -61,8 +61,8 @@
 | `tasks` ∥ `work-state` | 同档 `reinjectAfterCompaction` 的两段（`context.mjs` 的 `TASK_REINJECT_PREFIX` 支 ∥ `workState` 支） | 任务表回注与工作状态块，各占一格 |
 | `plan` | `agent-tools/plan.mjs` 的 `syncPlanSlot`（由 `plan` 工具、`agent/run-stages.mjs` 回合头与 `context.mjs` 压缩回注共用单源；`clearPlanMode` 清槽） | 规划态稳态策略 `PLAN_MODE_POLICY`（开启在位且幂等不击穿前缀缓存，关闭写 `null` 清格） |
 | `peer` | `agent/setup-reminders.mjs` 的 `pushPeerReminder` | 同目录活跃实例行（无同伴则清空该格） |
-| `time` | `agent/setup-reminders.mjs` 的 `pushTimeReminder`（`agent/setup.mjs` 的 run 起点无条件写入；`agent/run-stages.mjs` 的回合头传 `{ ifMissing: true }` 仅在格空时补齐） | 每 run 起点一次（分钟精度）；同一 run 内多轮工具调用保持冻结不覆写，避免改动位于工具轨迹之前的末尾 user 消息而击穿 KV Prefix Cache |
-| `mode` | `agent/helpers.mjs` 的 `ensureAutoReminder` | AUTO 行（格名指 AUTO 模式，不指工作模式——工作模式在会话头块里）；翻转是事件不是状态，归 B |
+| `time` | `agent/setup-reminders.mjs` 的 `pushTimeReminder`（`agent/setup.mjs` 的 run 起点无条件写入；`agent/run-stages.mjs` 的回合头传 `{ ifMissing: true }` 仅在格空时补齐） | 每 run 起点一次（分钟精度）；同一 run 内多轮工具调用保持冻结不覆写，避免改动位于工具轨迹之前的末尾 user 消息而击穿 KV Prefix Cache。naked 档在写入方内清空该格（什么都不注入） |
+| `mode` | `agent/helpers.mjs` 的 `ensureAutoReminder` | AUTO 行（格名指 AUTO 模式，不指工作模式——工作模式在会话头块里）；翻转是事件不是状态，归 B。naked 档在写入方内清空该格（AUTO 横幅不进上下文） |
 | `turn-domain` | `agent/run-start.mjs` 的域文本注入（取基座的门 = `(autoTurn \|\| upstreamTurn) && !resume`，`setInject` 无条件执行）；回合头由 `agent/turn-domain-text.mjs` 的 `clearTurnDomainIfEmpty` 收口 | 一请求快照；无域文本写空值清掉上一轮；续跑段显式写 `null`——轮首在链起点给过，且判据一按段内 `turn` 判，不写会继承上一段的基座（`AGENT-LOOP-ASYNC-POOL.md` §8.6「起跑期的门」）；域文本与它的投递同寿——三族一律 `turn ≥ 1` 即清，上行族第一个请求另由 drain 投 0 件清（`AGENT-LOOP-ASYNC-POOL.md` §8.6） |
 | `run-overlay` | `agent/run-start.mjs` 的同一写入步（`pushTurnDomainText`），`setInject` 无条件执行；取值 = 端给的 `turnOverlayText`，空串或缺省 ⇒ `null` | run 级快照；端 overlay（端自持文本）的存活期是整个 run，无清格方——只被下一次 run 起点的写入覆盖；续跑段照写端逐段携带的同一串；端不供（用户回合、CLI、桌面）写 `null`（`AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」） |
 | `editor` | `agent/setup-reminders.mjs` 的 `pushInjections`（端壳采集） | 端给的 N 条按序并成这一格的一条（一条消息，条与条之间换行）；本次端壳零条 ⇒ 该格保持原内容、不清空——文件一关就把上下文里的文件信息抹掉是丢信息，不是更新 |
@@ -95,6 +95,8 @@
 **首行是唯一的识别面**：用例按 `[System reminder: session head` 前缀数它，一次请求恰一处。
 
 其余各行按八项次序固定，缺项整行不写、不补占位：`tiny` 档与空摘要的会话没有大纲那两行；执行器版本探测不到时 `· Shell:` 行只写名字（不补占位版本号）。`· Web search:` 一行从不缺——每一种态都写全（下「网页搜索面那一行」）。
+
+**naked 档不写头块**（2026-12-15 用户裁定「什么也没有」）：`pushSessionHeadBlock` 在写入方内现读 mode，naked 档写空串——空串即「这一趟没有头块」，装配时原样返回、不贴，请求面上无会话头块。同一裁定同轮关掉时间提醒（`time` 格清空）与 AUTO 横幅（`mode` 格清空），三条闸都在写入方单点内按 mode 判，调用点零改；子代理在 naked 档没有入口，depth>0 路径不受影响。
 
 `· docRoot:` 是项目状态项的伴随行，由 `docRootLine(agent)` 直接读已由 `refreshManifest` 刷新的 `agent.manifest.docRoot` 产出（零额外 IO，只列 `requirements` / `design` / `standards` / `batches` 里的非空声明；全空或 manifest 不可读时整行省略），让模型开场即见权威层根路径，不必靠记性先调 `manifest`。
 

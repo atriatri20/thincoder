@@ -61,7 +61,7 @@ async function selectWorkMode(ctx, target, command) {
     pushLine("  → minimal mode: one-line persona, tools only — docs/rules/memories/graph hints and planning are all off", C.dim)
   }
   if (target === "naked") {
-    pushLine("  → naked mode: one-line persona, `bash` is the only tool — everything else off (docs/rules/memories/graph hints/planning)", C.dim)
+    pushLine("  → naked mode: one-line persona, three tools (bash, read_image, websearch) — everything else off (docs/rules/memories/graph hints/planning)", C.dim)
   }
 }
 

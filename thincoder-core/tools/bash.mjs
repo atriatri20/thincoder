@@ -11,6 +11,8 @@ import { spawn } from "node:child_process";
 // 树杀单源（台账 #208② · TOOLS.md §6.14 落位表行 2）：本地副本删除——改用 `./process-tree.mjs`
 // （行为逐字同：win32 `taskkill /T /F` · POSIX 组杀 + 直杀兜底）。
 import { killProcessTree } from "./process-tree.mjs";
+// naked 档回执闸（台账 #272）：读档判据与 setup.mjs 同源（config.agent.mode → resolveWorkMode）。
+import { resolveWorkMode } from "../config-migrate.mjs";
 // 过程档标记（TOOLS.md §6.28）：输出里行首路径 token 真解析到盘上的过程档行 ⇒ 行首前缀 + 末尾汇总行。
 import { markProcessDocLines } from "./process-doc-mark.mjs";
 import { resolveShellIdentity } from "../shell-identity.mjs";
@@ -330,7 +332,10 @@ export const bashTool = {
     const identity = resolveShellIdentity(ctx.agent?.config?.shell ?? null)
     const hints = [
       identity.kind === "cmd" ? posixSyntaxHint(args.command, identity.name) : "",
-      args.async === true ? "" : codeReadViaBashHint(args.command),
+      // naked 档不注入（台账 #272，2026-12-15 用户裁定）：这条 hint 指向 read/grep/glob/repo_graph，
+      // 而 naked 的工具表白名单只有 bash ∥ read_image ∥ websearch——指着一个不存在的工具说「改用它」是噪声。
+      // 后台径原就不附（async 分支先行返回），两判据合并在这里。
+      args.async === true || resolveWorkMode(ctx.agent?.config?.agent ?? null) === "naked" ? "" : codeReadViaBashHint(args.command),
     ].filter(Boolean)
     const hint = hints.join("\n")
     if (args.async === true) {

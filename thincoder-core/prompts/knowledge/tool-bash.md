@@ -34,7 +34,7 @@ aliases: 命令行, 终端, 执行命令, shell
   用 `filter` 收窄，而不是手写管道。
   把大输出重定向到文件抢救，是本表末尾「绝不」规则的两个例外之一：那些字节来自命令，不是来自你。
 - 查 `[stderr]` 里的错误信息、警告与诊断输出 —— 它与 `[stdout]` 分开，让你能快速定位问题。
-- Shell 身份：bash 工具用的 shell **不**固定 —— 它取决于配置与环境。当前执行器声明在会话头的 `Shell:` 项里，连同它报告的版本；按**那个** shell 写命令，命令失败时读它的错误输出以确认实际的 shell。
+- Shell 身份：bash 工具用的 shell **不**固定 —— 它取决于配置与环境。当前执行器声明在本工具描述顶部（`Actual executor:` 那一行，随每次装配按当次实测值填入）；按**那个** shell 写命令，命令失败时读它的错误输出以确认实际的 shell。
 - 绝不用 bash 读、复制或传输机密文件（.env、密钥、token）
 - 没有用户明确确认，**不要**运行破坏性命令（rm -rf、force-push、drop table）
 - 跑过会改动文件的命令（git checkout、npm install 等）之后，`code_search` 语义索引可能滞后 —— `repo_graph` 会按文件 `mtime` 自动增量同步。

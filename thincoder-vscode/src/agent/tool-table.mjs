@@ -13,7 +13,7 @@
  * `ledger.mjs` / 端 `panel-mcp.mjs` 四类面仍走**动态** import()（见各段内注）。
  */
 import { loadConsultPool } from "../extension/presets.mjs"
-import { readImageTool } from "../tools.mjs"
+import { readImageTool, screenCaptureTool, desktopControlTool } from "../tools.mjs"
 import { wireMemoryFace } from "../memory-tool.mjs"
 import { specForModel } from "../specs.mjs"
 // 子代面排除集（核单源——TOOLS.md §6.16；核 `agent/helpers.mjs` 静态安全——W8 扫描实测）
@@ -202,8 +202,9 @@ export async function buildToolTable({ depth, role, engineering, provider, mcpSe
   ].filter((t) => depth === 0 || !SUBAGENT_TOOL_EXCLUSIONS.has(t.name))
   // L1 契约（VSC-TOOL-TABLE-DUP §2.1A）：`agent.tools` 绑定值 = **基础集**（不含家族段——
   // 核 `assembleFamilyTools` 追加族与端侧 meta 族实测重叠 11 名 ⇒ 入绑定值必致子代装配重名）。
-  // 多模态项抽 `mm` 局部（§2.1A 认可消重形态——行为等价）。
-  const mm = specForModel(provider.model).multimodal ? [readImageTool] : []
+  // 多模态项抽 `mm` 局部（§2.1A 认可消重形态——行为等价）；`screen_capture` 同门装配（台账 #277）；
+  // `desktop_control` 同门（台账 #278——坐标读自 screen_capture 的图，看不到图就无从定位）。
+  const mm = specForModel(provider.model).multimodal ? [readImageTool, screenCaptureTool, desktopControlTool] : []
   const baseSet = [
     ...baseTools,
     ...mm,

@@ -14,6 +14,8 @@ import * as vscode from "vscode"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { readTool, writeTool, editTool, hashlineEditTool, insertAfterTool, readImageTool } from "@thincoder/core/tools/file.mjs"
+import { screenCaptureTool } from "@thincoder/core/tools/screen-capture.mjs"
+import { desktopControlTool } from "@thincoder/core/tools/desktop-control.mjs"
 import { globTool, grepTool, lsTool } from "@thincoder/core/tools/search.mjs"
 import { applyPatchTool, deleteTool } from "@thincoder/core/tools/patch.mjs"
 import { lintTool } from "@thincoder/core/tools/linter.mjs"
@@ -154,7 +156,7 @@ export { globTool, grepTool }
 export { bashTool }
 export { websearchTool, fetchTool }
 export { insertAfterTool, applyPatchTool, lsTool, deleteTool }
-export { lintTool, lspTool, executeTool, questionTool, sshTool, readImageTool }
+export { lintTool, lspTool, executeTool, questionTool, sshTool, readImageTool, screenCaptureTool, desktopControlTool }
 export { codeSearchTool, docSearchTool }
 export { ideTool, focusTool, fileOpsTool, processTool, getCurrentTimeTool, waitForTool, treeTool }
 export { toOpenAISchema }

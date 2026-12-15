@@ -252,7 +252,7 @@ export async function handleConfigCommand(ctx, args = []) {
         { type: "item", text: "normal — full normal workflow", action: "normal" },
         { type: "item", text: "engineering — design-first engineering workflow", action: "engineering" },
         { type: "item", text: "tangping — one-line persona, tools only; the model decides everything else", action: "tangping" },
-        { type: "item", text: "naked — one-line prompt, `bash` is the only tool; the model decides everything else", action: "naked" },
+        { type: "item", text: "naked — one-line prompt, three tools only (bash, read_image, websearch); the model decides everything else", action: "naked" },
       ])
       if (selected) {
         try {

@@ -12,7 +12,7 @@ DESC 读的是母版原文，不清包含锚；分档展开在 schema 装配处�
 
 装配顺序是先在 schema 装配处展开锚、再跑 `applyPromptInjections`：注入值由端侧提供，顺序倒过来会把注入值当主题锚再展开一次。
 
-mode 是必填参数：缺它或取值不在 tiny / normal / engineering 之内即抛错并点名该参数。不给缺省值——缺省会让一次运行悄悄用上另一档的文本，而错处要到模型按错文本行事时才显形。
+mode 是必填参数：缺它或取值不在档位值域之内即抛错并点名该参数。不给缺省值——缺省会让一次运行悄悄用上另一档的文本，而错处要到模型按错文本行事时才显形。naked 档走独立支（2026-12-15 用户裁定「什么也没有」）：锚行整行删去、展开面不内联，描述只剩常驻面的用途句——naked 工具表白名单三件（`bash` ∥ `read_image` ∥ `websearch`，#271 扩表），描述里不出现任何指向白名单外工具的路由规则。
 
 因此 `tools.map(toOpenAISchema)` 这种直接把函数交给 `map` 的写法不成立：`map` 的第二手参（下标）会被当成 mode，首个元素即因取值非法而抛。
 
@@ -22,7 +22,7 @@ mode 是必填参数：缺它或取值不在 tiny / normal / engineering 之内�
 
 | 调用点 | 表达式 | 传哪一档 | 依据 |
 |---|---|---|---|
-| `thincoder-core/agent/setup.mjs` 的 prepareRun | `tools.map((tool) => toOpenAISchema(tool, toolMode))` | 会话现读 mode（`resolveWorkMode(agent.config?.agent)`）；`agent._role === "consult"` 时取完整档 | 主链按档装配（PROMPT-SYSTEM 设计档 §5） |
+| `thincoder-core/agent/setup.mjs` 的 prepareRun | bash 工具带 `{ shellIdentityLine: shellVersionLine(shellIdentity) }` 第三参（其余工具仍 `toOpenAISchema(tool, toolMode)` 两参） | 会话现读 mode（`resolveWorkMode(agent.config?.agent)`）；`agent._role === "consult"` 时取完整档；bash 描述的身份锚在此替换（#273，BASH-EXECUTOR-FACE §4） | 主链按档装配（PROMPT-SYSTEM 设计档 §5） |
 | `thincoder-core/advisor/loop.mjs` 的 `advisorToolsFor` | `tools.map((tool) => toOpenAISchema(tool, "normal"))` | 完整档 `normal`，不读会话 mode | `requirements/PROMPT-SYSTEM.md` §9.1「完整档工具描述和 consult/advisor 独立基底不被极简装配改写」；与 PROMPT-SYSTEM 设计档 §4 同一口径 |
 | `thincoder-server/src/agent/chat-env-tools.mjs` 的 `createEnvTools` | `ENV_TOOL_NAMES.map((name) => core.toOpenAISchema(toolOf[name], "normal"))` | `normal` | 环境工具面不经极简装配，可见文本与改造前一致 |
 | `bench/check/toolcall.check.mjs` | `builtinTools.map((tool) => toOpenAISchema(tool, "normal"))` ∥ `toOpenAISchema(readImageTool, "normal")` | `normal` | 对照面 = 产品面实面逐字，对照文本 = 改造前全文 = 完整档装配 |
@@ -292,7 +292,51 @@ SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get �
 
 路由表里「一次性命令 → `bash ssh host <command>`」一行同轮收窄：它只对密钥 / agent 主机成立，密码主机按 §6.2 走会话长等待。
 
-## 7. 专门工具
+### 6.6 远端取图挂在 `read_image` 上，不挂在 ssh 上
+
+会话主机上的图（截图、图表产物）可以一步进会话：`read_image` 收 `sshId` + `remotePath` 两参，先经传输面把文件拉到本地暂存点，再按同一条读图路径返回（`thincoder-core/tools/file.mjs` 的 `fetchRemoteImage`）。ssh 工具本身**一字未改**——它的动作面、校验、审批分类与回执形全部原样。
+
+挂在这里而不是给 `ssh` 加一个动作，理由是 `multimodal` 是**工具级**旗：`agent/dispatch-run.mjs` 按 `tool?.multimodal` 决定要不要跳过 `offloadToolResult`，挂上就等于让该工具**所有**回执都不再落盘——与图多大无关。`read_image` 本来就带这道旗（注入链现成），远端形只是多一个取字节的前段，零新旗、零 offload 回归。
+
+三个口径沿用而不新立：传输 = 既有 `transferSsh` 的 `get`（凭据判定 ∥ askpass 链 ∥ 硬超时 ∥ 半截档清理一条不重实现）；拉下的文件**不删**（与 `get` 同口径——落点是用户的盘，删它属于 `delete` 的活）；失败**返回**可读句（`tools/ssh.mjs` 档头契约），`fetchRemoteImage` 把 `res.error` 原样上抛，不包第二层。传输件动态 import（W8 契约②，`tools/ssh.mjs` 先例）——`agent-tools/ssh-session.mjs` 静态链达 `node:sqlite`，端壳静态闭包须保持零命中。
+
+暂存点 = `tmpdir()` 下带 pid 与毫秒戳的唯一名，因此 `overwrite` 恒为 `false` 也永不撞车；格式闸 ∥ 15MB 闸 ∥ 视觉闸 ∥ 编码全在那条既有路径上，远端与本地是同一套判据。
+
+### 6.7 屏捕挂在独立工具 `screen_capture` 上（台账 #277）
+
+把本地屏幕（或 `region` 指定区域）拍成 PNG 一步送进会话：`thincoder-core/tools/screen-capture.mjs` 的 `screenCaptureTool`。与 `read_image` 的分工：读**已存在的图文件**用 read_image，**产生**一张新图用 screen_capture。
+
+为什么是独立工具而不是 read_image 的第三个形：read_image 的形检以「取到一个路径」为轴（本地 path ∥ 远端 sshId+remotePath），屏捕不取任何输入路径——它的第一动作是调平台屏捕 API，再落到同一条编码路径。两种典型用法都是**本地屏捕**（2026-12-15 用户裁定「我要的就是截屏器，比如本地调试 thincoder TUI，或 ssh 远端跑 TUI」）：本地 TUI 直接截；ssh 远端 TUI 的画面画在本地终端里（ssh 只传文本流）——截本地屏幕就截到了远端 TUI，远端无需任何动作、无需 X11。
+
+四个口径沿用而不新立：`multimodal: true` 与回执 `{ text, images }` 与 read_image 同形（注入链同一条）；注册闸同 read_image（`specForModel(model).multimodal` 才挂——核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；非视觉模型显式拒（不毒化会话）；临时 PNG 落 `tmpdir()` 不删（落点是用户的盘）。平台实现：Windows = PowerShell `System.Drawing.CopyFromScreen` ∥ Linux = `import -window root`（区域 `-crop`，需 X11）∥ macOS = `screencapture -x`（区域 `-R`）。naked 白名单**不扩**——三件不变（#271 的裁定面是「靠 bash 实现不了」，扩不扩是用户裁量，本批未动）。
+
+### 6.8 桌面控制挂在独立工具 `desktop_control` 上（台账 #278）
+
+把光标移到屏幕上某个物理像素坐标并执行点击/滚轮，或往焦点窗口打字、发键/组合键、按标题提窗口到前台（#279 键盘面）——操作任意桌面 GUI 元素，无需该元素有 API、CLI 或 DOM。单源 = `thincoder-core/tools/desktop-control.mjs` 的 `desktopControlTool`。与 browser（DOM 级）、bash（命令行）分工：这是够到任意桌面软件的第三只手。
+
+为什么是独立工具：它不读图、不产图，动作是**移动光标 + 发键**——与 read_image（取路径）、screen_capture（产生图）三者职责互斥，没有共用执行体的理由。典型闭环是三段：`screen_capture` 看到界面 → `desktop_control` 动点 → `screen_capture` 回读。
+
+三个口径沿用而不新立：能力门同 read_image / screen_capture（`specForModel(model).multimodal` 才挂——坐标读自屏捕的图，看不到图就无从定位；核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；平台仅 Windows（win32 走 user32 `SetCursorPos` + `mouse_event`，进程声明 `SetProcessDPIAware` 后坐标无 DPI 偏移，与 `screen_capture` 的 `CopyFromScreen` 同一物理像素系——截图上量到的坐标可直接喂进来）；执行走 `execFileSync` argv 数组（PowerShell 脚本经 base64 + `-EncodedCommand`，与 screen_capture 同形；宿主经仓内单源 `ps-host.mjs`）。
+
+**本批有意不做的安全面（用户 2026-12-15 裁定「先有这个，再研究怎么做安全了，别一开始就为了安全损失功能」）**：无审批闸（每个动作直接执行，`readonly: true` 走 dispatch 免审批门）∥ 无坐标预检（不判 (x,y) 是否命中删除/发送/支付类控件）∥ 无撤销。已知副作用外溢面：`readonly: true` 让它经 `helpers.mjs` 的只读角色装配面自动进入子代理（子代理也能动点）——收安全面时改判，本批按裁定不接闸。
+
+**#279 键盘面（2026-12-15 用户裁定「不能操作键盘输入这个还差点意思」）**：同一工具扩四个动作——`type`（输文字）∥ `key`（单键）∥ `hotkey`（修饰键组合）∥ `focus`（按标题提窗口到前台；失配降级见 #281）；`x`/`y` 从全局必填降为鼠标动作条件必填。通道：`SendInput`——type 走 `KEYEVENTF_UNICODE` scan 通道（CJK 免键盘布局），key/hotkey 走 vk 通道（键名单源 `VK` 表 + `MOD_VK`，未知键显式拒不猜码）；focus 走 `FindWindowW` 精确匹配 + attach-thread 标准形（#281 起失配降级到标题子串匹配、多处命中 AMBIGUOUS 拒，attach-thread 门改为挂前台窗口线程——见下）。实测（探针 v3）：单进程 type "HELLO" → Ctrl+A ∥ Ctrl+C → 剪贴板回读 `HELLO` 精确命中；组合键同链验证。**跨进程焦点漂移是已测得的真实局限**：每次动作起新 PowerShell 进程，focus 与打字若分进程隔了窗口期，字可能打给别处——单进程内 focus+打字稳定（#281 起由焦点链在发键的同一次调用内重附、回执带 `foreground` 前后诊断；跨调用漂移仍是已知局限）。审批形态不变（安全后研沿用 #278 裁定）。评审第 1 轮复验裁决：松开事件旗值改为 `0x0004 -bor 0x0002`（UNICODE ∥ KEYEVENTF_KEYUP）后，单进程探针投出恰好一遍、剪贴板回读无重复——键事件按规范投递；同轮 vk 通道 `Send` 加返回值裁决（`r != 1` 即抛）、成功标记进入 `execute` 消费链（缺席即抛，不再伪装成功回执）。
+
+**#280 verify 回读（2026-12-15 用户裁定 B：「点完顺手看一眼」不合并工具，给操作动作加可选回读）**：`desktop_control` 加可选参数 `verify`（布尔，默认 false）——动作成功执行后复用 `screenCaptureTool.execute` 拍一张全屏图附进回执（`{ text, images }`），一个调用闭环「动作 + 看图」。不挂 verify 时回执仍是纯文本确认行。为什么旗是工具级而回读是动作级：`multimodal: true` 是工具级旗（与 screen_capture 同门），但**混合回执**面有 browser 先例（工具级 multimodal=true、纯文本动作经 `record-results.mjs` 的「可解析 JSON 无 images ⇒ 落普通面」回落）——verify 动作走注入链、非 verify 动作原样入史，两不伤害。回读复用而非重实现：格式闸 ∥ 15MB 闸 ∥ 暂存名随机段 ∥ 视觉闸全在 screen_capture 那条路径上；回读失败**不改判动作成败**（动作已发生），原因附在文字尾部如实上报。副作用顺序纪律：verify 的类型错在任何副作用之前拒（动作已发生再报参数错等于骗人）；`multimodal: true` 使 verify 动作的回执跳过 `offloadToolResult`（与 screen_capture 同判据——图像载体本就不该被文本 offload）。VSC 端零改动（两端都只 import core 的工具对象，参数面单源在 core）。实测（探针）：无 verify 纯文本 ∥ verify:true 携 PNG data-url（≈237KB，15MB 闸内）∥ 类型错先拒。
+
+**#281 引号与焦点修复（2026-12-15 用户报告记事本写小作文三连击后裁定修 P0×2 + P1×1）**：
+
+- **文本经 base64（UTF-16LE）通道进 PowerShell**：文本内容永不参与 PS 解析。原实现用 `csString` 把文本拼进 PS 双引号串——`\"` 在 PS 双引号串里不是转义而是「反斜杠 + 串终止」，含引号文本必 ParserError（写小作文首打即炸的根因）。`text` ∥ `window` 标题 ∥ `focusClass` 三处同走这条通道。
+- **INPUT 数组构建与 SendInput 移进 C# 静态方法 `TypeString`**：发送数校验在 C# 内（#283 起：`sent != expected` 即抛；#281 时为“返回值不等于 `text.Length * 2` 即抛”）。PS 侧 `New-Object List[INPUT]` → `ToArray()` 对 explicit-layout union 结构体封送为 0 事件（对照探针定性：PS 侧 0/98 ∥ C# 内正常）；`Marshal.SizeOf` 走 C# 静态字段（`[DK]::SizeOf` 的参数位被 PS 绑到错误重载）。
+- **focus fallback**：`FindWindowW` 精确标题失配时降级 `EnumWindows` 标题子串匹配（忽略大小写、只看可见窗口；命中多处 `hits.Count > 1` 即 AMBIGUOUS 拒）——未保存标记 `*` 打崩精确匹配的修法（实测 `*HELLO - Notepad`：精确 NOTFOUND → fallback FOCUSED）。
+- **焦点链**（#282 起以 HWND 为身份）：`focus` 成功解析出的窗口 HWND + class 记进模块级 `lastFocus`；后续 `type` ∥ `key` ∥ `hotkey` 在发键的同一次 PowerShell 进程内先重附它（HWND 仍有效 `IsWindow` 就按 HWND → `SetForegroundWindow`，失效再按 class 兑底 `FindWindowW`）再发键（`$refocus` 报 `ok` ∥ `miss` ∥ `denied`）；鼠标点击族（`click` ∥ `double` ∥ `right` ∥ `middle` ∥ `down` ∥ `up` ∥ `drag`）从 `CLICK-OK fg=<hwnd>|<class>` 回执武装新焦点目标（click→type 链）。
+- **焦点诊断**：脚本发键前后各记一次 `GetForegroundWindow`（`foreground=` ∥ `fgAfter=`）——不一致即回执附 `⚠ focus drift` 警示（警示并进 text 后仍继续 verify 回读分支）；键盘动作回执常带 `· fg=0x…`（#282）。`refocus=miss` / `refocus=denied` 另附⚠警示（目标窗口已消失 / 提不到前台）。`Fallback` 多处命中（`hits.Count > 1`）一律 `AMBIGUOUS` 拒，不静默取第一扇。
+- **#282 三项局限修复**（2026-12-15 用户裁定「修！」）：① click 族清空 `lastFocusClass` → 改为从点击回执（`CLICK-OK fg=<hwnd>|<class>`，DC 类 `FgInfo()` 取 `GetForegroundWindow` + `GetClassNameW`）武装 `lastFocus`，click→type 链有目标可重附；② 重附按 class 定位 → 改 HWND 身份（`lastFocus = { hwnd, cls }`，脚本先 `IsWindow(hwnd)` 命中就按 HWND，失效再 class 兑底；`focus` 脚本输出 `FOCUS-OK|<hwnd>|<class>`）；③ `readonly: true` 使 dispatch 并发批跑 → 模块级 promise 链 `serialize()` 把 execute 体按调用序串行（导出面 `desktopControlTool = { ...desktopControlCore, execute: (args, ctx) => serialize(...) }`，不动 dispatch 批规则）。实测（探针）：`CLICK-OK fg=3671046|Notepad` → `type … refocus=ok` ∥ `focus` 回执 `· class=Notepad` ∥ 键盘回执 `· fg=0x380406` ∥ `Promise.all([focus, type])` 串行命中 ∥ 错参拒后下一次调用照常。
+- **#283 type 换行修复**（2026-12-15 用户裁定「修吧」——#282 收口实测：`\n` 全挤在一行、行 1 列 204）：`\n` 走 UNICODE 字符通道只是码点 0x0A，目标控件不把它当换行 → `TypeString` 改为把 `\n` ∥ `\r\n`（折一）发 VK_RETURN（0x0D，scan 0x1C）按下+松开。**实测混编陷阱**：字符事件与 VK Enter 混在同一 SendInput 数组里顺序会乱（`\n\n空` 变成「空」后落一个换行）→ **分段发**：字符蓄满一批先 SendInput，再单独发 Enter 按下+松开。发送数校验改在 C# 内（`sent != expected` 即抛；PS 侧 `$n = $text.Length * 2` 去掉，`sent=` 字段改单值）。实测（真机）：`第一行\n第二行\n\n空行之后——…\n引号："你好，世界"` 剪贴板回读为 `第一行<CR><LF>第二行<CR><LF><CR><LF>空行之后——换行真的换行了。<CR><LF>引号："你好，世界"`。
+
+**#284 连续换行竞态**（2026-12-15 重启后实测：`\n\n` 丢一个换行 ∥ 错落到下一个字后——探针 4 轮 2 错）：无等待时连发 Enter 与后续字符会赛跑 → `TypeString` 每发一个 Enter 后 `Thread.Sleep(10)` settle（C5/C10/B10 各 4/4 通过，无等待 4 轮 2 错）；exec 超时预算随换行数伸缩（`10_000 + nlCount * 15`）——上限 2000 字符纯换行文本按固定 10s 预算会被掉。
+
+**#285 `drag` 动作（2026-12-15 用户裁定「修！」——Win11 画图实测：`down`/`move`/`up` 的 `SetCursorPos` 序列只画出起点一个点、画不出线）**：同一工具扩一个鼠标动作 `drag`——从 `(x, y)` 按下左键、经 `steps` 步插值移动到 `(toX, toY)`、松开。通道：**`SendInput` 的 `MOUSEEVENTF_MOVE|ABSOLUTE|VIRTUALDESK`**（绝对坐标按**虚拟桌面**归一成 0..65535：`SM_XVIRTUALSCREEN`/`SM_YVIRTUALSCREEN` 取原点、`SM_CXVIRTUALSCREEN`/`SM_CYVIRTUALSCREEN` 取宽高——左侧副屏的负坐标落点也准），整段拖拽在**一个 PowerShell 进程**内走完（移到起点 → 左键按下 → steps 步插值 → 松开）；`SetCursorPos` 生成的移动不被 Win11 画图当作拖笔（实测：同位置同流程、`SendInput` 拖笔画出了线）。`steps` 默认 10、钳 2–50，类型错显式拒（`x`/`y`/`toX`/`toY` 非整数同样显式拒）。回执形与点击族同形：`DRAG-OK fg=<hwnd>|<class>`（150ms settle 后取 FgInfo）——`drag` 也在 `MOUSE_FOCUS_CHANGERS` 里，焦点链照旧武装 `lastFocus`。实测（真机·画图）：直接导入新模块 `drag(600,300 → 820,300)` 在白底拖出黑色横线；先前的「没画出来」实为白铅笔在白画布上不可见（调色板当前色是白）——同一流程换黑色即可见。
 
 VERIFY-REDESIGN、CONTEXT-COMPACTION、BATCH-RECORD、LEDGER、DOC-CHECK、REPO-GRAPH、BROWSER-TOOL、GOAL 和各编辑专题文档负责其详细契约，本档不复制。
 
@@ -304,7 +348,7 @@ GOAL 专题（`docs/core/design/GOAL.md`）定 goal mode 的状态机、独立�
 
 `grep` · `glob` · `ls` · `tree` · `repo_graph(action="outline")` 五个检索与浏览入口带 `includeProcessDocs`；`doc_search` 与 `read` 不带。规则与语义（判据、取回、两处不排除）住 `docs/core/design/DOC-SYSTEM.md` §3.2，本节只定工具面的形态。
 
-grep 结果只供定位路径和行号。显示文本不是字节原文：特殊字符会显示成 `??`，不得当作 `edit` 的 `old_string`。要改的原文从 `read` 抄。`grep` 支持通过 `paths` 数组（或逗号分隔多目标回退）在单次调用中同时搜索多个指定文件/目录，并支持通过 `limit` 显式收窄命中上限（默认 200、封顶 200）；`tools/bash.mjs` 的 `isBashCodeFragmentCommand` 同步拦截 PowerShell `Select-String`/`sls`、括号包裹的 `(Get-Content ...)` 与枚举仓内源码/文档目录的 `Get-ChildItem`/`gci`/`ls`/`dir`（继续放行 `node_modules`/`.thincoder`/`traces`/`logs`/`tmp` 及测试命令），即时附带 `[hint:]` 并交规划步纠偏。
+grep 结果只供定位路径和行号。显示文本不是字节原文：特殊字符会显示成 `??`，不得当作 `edit` 的 `old_string`。要改的原文从 `read` 抄。`grep` 支持通过 `paths` 数组（或逗号分隔多目标回退）在单次调用中同时搜索多个指定文件/目录，并支持通过 `limit` 显式收窄命中上限（默认 200、封顶 200）；`tools/bash.mjs` 的 `isBashCodeFragmentCommand` 同步拦截 PowerShell `Select-String`/`sls`、括号包裹的 `(Get-Content ...)` 与枚举仓内源码/文档目录的 `Get-ChildItem`/`gci`/`ls`/`dir`（继续放行 `node_modules`/`.thincoder`/`traces`/`logs`/`tmp` 及测试命令），即时附带 `[hint:]` 并交规划步纠偏。**naked 档不附这条 hint**（台账 #272，2026-12-15 用户裁定）：hint 指向的 `read`/`grep`/`glob`/`repo_graph` 都不在 naked 工具白名单（`bash` ∥ `read_image` ∥ `websearch`，#271）内，指着不存在的工具说「改用它」是噪声——闸在 `bashTool.execute` 的 hints 数组，判据 `resolveWorkMode(ctx.agent?.config?.agent) === "naked"`，与提示词注入闸（`agent/setup-reminders.mjs` ∥ `helpers.mjs`）同按会话 mode 判。
 
 - 层标识的位置：`grep` · `glob` · `doc_search` 的档结果行以 `[<层键>]` 起首；`ls` 与 `tree` 的标识跟在条目标名之后（`DOC-SYSTEM.md [design]`），因为这两行的字形与列宽本身是结构。`ls` 与 `tree` 的目录行都不带标识。
 - 层标识**只标文档档**（`.md` 系）：代码档落不到任何 `docRoot` 根下是常态，给它们标 `[unlayered]` 等于把「正常」写成「未归层」——零信息，还容易被读成「这份档有问题」。判点单源 = `process-doc-mark.mjs` 的 `layerLabel`，五个输出面（`grep` / `glob` / `ls` / `tree` / `read`）共用；层判定本身仍走 `docLayerName`。

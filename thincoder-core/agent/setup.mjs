@@ -13,7 +13,7 @@ import {
 } from "./helpers.mjs"
 import { pushSessionHeadBlock, pushPeerReminder, pushInjections, pushTimeReminder, sessionOutlineOf } from "./setup-reminders.mjs"
 // 执行器版本：会话头那一行的版本要等一次探测（硬上限 `SHELL_VERSION_TIMEOUT_MS`），本档是唯一等它的地方。
-import { probeShellVersion, resolveShellIdentity, SHELL_VERSION_TIMEOUT_MS } from "../shell-identity.mjs"
+import { probeShellVersion, resolveShellIdentity, shellVersionLine, SHELL_VERSION_TIMEOUT_MS } from "../shell-identity.mjs"
 import { assembleFamilyTools } from "./family-tools.mjs"
 import { normalizeOrigin } from "../memory/origin.mjs"
 import { searchOrigins } from "../memory/code-search.mjs"
@@ -82,6 +82,13 @@ export function sortToolsByName(tools) {
 }
 
 /**
+ * 裸奔档工具白名单（台账 #271，2026-12-15 用户裁定）：`bash` ∥ `read_image` ∥ `websearch` 三件。
+ * 后两件靠 bash 实现不了（图像输入不经 bash 到得了模型、联网检索不是 shell 命令）——
+ * 白名单在合成处消费（`prepareRun` 的 naked 支），加一件工具只改这一张表。
+ */
+export const NAKED_TOOL_WHITELIST = new Set(["bash", "read_image", "websearch"])
+
+/**
  * Prepare an agent run: inject context, build system prompt, inject tools.
  * Returns all state needed by the main loop, and writes initialization messages into agent.history.
  */
@@ -103,8 +110,8 @@ export async function prepareRun(agent, input, callbacks, {
   // 全部被动注入关闭——文档 ∥ 项目规则 ∥ 记忆三开关在此强制为关（先于用户配置判据），
   // 依赖大纲不构建；规划步与图谱被动提示的闸在各自消费点（planning-step ∥ turn-loop ∥ dispatch-run）。
   const tangping = mode === "tangping"
-  // 裸奔档（台账 #264）：躺平档的全部闸 + 工具表只留 `bash` 一件（见下方工具合成行的 naked 支）——
-  // 「不光提示词只有一句，连工具也只注入一个 bash，其他都不提供」。
+  // 裸奔档（台账 #264）：躺平档的全部闸 + 工具表白名单三件（#271：`bash` ∥ `read_image` ∥ `websearch`，
+  // 见下方工具合成行的 naked 支）——「不光提示词只有一句，工具面也只给白名单那几件，其余都不提供」。
   const naked = mode === "naked"
   // 会话头块里的依赖大纲正文（最贵的一项）：只在 depth 0 构建，新建与续跑各构一次（见下方 depth-0 块）。
   // 声明在这里是因为它在 `if (!resume)` 之外被消费：下面的会话头块写入不判 depth。
@@ -214,7 +221,10 @@ export async function prepareRun(agent, input, callbacks, {
   // 自己的一份块（depth>0 的 `outline` 是空串，块因此没有大纲那两段）。
   // 执行器版本在写块之前等一次：只在进程内第一次跑时起子进程，此后命中缓存零等待；超时也只有 1200 ms，
   // 到时只写名字（探不到不拦 run）。压缩后的头块重建（`context.mjs` 的 `applyCompression`）不等待，读缓存。
-  await probeShellVersion(resolveShellIdentity(agent?.config?.shell ?? null), { timeoutMs: SHELL_VERSION_TIMEOUT_MS })
+  // 消费方有两个（台账 #273）：会话头 `· Shell:` 行 ∥ naked 档下 bash 描述的身份锚行（naked 关了会话头，
+  // 描述是那行真话的唯一落点）——探测非白付，注记点名两个消费方。
+  const shellIdentity = resolveShellIdentity(agent?.config?.shell ?? null)
+  await probeShellVersion(shellIdentity, { timeoutMs: SHELL_VERSION_TIMEOUT_MS })
   pushSessionHeadBlock(agent, { outline })
 
   // task/plan tools are injected with the main loop; subagent/skill/goal/verify only at top level
@@ -234,14 +244,24 @@ export async function prepareRun(agent, input, callbacks, {
   // 三段工具来源（绑定值 ∥ 家族段 ∥ caller 注入面）合成一次；裸奔档的过滤与排序各只一处（评审 #4：
   // 同段表达式抄两遍 ⇒ 改工具来源时静默漏改另一支）。
   const allTools = [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])]
-  // 裸奔档（台账 #264）：工具表只留 `bash` 一件——用户裁「连工具也只注入一个 bash，其他都不提供」。
+  // 裸奔档（台账 #264 起只留 `bash`；#271 扩为三件白名单 `NAKED_TOOL_WHITELIST`）——
+  // 用户裁「连工具也只注入一个 bash」后又裁「read_image 与 websearch 靠 bash 实现不了，开放」。
   // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
   // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
-  const tools = sortToolsByName(naked && depth === 0 ? allTools.filter((t) => t?.name === "bash") : allTools)
-  // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode；`agent._role === "consult"` 取完整档
+  const tools = sortToolsByName(naked && depth === 0 ? allTools.filter((t) => NAKED_TOOL_WHITELIST.has(t?.name)) : allTools)
+  // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode（naked 档走描述装配的 naked 支——
+  // 锚行删去、展开面不内联，描述只剩常驻面用途句，2026-12-15 用户裁定「什么也没有」）；
+  // `agent._role === "consult"` 取完整档
   // ——consult 与主链共用这处装配，取会话档就等于把 requirements §9.1「独立基底不被极简装配改写」撤掉。
-  const toolMode = agent._role === "consult" ? "normal" : (mode === "naked" ? "normal" : mode)
-  const toolSchemas = tools.map((tool) => toOpenAISchema(tool, toolMode))
+  const toolMode = agent._role === "consult" ? "normal" : mode
+  // 执行器身份行（台账 #273，2026-12-15 用户裁定方案 B）：bash 工具的描述携带当次实测身份——
+  // 母版里的 {{identity:shell-line}} 锚行在装配处替换，**五档全传**（naked 也生效：身份是事实陈述，
+  // 不是槽外注入，不违反 #270「什么也没有」裁定）；治「工具名叫 bash、执行器是 PowerShell」的模型误判。
+  // 其余工具不传 opts ⇒ 描述逐字零变（toOpenAISchema 第三参缺省 = 现行行为）。
+  const bashIdentityLine = shellVersionLine(shellIdentity)
+  const toolSchemas = tools.map((tool) =>
+    tool.name === "bash" ? toOpenAISchema(tool, toolMode, { shellIdentityLine: bashIdentityLine }) : toOpenAISchema(tool, toolMode),
+  )
   const toolByName = new Map(tools.map((t) => [t.name, t]))
   agent._onTaskUpdate = callbacks.onTaskUpdate
 

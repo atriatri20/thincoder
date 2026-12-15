@@ -8,7 +8,7 @@
 
 ## 1. 方案与理由
 
-**一句话**：核内一个静态 `browser` 工具——首用自启一份系统 Edge/Chrome（独立 profile：`~/.thincoder/browser/profile`；全机一个共享浏览器：第一个实例拉起、最后一个实例关，§12），经 CDP（Node ≥24 原生 `WebSocket`）驱动；动作面十八（八基线 + 输入域八扩展：press ∥ hover ∥ wheel ∥ mouse ∥ drag ∥ touch ∥ insert ∥ clipboard + 会话态二：cookies ∥ storage）多轮有状态；页面内容按不可信外部数据对待。
+**一句话**：核内一个静态 `browser` 工具——首用自启一份系统 Edge/Chrome（独立 profile：`~/.thincoder/browser/profile`；全机一个共享浏览器：第一个实例拉起、最后一个实例关，§12），经 CDP（Node ≥24 原生 `WebSocket`）驱动；动作面二十六（八基线 + 输入域八扩展：press ∥ hover ∥ wheel ∥ mouse ∥ drag ∥ touch ∥ insert ∥ clipboard + 会话态二：cookies ∥ storage + 单段式截图一：shot——KD-31 + 表单二：select ∥ upload——KD-34 + 导航视口三：back ∥ resize ∥ find——KD-35 + 观测二：console ∥ network——KD-33）多轮有状态；页面内容按不可信外部数据对待。
 
 **为什么走「自启 + CDP 直控」**（对位需求 §4 边界）：
 
@@ -25,12 +25,15 @@ thincoder-core/browser/pool.mjs            共享池：持有者原子领取 ∥
 thincoder-core/browser/snapshot.mjs        页侧表达式面：快照脚本 ∥ 几何 ∥ 点 / 聚焦表达式 ∥ 归一 ∥ 引用表 ∥ 渲染 ∥ 页摘
 
 thincoder-core/browser/session.mjs         会话单例：惰性开启 ∥ 串行队列 ∥ 生命周期 ∥ 页原语 ∥ 安全助手 ∥ 分发表
-thincoder-core/browser/actions.mjs         基线八动作实现（navigate/snapshot/click/type/evaluate/wait/screenshot/close）
+thincoder-core/browser/actions.mjs         基线八动作实现（navigate/snapshot/click/type/evaluate/wait/screenshot/close）+ shot（单段式截图，KD-31）
 thincoder-core/browser/input.mjs           输入引擎（纯函数）：键表 ∥ 修饰 / 移位解析 ∥ 序列构造器（键 ∥ 鼠标 ∥ 滚轮 ∥ 拖拽 ∥ 触屏）
 
 thincoder-core/browser/input-actions.mjs   输入动作实现（press/hover/wheel/mouse/drag/touch/insert）+ 目标解析（ref / 坐标）
 thincoder-core/browser/clipboard.mjs       剪贴板动作实现（read/write/copy/paste）∥ Browser 域授权 ∥ 页侧表达式
 thincoder-core/browser/session-state.mjs   会话态动作实现（cookies ∥ storage 各三形）∥ 域过滤 ∥ 回执文法（§2.2）
+thincoder-core/browser/page-logs.mjs       页内可观测面：console 环 ∥ 网络请求环 ∥ dialog 自动兜底（§2.2 / KD-32 / KD-33）
+thincoder-core/browser/form-actions.mjs    表单动作实现（select ∥ upload）（§2.2 / KD-34）
+thincoder-core/browser/nav-actions.mjs     导航与视口动作实现（back ∥ resize ∥ find）（§2.2 / KD-35）
 thincoder-core/browser/queue.mjs           串行队列 ∥ 动作预算表 ∥ 动作控制器（超时 / 取消单点）∥ 步名跟踪
 
 thincoder-core/tools/browser.mjs           工具面：schema ∥ 参数校验 ∥ isReadonlyAction ∥ 回执组装 / 错误形
@@ -54,9 +57,10 @@ thincoder-core/tool-docs/browser.md        模型面描述（六要素——TOOL
 
 ```
 browser {
-  action: "navigate" | "snapshot" | "click" | "type" | "evaluate" | "wait" | "screenshot" | "close"
+  action: "navigate" | "snapshot" | "click" | "type" | "evaluate" | "wait" | "screenshot" | "shot" | "close"
         | "press" | "hover" | "wheel" | "mouse" | "drag" | "touch" | "insert" | "clipboard"
-        | "cookies" | "storage"  // required（十八动作）
+        | "cookies" | "storage"
+        | "select" | "upload" | "back" | "resize" | "find" | "console" | "network"  // required（二十六动作；shot = 单段式截图 KD-31 ∥ 表单二 KD-34 ∥ 导航视口三 KD-35 ∥ 观测二 KD-33）
   url?: string          // navigate ∥ wait
   ref?: string          // click / type / press / hover / wheel / mouse / touch / insert —— 形 = /^e\d+$/（snapshot 回执里的引用）
   text?: string         // type（写入输入框）∥ insert（插入页内焦点）∥ clipboard write（写入剪贴板）∥ wait（等待文本）
@@ -68,7 +72,7 @@ browser {
   networkIdle?: boolean // wait
 
    timeout?: number    // 预算 override：wait = 谓词超时（默认 30000 · 上限 120000）；其余动作 = 整调用预算（默认按动作表 · 上限 120000——§2.9）。与 bash / execute / ssh / wait_for 同名（一概念一名）
-  fullPage?: boolean    // screenshot —— 默认 false（视口）；true = 整页
+  fullPage?: boolean    // screenshot ∥ shot —— 默认 false（视口）；true = 整页
   headless?: boolean    // 会话开启参数（任动作可携）——默认 true；见 §2.4
   key?: string          // press —— 键名（§2.8 键面）∥ 单可打印字符；storage —— 目标键（get / clear 定位单键）
 
@@ -98,10 +102,20 @@ browser {
                         //   sameSite?: "Strict" | "Lax" | "None"（大小写不敏感） }——逐项形判见 §2.2 的形判规则
   domain?: string       // cookies —— get 的域过滤 ∥ clear 的作用域；缺省 ⇒ get 出全量、clear 清全部
   area?: string         // storage —— "localStorage"（默认）| "sessionStorage"（两域自成作用域，不串档）；给了就必须是这两个之一——null ∥ 非串不落缺省
-  value?: string        // storage set —— 值（字符串；非串不静默字符串化 ⇒ 报错）
+  value?: string        // storage set —— 值（字符串；非串不静默字符串化 ⇒ 报错）∥ select —— 要选的项（先比 option 的 value、再比可见 label，精确且大小写敏感）
+  files?: string[]      // upload —— 宿主文件路径（每条必须在盘上——在起浏览器**之前**就检）
+  index?: number        // network detail —— 环内真号（取自 `network` op=list 的编号；越界 ⇒ 显式拒）
+  width?: number        // resize —— 视口宽（CSS 像素，配 height）
+  height?: number       // resize —— 视口高（同上）
   async?: boolean       // 后台执行（默认 false；depth-0 专项）——ack 即返 + 结算摘要可达（§2.11）
 }
 ```
+
+**三组新动作的共同判据**（逐动作行在 §2.2；机制理由在 §6 KD-33 ∥ KD-34 ∥ KD-35）：
+
+- `select` 命中后必派发 `input` ∥ `change`（受控组件因此会更新）——这是它与 `evaluate` 里写 `el.value` 的全部区别，也是它作为动作存在的理由；`multiple` 目标显式拒（多选的语义不猜）。
+- `upload` 走 CDP `DOM.setFileInputFiles`（浏览器禁脚本设 `input.files`——这是唯一路径），**过审批门**（宿主文件入页 = 数据出网）。
+- `console` ∥ `network` 读**会话级环**（上限 500 条 ∥ 会话重开即清）；超限时报**最新的一段**（编号取环内真号 ⇒ 与 `detail` 的 `index` 同一口径）。
 
 ### 2.2 动作契约（逐动作——参数 / 成功回执 / 失败形；每条可机检）
 
@@ -118,6 +132,7 @@ browser {
 | **evaluate** | **expression** · headless? | `[evaluate @ <url>] <值 JSON>`（≤8000 字符 + 截断标记；页面异常 ⇒ `Error: evaluate failed: <message>`） | 首行 `[evaluate @`；超限含 `[truncated` |
 | **wait** | 四选一：**selector** ∥ **text** ∥ **url** ∥ **networkIdle:true**；timeout? | `[wait] <条件> — ok after <ms>ms` | 超时 ⇒ `Error: wait timed out after <ms>ms (<条件>)` + 页摘 + 清单 |
 | **screenshot** | fullPage? · headless? | `[screenshot] <绝对路径> (<bytes> bytes)`（PNG 落 `~/.thincoder/browser/shots/`——模型经 read_image 查看） | 首行 `[screenshot]` + 路径存在于盘且 >0 字节 |
+| **shot** | fullPage? · headless?（KD-31——台账 #274） | 回执 = `{ text, images }` JSON（工具级 `multimodal: true`，经 record-results 的多模态分支注入图像——与 read_image 同链）：`[shot] <url> (image/png, <bytes> bytes) — the image is injected into the conversation (not saved to disk — use screenshot when you need a file).` + `images[]` 携 data-url 图部。**不落盘**；非视觉模型显式拒（指路 screenshot）；`async:true` 拒（显式错句，不静默转同步） | 视觉模型：回执可解析为 JSON、`images[0].type === "image_url"`、text 含 `[shot]`；非视觉模型：`Error: Model "…" does not support image input …`（图部不入史——不毒化会话，与 read_image 同闸同向） |
 | **close** | — | `[close] released the shared browser (<N> other instance(s) still using it — the browser is left running)` ∥ `[close] shared browser closed (last user)` ∥ `[close] released the shared browser (last user) — the browser is still running; the next instance reclaims it`（末关但关不成——**不得报「已关」**）；无会话 ⇒ `[close] no browser session`（成功态——幂等）；读不到他实例登记 ⇒ `[close] released the shared browser (could not read the other instances' registrations — the browser is left running)`（第四形——不得报一个没读到的数字，§12） | 本实例标签页与登记消失；末关且关成功 ⇒ 浏览器进程终止 ∧ `session.lock` 删除（§12） |
 | **press** | **key**（§2.8 键面）· modifiers? · phase? · repeat?（0–100）· ref?（发键前聚焦）· headless? | `[press] <combo>`（修饰+主键；`(down)` ∥ `(up)` 后缀；repeat>0 ⇒ ` ×<n>`；携 ref ⇒ ` → <ref> "<name>"`） | 首行 `[press]`；真按键链（页面侧 `isTrusted === true`——冒烟 S8） |
 | **hover** | 二选一：**ref** ∥ **x**+**y** · headless? | `[hover] <ref> "<name>"` ∥ `[hover] <x>,<y>` | 首行 `[hover]`；hover 型菜单可驱出（冒烟 S9） |
@@ -130,7 +145,19 @@ browser {
 | **cookies** | **op**（get∥set∥clear）· **cookies**（set 必填：非空数组，每项 `{name, value, domain?, path?, expires?, httpOnly?, secure?, sameSite?}`）· domain?（get 过滤 ∥ clear 作用域）· headless? | get ⇒ 首行 `[cookies get] <N> cookie(s)`（+ `[domain "<d>"]`）+ 逐条 `name=value; domain=<d>; path=<p>[; expires=<ISO>][; httpOnly][; secure][; sameSite=<S>]`，正文 ≤8000 字符 + 截断标记 `[truncated: showing <k> of <N> — pass domain to narrow]` ∥ set ⇒ `[cookies set] <n> cookie(s): <name>@<domain>(<path>) …`（只列回读核对通过的条目）∥ clear ⇒ `[cookies clear] <N> removed (all domains)` ∥ `(domain "<d>")` | 首行三形之一；**值照出、零遮挡**（回执不含 `****` ∥ `••••`——AC-BT6）；httpOnly 条目带 `; httpOnly`（AC-BT1 的对照面就是这一列）；**成功判据 = 回读核对**：`set` 过后按 `name`+`domain` 重读一次，逐字比对 `value`（请求给了 `path` 的条目再核 `path`）；对不上 ⇒ `Error: cookies set "<name>" @ <domain> did not land — the browser stored <name>@<actual>`（找不到同名条目）∥ `Error: cookies set "<name>" @ <domain> did not land — the browser holds "<存储里的值，头 80 字符>"`（条目在、值不是写入值）∥ `Error: cookies set "<name>" @ <domain> did not land — the browser holds "<存储里的值，头 80 字符>" at path "<实际 path>"`（值对、`path` 不符——只报值会被读成「浏览器里就是你要的值」，所以错句点出哪个维度不符）（`success:true` 不是有效性判据——§6 KD-30） |
 | **storage** | **op**（get∥set∥clear）· **area**（localStorage ∥ sessionStorage——缺省 localStorage）· key?（get / clear 定位单键）· **value**（set 必填，字符串）· headless? | get ⇒ `[storage get <area> @ <origin>] <N> key(s)` + 逐行 `key = "<JSON 转义值>"`；单键 ⇒ `[storage get <area> @ <origin>] "<key>" = "<值>"` ∥ 键不在 ⇒ `… "<key>" — not set` ∥ set ⇒ `[storage set <area> @ <origin>] "<key>" ← <n> chars` ∥ clear ⇒ `[storage clear <area> @ <origin>] <N> key(s) removed`（给 key ⇒ `"<key>" removed`）；正文 ≤8000 字符 + 截断标记 `[truncated: showing <k> of <N> — pass key to narrow]` | 首行文法匹配；两域自成作用域（往 localStorage 写、sessionStorage 读同键 ⇒ `not set`——AC-BT4）；值 JSON 转义 ⇒ 换行 ∥ 引号 ∥ 中文 ∥ ≥2KB 串逐字往返（AC-BT5）；值照出、零遮挡（AC-BT6）；无 http(s) origin ⇒ 明示拒 ∥ 全量面回执畸形 ⇒ 明示错（见下条件校验与畸形回执两条） |
 
-参数校验（每动作）：缺必填 / 互斥项冲突 ⇒ `Error: <action> requires <param>`（或 `exactly one of selector|text|url|networkIdle`）——不执行。
+ 参数校验（每动作）：缺必填 / 互斥项冲突 ⇒ `Error: <action> requires <param>`（或 `exactly one of selector|text|url|networkIdle`）——不执行。
+
+**七条新动作的契约行**（批 #275——表单二 ∥ 导航视口三 ∥ 观测二；机制理由在 §6 KD-33 ∥ KD-34 ∥ KD-35）：
+
+| 动作 | 参数（必填加粗） | 成功回执 | 判据（可机检） |
+|---|---|---|---|
+| **select** | **ref** · **value**（option 的 value 或可见 label）· headless? | `[select] <ref> "<name>" ← "<picked>"`（label 与 value 不同 ⇒ 尾缀 ` (<label>)`） | 命中后页侧已派发 `input` ∥ `change`（受控组件随之更新——它与 `evaluate` 写 `el.value` 的全部区别）；无匹配 ⇒ `Error: select on <ref> "<name>" has no option matching "<value>" — options: …`（列可选值）；`multiple` 目标 ⇒ 显式拒并指路 evaluate（多选项语义不猜） |
+| **upload** | **ref** · **files**（非空路径数组）· headless? | `[upload] <ref> "<name>" ← <n> file(s): <paths>` | 路径存在性在**起浏览器之前**检（不在盘 ⇒ `Error: upload: no such file on this machine — "<path>"`）；走 CDP `DOM.setFileInputFiles`（浏览器禁脚本设 `input.files`——唯一路径）；非 file input 目标 ⇒ 显式拒并点名实拿到的 tag；**过审批门**（宿主文件入页 = 数据出网——§3.1） |
+| **back** | — | `[back] <from> → <to>` + 新页摘 + 清单（与 navigate 同形——回退就是一次导航） | 历史环由浏览器维护、跨 navigate 存活；`currentIndex ≤ 0` ⇒ 显式拒不静默无操作（`Error: back: no history entry to go back to …`） |
+| **resize** | **width** · **height**（正数 · CSS 像素）· headless? | `[resize] <w>×<h>`；页面实测与请求值不同 ⇒ 尾缀 ` → page reports <w>×<h> (…)`；非有限值或非正数 ⇒ `Error: resize requires positive width and height (CSS pixels)`（动作面自保——门面已挡一道，直调会话面时同样不悬挂） | 走 `Emulation.setDeviceMetricsOverride`（`deviceScaleFactor: 1` ∥ `mobile: false`——只动尺寸）；回执报**页面实测**值（滚动条与最小宽度可能给出别的值，报请求值不诚实）。**override 跨会话存活**（如实登记，§9 同条）：它是目标标签页的属性，`resetState` 不复位它——重开的会话视口仍是上一次 override 的尺寸；要回到默认视口，再 resize 一次大尺寸即可（或换用未 resize 过的标签页） |
+| **find** | **text** · headless? | `[find] <N> of <M> element lines contain "<text>" (refs are the snapshot's own — act on them directly)` + 命中行（≤20 行 + 截断标记） | 取一份快照清单行过滤（一次 `takeSnapshot` = 一条 `Runtime.evaluate`；不区分大小写；**不额外多一次往返**，调用方不必自己再拍快照）；零命中 ⇒ 明说原快照规模（据此分清「词不对」与「清单被截断」）；命中的 ref 就是清单原号 ⇒ **无需重拍快照**（F-BT4 的稳定键）。为什么不消费会话缓存的最近快照：那要多养一份「最近快照文本」状态面并处理它与页面漂移的时序；现取的那一条命令与 navigate ∥ back 末尾做的是同一件事，换到「筛的永远是当下的页面」 |
+| **console** | — | `[console] <N> entries (this session — reset on reopen)` + 逐条 `<level> <text> (<url>:<line>)` | 两源同环：`Runtime.consoleAPICalled`（页面 JS）∥ `Log.entryAdded`（浏览器自身日志与网络异常）；环空 ⇒ `(no console output collected yet)`；会话重开即清 |
+| **network** | op?（list∥detail∥clear——缺省 list）· index?（detail）· headless? | list ⇒ `[network] <N> request(s) logged (this session — reset on reopen)` + 逐条 `#<idx> <METHOD> <status∥failed(带因由头 60 字符 ∥ 因由未记下)∥pending> <type> <ms> <url>` ∥ detail ⇒ `[network detail #<idx>]` + 该条 JSON ∥ clear ⇒ `[network clear] <N> request(s) removed (this session's log)` | 归并键 = CDP `requestId`（三事件汇一条）；环上限 500 条、丢最旧；超限时报**最新的一段**（`newestWindow`）且编号取**环内真号**；index 越界 ⇒ 显式拒（不报一条不存在的请求）；failed 行带因由——不带的话一条失败请求看起来像一条普通的 failed，而「为什么失败」正是读这行的人要的东西。**index 的稳定性如实登记**：环是滑动的——环满后每来一条新请求就把 0 号顶掉一格，list 看到的 `#N` 与随后 detail 的 `#N` 之间若插入过新请求则可能不是同一条；要精确定位，list 与 detail 紧邻着调（环未满时全程稳定）；两动作**免审**（纯读观测面） |
 
 - `cookies` 条件式：`cookies requires op` ∥ op 不在册 ⇒ `unknown cookies op "<x>" — ops: get, set, clear` ∥ `cookies set requires cookies`（非空数组）。
 - **给了但形不对 ⇒ 显式拒，不当作没给**——这是 `cookies` ∥ `storage` 每个声明了类型的参数（`cookies[]` 的逐项字段同样算）**唯一的判法**：
@@ -284,8 +311,9 @@ Error: <action> timed out after <ms>ms (stuck in <步名>) — retry the action,
 | 动作 | 预算 | 说明 |
 |---|---|---|
 | navigate | 45s | **不含**会话自启（自启段自成一界：启动窗帽 + 三域 enable 帽——§2.4 冷启预算 / KD-26）；计的是导航 + 就绪轮询 + 快照。首动作总墙钟 = 启动窗 + 本预算 |
-| click / evaluate / screenshot / close / press / hover / wheel / mouse / drag / touch / insert / clipboard / cookies | 30s | cookies 取全量时随条数线性，仍在本帽内 |
-| type / snapshot / storage | 15s | 单页内快动作（storage = 单次页内求值） |
+| click / evaluate / screenshot / shot / close / press / hover / wheel / mouse / drag / touch / insert / clipboard / cookies / upload | 30s | cookies 取全量时随条数线性，仍在本帽内；shot 与 screenshot 同担（同一 CDP 捕获 + 一次 pageInfo）；upload = CDP 三步（`DOM.getDocument` ∥ `querySelector` ∥ `setFileInputFiles`）+ 一次 tag 读 |
+| type / snapshot / storage / select / resize / find / console / network | 15s | 单页内快动作（storage = 单次页内求值；find = 一次快照 + 行过滤，不额外产生 CDP 往返；console ∥ network = 读会话内环，零 CDP 命令） |
+| back | 45s | = 一次导航（同 navigate：就绪轮询 + 快照，不含自启——KD-26 同口径） |
 | wait | 谓词帽（`timeout`：默认 30s · 上限 120s）+ 15s 余量 | 谓词语义零变（F-BT5） |
 
 `timeout` 参数 = 各动作预算 override（硬上限 120s；wait 语义不变）。
@@ -331,7 +359,7 @@ Error: <action> timed out after <ms>ms (stuck in <步名>) — retry the action,
 <回执正文 ∥ 错误句（escapeXml）>
 ```
 
-取消 ⇒ 无摘要（墓碑 + 杀点确认即凭据）。**可异步动作 = 全 18 动作统一**（零二次分类；对瞬时动作无意义但统一允许）。**审批门在起跑调用处照常**（异步 ≠ 免审；planMode / 批量语义零变）。**后台动作仍受 §2.9 动作预算**（`timeout` 可覆写；硬上限 120s）——与 bash 后台「async 起跑不收默认 120s（长任务 = 本形目的）」异（显式登记：后台形态不豁免预算）。
+取消 ⇒ 无摘要（墓碑 + 杀点确认即凭据）。**可异步动作 = 全二十六动作中除 shot 外的二十五动作统一**（shot 同步即见、拒异步——KD-31；其余零二次分类，对瞬时动作无意义但统一允许）。**审批门在起跑调用处照常**（异步 ≠ 免审；planMode / 批量语义零变）。**后台动作仍受 §2.9 动作预算**（`timeout` 可覆写；硬上限 120s）——与 bash 后台「async 起跑不收默认 120s（长任务 = 本形目的）」异（显式登记：后台形态不豁免预算）。
 
 **池 / 结算 / 注入**（复用 bg 族单点——D2）：
 
@@ -413,7 +441,9 @@ browser({action:"storage", op:"get", area:"localStorage", key:"token"})
 **判据（设计定）——受审批门的动作 = `click` ∥ `evaluate` + 扩展轮过门项（下表）**（分类不随 `async` 参数变——门在起跑调用处照常，§2.11）：
 - `click` = 提交/删除/发送的唯一载体；且**无法**按元素类别机械区分安全/危险（`<a>` 可携 JS 副作用、query 串 GET 亦可致变）——逐元素分级不可行 ⇒ 全量过闸。
 - `evaluate` = 任意页面 JS（可发起写请求）＝无界。
-- 免审面 = `navigate` · `type`（只改页面输入值——提交语义落在按键 / 点击步（press / click / mouse——各自过门））· `snapshot` / `screenshot` / `wait` / `close`（纯读/生命周期）；扩展动作免审项见下表。
+- 免审面 = `navigate` · `type`（只改页面输入值——提交语义落在按键 / 点击步（press / click / mouse——各自过门））· `snapshot` / `screenshot` / `shot` / `wait` / `close`（纯读/生命周期；shot 只读页面、不落盘——KD-31）；扩展动作免审项见下表。
+- **观测两形免审**：`console` ∥ `network` 三形（list ∥ detail ∥ clear）——纯读本会话内的观测环，不动页面也不动系统；`network clear` 清的也是本工具自己的环。
+- **`upload` 过门**：把宿主机文件送进页面 = 数据出网（与 click / evaluate 同一判据——F-BT7 的不可逆面）；请示文案点名要送的文件（§10.5 同式）。`select` 免审：改的是页面内一个下拉项的值，提交语义落在随后的 click ∥ press（各自过门）——与 `type` 同一口径。
 - **会话态六形全免审**：`cookies` ∥ `storage` 各 get ∥ set ∥ clear——不论读还是写、不论目标域是不是当前页（N-BT7 · F-BT20 ∥ F-BT21，用户 2026-11-06 裁）。见表末两行。
 - **navigate 免审的残险与对冲（与 click 栏同一口径）**：免审不依赖「GET 安全」推定——query 串可携副作用参数、GET 亦可致变（与 click 栏同源风险）；取舍 = 会话入口动作（一切动作的前置）＋ 对冲面：地址面收束（scheme 限 http/https ∥ `browser.allowDomains` 非空即限域——§3.2）＋ 回执含最终 URL（可审计）。两栏差异单点 = 风险约束面不同：navigate 的风险在「去哪个地址」（地址面可机械收束）⇒ 免审；click / evaluate 的风险在「页面内做什么」（无地址级收束面）⇒ 过闸。
 
@@ -431,6 +461,13 @@ browser({action:"storage", op:"get", area:"localStorage", key:"token"})
 | `insert` | 免审 | 只插文本；提交须另一步键 / 点（各自过门） |
 | `cookies` | 免审（三形全量） | 会话态是测试数据，不是对用户系统的破坏性动作；用户 2026-11-06 逐字裁「不要搞鸡毛审核」⇒ 跨域写不设门、读出值不打码（N-BT7 ∥ F-BT20） |
 | `storage` | 免审（三形全量） | 同上——storage 里的令牌与 cookie 同类，没理由一边能写一边要问（F-BT21） |
+| `select` | 免审 | 改的是页面内一个下拉项的值，提交语义落在随后的 click ∥ press（各自过门）——与 `type` 同一口径（§2.2 行） |
+| `upload` | **过门** | 把宿主机文件送进页面 = 数据出网——与 click / evaluate 同一判据（F-BT7）；请示文案点名要送的文件（§10.5） |
+| `back` | 免审 | 历史回退 = 一次导航，风险面与 navigate 同一口径（地址面收束 + 回执含最终 URL 可审计） |
+| `resize` | 免审 | 只改视口尺寸，不动页面数据也不动系统 |
+| `find` | 免审 | 对快照文本做过滤（一次 `takeSnapshot` = 一条 `Runtime.evaluate`，不额外产生 CDP 往返）、零页面副作用 |
+| `console` | 免审 | 纯读本会话内的观测环（不动页面也不动系统）；回执按不可信外部数据处理（N-BT2） |
+| `network` | 免审（三形全量） | 同上；`clear` 清的也是本工具自己的环，不是浏览器的事 |
 
 **对接点（实读坐标——机制零新增）**：
 
@@ -534,7 +571,8 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | KD-3 | 域允许清单 = 配置键 + navigate/当前页两点强检；缺省空 | 需求 §4「不建新机制」下最小收束面；护栏非沙箱登记在档 |
 | KD-4 | `headless` = **共享浏览器的首开属性**（后到沿用 + 回执注记，不报错） | 无头属性不可热切；共享下报错等于把别人在用的浏览器夺走（「先关掉自己」关不掉浏览器）⇒ 沿用 + 明说；换模式 = 全池空后重开（§12「模式」条） |
 | KD-5 | 单会话/实例 + **全机一个共享浏览器**（首开末关 · 引用计数，§12）；本实例不做多标签 | Chromium 的 `--user-data-dir` 是单实例目录 ⇒ 共享一份 profile 只有一次启动；登录态又要全机一份（F-BT6）⇒ 共享是同时满足多实例与单一登录态的唯一载体。旧形态（全机互斥锁 + 拒文）把「第二个实例用不了」做成硬拒，与本形方向相反 |
-| KD-6 | screenshot 落盘返路径（非图像块） | 结果契约 = 字符串；视觉模型经 read_image 查看（既有通道）；非视觉模型不毒化会话 |
+| KD-6 | screenshot 落盘返路径（非图像块） | 结果契约 = 字符串；视觉模型经 read_image 查看（既有通道）；非视觉模型不毒化会话。**KD-31 后本决策仍住**：落盘面与单段式面并存、两概念两名字，不改写本条 |
+| KD-31 | `shot` = 单段式截图：新增动作（非替换），回执 = `{ text, images }` 多模态 JSON（工具级 `multimodal: true`——与 read_image 同链），不落盘 | 用户 2026-12-15 裁「提供单段式接口，原来的接口不变，增加一个单段式的」。两接口并存的理由不同：screenshot 面向「要一个可复查的文件」（KD-6）；shot 面向「看一眼就要」——省一轮 read_image。非视觉模型显式拒（不静默降级——图部入史会在每次后续请求 400，宁拒不毒化，与 read_image 同闸同向）；async 拒（回执携全量 base64，后台摘要会把它整块转义注入——单段式的意义就是同步即见）；免审（纯读页面、无落盘无提交——与 screenshot 同一判据） |
 | KD-7 | 不设 SSRF 私网拦截 | 本机 dev 服务首要用例；agent 已有 bash 网络能力——拦截零增益 |
 | KD-8 | 空闲 15 分钟 = **摘自己**（关自己的标签页），不等于关浏览器：池内仍有活条目 ⇒ 浏览器留着，无活条目 ⇒ 末关（§12） | 长驻宿主（桌面）资源卫生不变——一个实例闲着不能关掉别人在用的浏览器；共享后「自动关」的对象从浏览器换成自己那份登记。进程退出的杀树兜底只对**拉起者**成立（pid 来源 = 自己的 `state.child`） |
 | KD-9 | 描述面英文 | 沿既有 tool-docs 惯例（用户面语言 = 模型面英文）；schema 预算（`scripts/tool-schema-size.mjs` 报告态） |
@@ -552,13 +590,17 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | KD-21 | 外部关闭 ⇒ 显式失败 + 下一次自愈重开（注记可见）；**不做透明重试**；会话态即复位（不中毒） | 页面态已丢——静默重放掩盖事实；显式失败给模型决策点 |
 | KD-22 | 异步 = **池化排队执行**（同一串行队列）+ 独立域池 `_browserTasks`（帽 4） | 单页不引入并发（对外语义零变、调用序保持）；独立域池 ⇒ 帽 / 错误句 / 结算不与他族混；复用 bg 族单点（D2 零第二套） |
 | KD-23 | 取消 = queued 丢队 ∥ running abort；**不杀浏览器**（重置经 `close`） | 保持「杀 ⟺ 控制器已中止」不变式；浏览器重置是独立动作、且 `close` 自身有界 |
-| KD-24 | 全 18 动作统一可异步；审批门在起跑调用处照常 | 零二次分类（门面已有一张分类表——不再叠）；异步 ≠ 免审 |
+| KD-24 | 全动作统一可异步（现二十六动作中 shot 拒异步——KD-31 后补，余二十五动作不变）；审批门在起跑调用处照常 | 零二次分类（门面已有一张分类表——不再叠）；异步 ≠ 免审 |
 | KD-25 | 启动窗旋钮走 env（`BROWSER_START_TIMEOUT_MS`），钳 2–30s；非法值回落 25s | 三问：功能现址 = `thincoder-core/browser/launch.mjs`（`START_TIMEOUT_MS` 常量）· 现名 = `START_TIMEOUT_MS` / `launchBrowser({timeoutMs})` 显式入参（保留、零改）· 消费者 = `launchBrowser` 缺省参数与冒烟探针（显式 4000）。同工具唯一配置键 `browser.allowDomains`（§3.2）不住启动段，且落 config 键要过 DEFAULTS + 四端配置面——沿 `BROWSER_PATH` env 先例。钳位理由：下限 2s 防瞬间判失败；上限 30s 把首动作总墙钟压在「启动窗 + 动作预算」两段各自有帽的范围内（`navigate` 45s **不含**自启——KD-26）；超 30s 走动作级 `timeout`，硬上限 120s |
 | KD-26 | 冷启段独立帽、**不占动作预算**（动作时钟自会话就绪后起算；排队期照旧计入） | 旧形态「首动作非 `navigate`（15s）也含自启」⇒ 自启吃掉整格预算、半开复位后重试再撞（无界循环）。被否方案：限定仅 `navigate` 可开会话——收窄既有语义，且自愈重开后首动作本就可为任意动作；冷启段由启动窗帽 + 三域 enable 帽界定，总墙钟界 = 启动窗 + 动作预算（两段各有帽，仍无界为零） |
 | KD-27 | `cookies` 是浏览器级面（cookie store 全 profile 一份 ⇒ 跨域直写成立）；`storage` 是页级面（`Runtime.evaluate` ⇒ 只作用于当前页 origin） | 两条路的语义差不是选型差：cookie 有专用 CDP 域、是浏览器级存储 ⇒ 给什么 `domain` 写什么域；storage 无 CDP 专用域、只有页内 `window.localStorage` 一条路 ⇒ 换源要先 `navigate`。实测（本机 Edge 147.0.3912.60）：页面 `Network.setCookie(url=http://other.test/)` 写的条目在浏览器级 `Storage.getCookies` 里读得到 ⇒ 跨域落地成立，且与「谁写的」无关。回执与判据的分野由此而来 |
 | KD-28 | `cookies` 不受 `browser.allowDomains` 收束；`storage` 受（沿 click / type / evaluate 的当前页检） | 收束面按机制定位。cookies 是浏览器级面：目标域 ≠ 当前页域，用当前页检它等于检错对象，用目标域检它就是给跨域写**新增一道门**——F-BT20 明令不设。storage 是页内动作，与 click / type / evaluate 同面，页已不在允许域时一并被拦 |
 | KD-29 | `cookies` 三形**全走页面会话的 `Network` 域**：`get` = `Network.getAllCookies`（全 profile，含 httpOnly）· `set` = `Network.setCookie` 逐条 · `clear` = 有 `domain` 逐条 `Network.deleteCookies`、无 `domain` `Network.clearBrowserCookies`；**不设取面回落** | 实测（本机 Edge 147.0.3912.60）：浏览器级连接上只有 Storage 域（`Storage.getCookies` / `setCookies` / `clearCookies` 在；`Storage.deleteCookies` 与全部 `Network.*` 报 `-32601 wasn't found`）。页面会话上四个 Network 方法全在，且 `Network.deleteCookies` 删得掉他域条目、`Network.setCookie` 写得进他域 ⇒ 三形落在同一连接、一套语义、零回落、零第二条连接。需求档 F-BT20 给的是 `Network.getCookies`（页级，只回本页域条目），取全量须换 `getAllCookies`——这一换有实测依据，不是形取舍 |
 | KD-30 | `cookies set` 的成功判据 = **写后回读核对**，不是 `Network.setCookie` 的 `success` | 实测（本机 Edge 147.0.3912.60）：`sameSite:"Bogus"` 与 `domain:"https://nope"` 两次都回 `success:true`，后者被存成域 `https`——浏览器如实执行、不校验。故客户端先拦（`sameSite` 枚举 ∥ `domain` 裸主机形），再回读取真值：按 `name`+`domain` 定位后逐字比对 `value`（请求给了 `path` 的再核 `path`），未落地 ∥ 落点与请求不符 ∥ 值是旧值 ⇒ 明示错并点名实际落点（不谎报成功）。只核 `name`+`domain` 不够：同名同域覆盖写时旧条目就在那儿，回读会假通过——而 AC-BT6 要的恰是「回执值与写入值逐字相等」，假通过时报的正是这句话。这也是旧句「`success:false` ⇒ 错误」的替代——实测造不出 `success:false`，只留一个谁都走不到的分支比不留更糟 |
+| KD-32 | 弹窗兜底 = **自动保守关闭 + 回执尾行注记**（不做人工应答面）：订阅 `Page.javascriptDialogOpening` ⇒ 计数 +1 ⇒ 立刻 `Page.handleJavaScriptDialog({accept:false})`；`runSerial` 前后取计数差 ⇒ 该动作回执尾行一行注记（失败腿同样注记） | 页面弹 `alert` ∥ `confirm` ∥ `prompt` 会阻塞页面主线程等一个没人能给的回应 ⇒ 后续一切 evaluate ∥ wait 悬挂到预算到点——这是一条**健壮性硬伤**，不只是缺个功能。`accept:false` = 保守语义（alert ⇒ 取消、prompt ⇒ 空值，页面看到的就是「用户点了取消」）；注记不可省：不注记时模型看到的是取消后的页面态，会把「用户点了取消」那条分支当成原生状态。人工应答面不做：那要求一个跨动作的暂停/恢复机制（§9 已裁不做动作级暂停） |
+| KD-33 | 观测两形读**会话级环**（上限 500 条 ∥ 丢最旧 ∥ 会话重开即清），超限时报**最新的一段**（`newestWindow`）、编号取**环内真号** | 不承诺全量、只承诺「最近的看得见」：人要看的永远是刚发生的那几件——**从头部截断会把它们全部挡在门外**（实测：环满 500 时从头部只能看到最早 195 条，最新的不在回执里）。编号取真号而不是从 0 重编：`detail` 的 `index` 与 `list` 看到的编号必须同一口径。两源同环：`Runtime.consoleAPICalled`（页面 JS）∥ `Log.entryAdded`（浏览器自身日志与网络异常）——后者是本批新增的 `Log.enable` 带来的（开启序四域） |
+| KD-34 | `select` 命中后必派发 `input` ∥ `change`；`upload` 走 CDP `DOM.setFileInputFiles`、路径存在性在**起浏览器之前**检、**过审批门** | 两个都不是「evaluate 凑不了」的锦上添花：`el.value = "x"` 只改值、不派事件链 ⇒ 受控组件（React ∥ Vue）不更新，而原生 `input` ∥ `change` 才是页面等的那一拍；而浏览器**禁止脚本设 `input.files`**（安全边界）⇒ `DOM.setFileInputFiles` 是唯一路径。`multiple` 目标显式拒（多选的派发序与原生不同——不猜语义，指路 evaluate）。路径前置检的理由 = 不先拉一台浏览器再报「文件不存在」（schema 描述承诺了那一句） |
+| KD-35 | `back` = `Page.getNavigationHistory` → `navigateToHistoryEntry`（回执与 navigate 同形）∥ `resize` 回执报**页面实测值** ∥ `find` 快照行过滤（一次 `takeSnapshot` = 一条 `Runtime.evaluate`，不额外产生 CDP 往返） | back 的回执同 navigate：回退就是一次导航，语义同一口径（落地 URL + 内联新页快照）；环空（`currentIndex ≤ 0`）⇒ 显式拒，不静默无操作。resize 报实测而不报请求值：滚动条与最小宽度可能给出别的值，报请求值不诚实（漂移时尾缀点出）。find 不用 DOM 查询而用快照清单：清单已是现成的引用表，再查一趟只多一次往返、不多一份信息；命中行的 ref 就是清单原号 ⇒ 无需重拍快照（F-BT4 的稳定键） |
 
 ## 7. 验收标准回指（F-BT1–F-BT21 ∥ N-BT1–N-BT10 → 设计条目 → 用例）
 
@@ -588,8 +630,8 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | **F-BT13** 文本 / IME | §2.2 insert ∥ §6 KD-17 | 单元测试 T22（insertText ∥ 组合+提交两形）；冒烟 S14（长文本 + emoji 真落值；组合中间态可见） |
 | **F-BT14** 输入基建 | §2.3 几何 ∥ §2.7 | 单元测试 T19（geo / inViewport / `[outside]` / point / focus 表达式）；冒烟 S17（屏外 ref 自动滚动后驱动成立） |
 | **F-BT15** 剪贴板 | §3.5 ∥ §2.2 clipboard | 单元测试 T23（四操作调用形 + 授权序列）∥ T24（隐私：全量过门 / 上限 / 零落盘）；冒烟 S15（工具写 ⇒ 系统读回 ∥ 系统写 ⇒ 工具读回——PowerShell 对照）· S16（copy ⇒ 系统读回 ∥ paste ⇒ 字段值）· S15a（无头：页↔页保真——父侧裁示②增格） |
-| **N-BT7** 写面门覆盖 | §3.1 扩展表 ∥ §2.1 | 单元测试 T50（`isReadonlyAction` 对 `cookies` ∥ `storage` 六形恒真；全 18 动作逐条取值——旧八动作分类零变）∥ 集成 35-3（免审在门面读取面逐形为真） |
-| **N-BT8** 兼容与不回归 | §1 模块结构 ∥ §7 本表 | 既有八动作 + 扩展动作对外语义零回归；动作面变更时 schema 动作枚举断言随动（现值 = §2.1 的十八动作）∥ 既有冒烟面全绿；每个新动作逐条配用例（T16+ / S8+）∥ **S18**（有头抽样复跑——`press` + `clipboard` 两动作；仅本地跑、CI 面可跳，沿 S7 先例）= 「无头∥有头双支持」覆盖格（U51） |
+| **N-BT7** 写面门覆盖 | §3.1 扩展表 ∥ §2.1 | 单元测试 T50（`isReadonlyAction` 对 `cookies` ∥ `storage` 六形恒真；逐动作取值——旧八动作分类零变；shot 免审在册——#274 补）∥ 集成 35-3（免审在门面读取面逐形为真） |
+| **N-BT8** 兼容与不回归 | §1 模块结构 ∥ §7 本表 | 既有八动作 + 扩展动作对外语义零回归；动作面变更时 schema 动作枚举断言随动（现值 = §2.1 的二十六动作）∥ 既有冒烟面全绿；每个新动作逐条配用例（T16+ / S8+）∥ **S18**（有头抽样复跑——`press` + `clipboard` 两动作；仅本地跑、CI 面可跳，沿 S7 先例）= 「无头∥有头双支持」覆盖格（U51） |
 | **N-BT9** 剪贴板隐私面 | §3.5 ∥ §3.1 | 单元测试 T24（全量过门 + read 上限截断 + 无落盘路径）∥ T23（write 回执不回显） |
 | **F-BT16** 动作硬超时 | §2.9 ∥ §1 模块结构（`thincoder-core/browser/queue.mjs`） | 单元测试 T27–T30 · T27b（新档——挂死型假传输 ⇒ 逐动作拒绝于预算内 ∥ 开启段中止 ⇒ 干净重开 ∥ `ACTION_BUDGETS` 覆盖全动作 ∥ 命令缺省帽 ∥ 卡点步名）；冒烟 S19（永不响应服务） |
 | **F-BT16b** 启动窗旋钮 | §2.4 启动窗取值 ∥ §6 KD-25 | 单元测试 T45（`browserStartTimeoutMs` 逐态：缺省 25000 ∥ `"4000"` = 4000 ∥ `"1500"` 钳 2000 ∥ `"40000"` 钳 30000 ∥ `"abc"` ∥ `"0"` ∥ `"-5"` = 25000）∥ T46（启动失败句含生效秒数：缺省 `within 25s`、env 2000 ⇒ `within 2s`） |
@@ -611,6 +653,8 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 | U4 | 正常 | `evaluate` `document.title` | `[evaluate @ <url>] "…"` | 单元测试 T2 |
 | U5 | 正常 | `wait` selector 延迟出现元素 | `[wait] selector "…" — ok after <ms>ms` | 冒烟 S3 · 单元测试 T4 |
 | U6 | 正常 | `screenshot` | 路径在盘、PNG 头、>0 字节 | 冒烟 S6 |
+| U6b | 正常 | `shot`（视觉模型） | 回执可解析为 `{ text, images }`；`images[0]` 携 data-url；不落盘 | 批内单测（假句柄面） |
+| U6c | 错误 | `shot`（非视觉模型）∥ `shot` + `async:true` | 前者 `Error: Model "…" does not support image input …`；后者 `Error: shot cannot run in the background …` | 批内单测 |
 | U7 | 正常 | `close` ⇒ 再次 `close` | 首回 `[close] … closed`；二回 `[close] no browser session` | 单元测试 |
 | U8 | 边界 | 页面微变（插一条无关 DOM）后再 snapshot | 旧元素 ref **号不变**；新增元素 `[new]` | 单元测试 T3 |
 | U9 | 边界 | `wait networkIdle` 于静态页 | 静默 500ms 内 ok | 单元测试 T4 |
@@ -725,6 +769,10 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 - **共享的硬后果**（如实登记）：模式由首实例定、后到沿用 ⇒ 两个实例要不同模式时，后到者拿不到自己要的那个，换模式须等全池空闲；一台浏览器只有一个可见形态（有头时窗口对所有用者可见）。
 - **会话态面不做**（F-BT20 ∥ F-BT21）：不做 `storageState` 整份导出/导入专门动作——`cookies get` + `cookies set` 的组合就够，多一个动作就多一套语义。
 - **storage 只作用于当前页 origin**（浏览器存储本身的界，不是保守选择）：要写另一个源，先 `navigate` 过去；cookie 无此限（浏览器级面，跨域直写成立）。
+- **弹窗不做人工应答面**（KD-32）：自动保守关闭 + 回执注记是全部；不做「弹了就暂停、等模型决定再恢复」（那要求跨动作的暂停/恢复——§9 已裁不做）。需要人应答的场景（2FA ∥ 支付）⇒ 请用户在有头会话里自己点。
+- **观测环不落盘、不跨会话**（KD-33）：`console` ∥ `network` 只活在会话内存里，会话重开即清；不写日志文件、不做历史回放、不做请求改写（route / mock 是另一回事——那是请求拦截面，要动串行队列 ∥ 异步桥 ∥ 会话复位三处的交互，单独立项）。
+- `select` 不做 `multiple` 多选（派发序不猜——显式拒并指路 evaluate，KD-34）；`resize` 不改 DPR、不改移动标志（只动尺寸）；`upload` 不做拖放式文件投递（那是 `drag` 的 html5 分支面，两回事）。
+- **`resize` 的 override 跨会话存活**（如实登记，§2.2 resize 行同条）：它是目标标签页的属性，`resetState` 不清它——重开的会话视口仍是上一次 override 的尺寸。不在复位时清的理由：复位点分不清「会话重开」与「同标签页被别的会话接入」，而误清会把另一个调用方刚设的尺寸拿走——与 §12「一个实例的 close 关不掉别人的浏览器」同一条边界；要回默认视口，再 resize 一次即可。
 
 ## 10. UI / 交互决策（全落地——无 open 项）
 
@@ -732,9 +780,11 @@ thincoder-core/browser/session.mjs → thincoder-core/browser/queue.mjs
 2. **有头可见性**：有头 = 独立窗口（1440×900 起）；用户可旁观；工具不设接管机制（用户动了窗口不改变工具行为——与 thinworker 接管判定面不同，如实登记）。
 3. **回执形** = 模型面 UI（§2.2/§2.3 文法）——清单一行一元素、标记尾部，便于模型逐行引用。
 4. **错误引导**：所有失败回执含「下一步怎么做」（re-snapshot ∥ close first ∥ set BROWSER_PATH ∥ narrow selector；扩展动作同式——not focusable ⇒ 换可聚焦目标 ∥ clipboard 非安全上下文 ⇒ 引导）。
-5. **审批文案逐动作**（`formatPermission` browser 分支扩展——人可见）：`press` ⇒ `组合键 [→ ref]`；`clipboard` ⇒ `op` +（write：文本头 80 字符；copy/paste：ref）；`mouse` ⇒ `按钮 + 形 + ref/坐标`；`drag` / `touch` ⇒ 端点 / 手势摘要；`wheel` ⇒ `Δ(x,y)`；`hover` / `insert` ⇒ ref / 字符数。拒绝 ⇒ 不执行 + 回执明示（既有语义）。
+5. **审批文案逐动作**（`formatPermission` browser 分支扩展——人可见）：`press` ⇒ `组合键 [→ ref]`；`clipboard` ⇒ `op` +（write：文本头 80 字符；copy/paste：ref）；`mouse` ⇒ `按钮 + 形 + ref/坐标`；`drag` / `touch` ⇒ 端点 / 手势摘要；`wheel` ⇒ `Δ(x,y)`；`hover` / `insert` ⇒ ref / 字符数；`upload` ⇒ **要送进页面的宿主文件路径**（数据出网面——人靠这句判断该不该放行）；`select` ⇒ `要选的项 [→ ref]`。拒绝 ⇒ 不执行 + 回执明示（既有语义）。
 6. **输入面差异说明**（tool-docs 模型面）：click = DOM 级语义点击（`isTrusted=false`——遮挡面亦可激活）∥ mouse = 真指针（受信 / 命中测试）——选用判据写明；insert 回执仅字符数（值不回显——沿 N-BT4 口径）。
 7. **几何与卷动读数**：回执 `[outside]` 标记 + wheel 的 `window` 读数 = 现场可读信息（人 / 模型同面）。
+8. **弹窗兜底文案**（人 ∥ 模型同面）：动作期内弹过并被自动关掉的 dialog ⇒ 该动作回执尾行一行 `[note: N javascript dialog(s) appeared during this action and were dismissed automatically (accept:false — the page saw "cancel"); page state may reflect that path]`（KD-32）。不得静默：页面走了哪条分支，模型得知道。
+9. **观测环回执**（人 ∥ 模型同面）：`console` 逐条带级别与出处 `URL:行`；`network` 逐条带序号、方法、状态（或 failed ∥ pending）、类型、耗时与 URL；超限时报最新一段并点明「showing the newest <k> of <N>」。会话重开即清——首行就写 `this session — reset on reopen`（不让人拿旧会话的日志当新会话的事实）。
 8. **超时 / 外部关闭 / 异步三面文案**（人可见——与模型面同句）：超时错误句携卡点步名（诊断面）；重开注记一行（人可读）；ack / 摘要沿用 `bash#` 族文法（`browser#<N>`）；kill 确认句同 `process` 既有形。
 9. **多实例共享面文案**（人可见 ∥ 模型面同句，单源 = §12）：接入注记（生效值读得到 ⇒ 生效模式 + 拉起者 pid；读不到 ⇒ 只报关系、不给值、不点 pid——句式见 §12「锁无记录时的模式来源」）· `close` 的三形回执（留下 ∥ 真关 ∥ 末关但浏览器没关成）。没有静默路径——后到者一定看到模式沿用注记。
 10. **会话态回执（人 ∥ 模型同面）**：`cookies get` 逐条一行、标记尾置（`; httpOnly` 等），值照出不打码；`storage` 的值以 JSON 转义形呈现（换行 ∥ 引号可见、可逐字比对）。六个动作免审 ⇒ 无审批文案面（§3.1）；失败走既有 `Error:` 形。

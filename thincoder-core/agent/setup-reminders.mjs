@@ -62,6 +62,12 @@ function timeNowLocal() {
  */
 export function pushTimeReminder(agent, { ifMissing = false } = {}) {
   if (ifMissing && agent?._inject?.[TIME_SLOT_INDEX]?.content) return
+  // naked 档（CONFIG §5.4「naked 档的注入面闭集」）：时间行不进上下文——写空即清格。
+  // 闸只判 mode 不判 depth：naked 子代理无入口（用户 2026-12-15 裁定），depth>0 不经本函数。
+  if (resolveWorkMode(agent?.config?.agent) === "naked") {
+    setInject(agent, "time", null)
+    return
+  }
   setInject(agent, "time", `[System reminder: current time is ${timeNowLocal()} (local; timezone ${Intl.DateTimeFormat().resolvedOptions().timeZone || "local"})].`)
 }
 
@@ -196,7 +202,10 @@ function projectStateLine(agent) {
  */
 export async function sessionOutlineOf(agent) {
   if (!agent?.cwd) return ""
-  if (resolveWorkMode(agent?.config?.agent) === "tiny") return ""
+  // tiny ∥ naked ∥ tangping 三档不构大纲：naked ∥ tangping 的闸原先只在 `setup.mjs` 调用点判，
+  // `context.mjs` 的压缩刷新点没有那道门——收进自守使两个刷新点同形（评审 #2）。
+  const mode = resolveWorkMode(agent?.config?.agent)
+  if (mode === "tiny" || mode === "naked" || mode === "tangping") return ""
   try {
     const { queryOverview } = await import("../doc-graph.mjs")
     const summary = await queryOverview(agent.cwd, { maxColdFiles: 2500, compact: true })
@@ -351,6 +360,14 @@ export function pushSessionHeadBlock(agent, { outline } = {}) {
     throw new Error(`pushSessionHeadBlock: \`outline\` is required (a string, no default) — pass "" when this run has no outline; got ${JSON.stringify(outline)}`)
   }
   const mode = resolveWorkMode(agent?.config?.agent)
+  // naked 档（CONFIG §5.4「naked 档的注入面闭集」· 2026-12-15 用户裁定「什么也没有」）：不写头块——
+  // 整段替换写空串，空串即「这一趟没有头块」，装配时原样返回、不贴到任何用户消息上。
+  // 调用方零改：压缩后刷新与 run 起点两条路都经本函数，闸在写入方单点。
+  // 闸只判 mode 不判 depth：naked 子代理无入口（用户 2026-12-15 裁定），depth>0 不经本函数。
+  if (mode === "naked") {
+    setSessionHead(agent, "")
+    return false
+  }
   const slot = agent?._slot ?? null
   const platform = { win32: "Windows", darwin: "macOS", linux: "Linux" }[process.platform] ?? process.platform
   const lines = [`${SESSION_HEAD_PREFIX} ${sessionEnd()} · mode: ${mode}${slot === null ? "" : ` · slot: ${slot}`}`]
