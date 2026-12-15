@@ -730,7 +730,7 @@ verification 面只收真正执行过命令的工具（bash、execute）。
 有效窗口 = min(providerSpec(provider).context, agent.contextCaps[档位] × 1024)
 ```
 
-档位自 2026-11-28 起参与上下文容量（用户裁决）：tiny 缺省封 512K，normal ∥ engineering ∥ tangping 缺省封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表）；四键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改，值域 = 正整数 K。模型窗口小于上限时用模型窗口，大于时用上限。模型窗口仍只由 providerSpec 回答（五层链见 PROVIDER.md §6 窗口解析链），本档不改它。
+档位自 2026-11-28 起参与上下文容量（用户裁决）：tiny 缺省封 512K，normal ∥ engineering ∥ tangping ∥ naked 缺省封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表，naked 随 #264 第五档同轮入表）；五键都可经 `/config` 菜单与 `settings set agent.contextCaps.<mode> <K>` 改，值域 = 正整数 K。模型窗口小于上限时用模型窗口，大于时用上限。模型窗口仍只由 providerSpec 回答（五层链见 PROVIDER.md §6 窗口解析链），本档不改它。
 
 单点实现 = `thincoder-core/window-policy.mjs` 的 `effectiveWindow(provider, settings)` = `Math.min(providerSpec(provider, settings).context, contextCapTokens(provider, settings))`；`budgetOf` 在预算入口对传入窗口再封一次顶，所以 `requestBudget` 与 `policyBudget` 在窗口上同值。窗口派生的一切读数（threshold ∥ limit ∥ 尾部两式 ∥ 百分比分母）全从这里取，端侧不直读 `providerSpec`，也不另立算式。
 

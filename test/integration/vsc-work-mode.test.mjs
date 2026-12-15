@@ -107,11 +107,11 @@ after(() => {
   removeTempDirBestEffort(work)
 })
 
-test("四档 MODE 控件出站 → host setMode 落槽 → agentSettings 快照恢复回填", async () => {
-  assert.deepEqual([...modeSelect().options].map((o) => o.value), ["tiny", "normal", "engineering", "tangping"])
+test("五档 MODE 控件出站 → host setMode 落槽 → agentSettings 快照恢复回填", async () => {
+  assert.deepEqual([...modeSelect().options].map((o) => o.value), ["tiny", "normal", "engineering", "tangping", "naked"])
   const { panel, messages } = newPanel(1)
   saveSlot(1, { mode: "normal" })
-  for (const mode of ["tiny", "normal", "engineering", "tangping"]) {
+  for (const mode of ["tiny", "normal", "engineering", "tangping", "naked"]) {
     // ① 控件出站：改选四档 → 真实 webview 控件经 initMessageLoop 发 setMode
     posted.length = 0
     modeSelect().value = mode

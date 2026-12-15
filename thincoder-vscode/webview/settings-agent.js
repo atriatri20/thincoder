@@ -51,14 +51,15 @@ export function agentCardHtml() {
   html += `<div class="key-field"><label title="${t("settings.compactThresholdHelp")}">${t("settings.compactThreshold")}</label><input id="ag-compact" type="number" min="0" step="1" placeholder="auto" value="${as.compactThreshold ?? ""}"></div>`
    // 保留窗宽（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）：0 ∥ 留空 = 全部轮次保留。
    // 取值域判定在扩展侧写面（`saveAgentSettingsFromPanel` 拿核谓词判）——本档只采集，不判规则。
-   // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6；#263 增 `tangping`）：单位 K，缺省 512 / 1024 / 1024 / 1024。
+   // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6；#263 增 `tangping`、#264 增 `naked`）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。
   // 本档只采集原始文本，值域判在写面（`positiveIntValue`）——采集层折成 null 会把用户手写的键当「没填」删掉。
-   // 缺省值不在这里抄第二份：快照恒交四键整表，缺键即空控件（禁假造）。
+   // 缺省值不在这里抄第二份：快照恒交五键整表，缺键即空控件（禁假造）。
   const caps = as.contextCaps || {}
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsTiny")}</label><input id="ag-cap-tiny" type="number" min="1" step="1" value="${caps.tiny ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsNormal")}</label><input id="ag-cap-normal" type="number" min="1" step="1" value="${caps.normal ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsEngineering")}</label><input id="ag-cap-eng" type="number" min="1" step="1" value="${caps.engineering ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCaps.tangping")}</label><input id="ag-cap-tangping" type="number" min="1" step="1" value="${caps.tangping ?? ""}"></div>`
+  html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCaps.naked")}</label><input id="ag-cap-naked" type="number" min="1" step="1" value="${caps.naked ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.keepToolTurns")}">${t("settings.keepToolTurns")}</label><input id="ag-keeptoolturns" type="number" min="0" step="1" value="${as.keepToolTurns ?? ""}"></div>`
   html += `<label class="switch" title="${t("settings.verifyGuardHelp")}"><input type="checkbox" id="ag-verifyguard" ${as.verifyGuard ? "checked" : ""}> ${t("settings.verifyGuard")}</label>`
   // #17：autoThink 档位开关（verifyGuard 后位；两态 = `SS.agentSettings.autoThink` 驱动——键面 ∕ 控型与桌面同）
@@ -176,6 +177,7 @@ export function bindAgentControls() {
            put("normal", "ag-cap-normal")
            put("engineering", "ag-cap-eng")
            put("tangping", "ag-cap-tangping")
+           put("naked", "ag-cap-naked")
           return Object.keys(cap).length > 0 ? cap : null
         })(),
         // null (not undefined): postMessage JSON-serializes and DROPS undefined keys — a
@@ -237,8 +239,8 @@ export function bindAgentControls() {
     "ag-planning": ["planningNextMoves"], "ag-planning-interval": ["planningNextMoves"],
     "ag-planning-effort": ["planningNextMoves"],
     "ag-pool-other": ["poolLimits"], "ag-pool-advisor": ["poolLimits"],
-    // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6）：改动只发该组字段（buildAgentPayload 已收四键）。
-    "ag-cap-tiny": ["contextCaps"], "ag-cap-normal": ["contextCaps"], "ag-cap-eng": ["contextCaps"], "ag-cap-tangping": ["contextCaps"],
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6）：改动只发该组字段（buildAgentPayload 已收五键）。
+    "ag-cap-tiny": ["contextCaps"], "ag-cap-normal": ["contextCaps"], "ag-cap-eng": ["contextCaps"], "ag-cap-tangping": ["contextCaps"], "ag-cap-naked": ["contextCaps"],
     "consult-turns": ["consultTurns"], "consult-timeout": ["consultTimeoutMs"], "adv-effort": ["advisor"],
   }
   const SLOT_FIELDS = ["subagentModel", "subagentModels", "advisor", "consultModels"]

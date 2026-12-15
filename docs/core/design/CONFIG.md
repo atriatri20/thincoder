@@ -118,9 +118,9 @@ DEFAULTS.agent.mode = normal。装载器读取合法 agent.mode；该键缺席�
 
 运行配置可向旧消费者派生 agent.engineering = (mode === "engineering")。这个派生值不参与通用 settings 写入，也不能被界面单独修改。
 
-settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
+settings 的 agent.mode 写值只接受 tiny、normal、engineering、tangping、naked。CLI、VSC、Desktop 共用同一键和值域，固定选项不使用自由文本。
 
-档名在每一档的每个称谓面同写（#263 起四档；加档即适用——称谓面清单同族全改，不留半档不对称）：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
+档名在每一档的每个称谓面同写（#263 起多档；加档即适用——称谓面清单同族全改，不留半档不对称）：枚举值与槽值、斜杠命令名、状态栏横幅、i18n 键与英文值、用户可见的英文选项文案（设置页标签、命令说明、CLI 设置里的档位选项）、源码注释里陈述值域与命令名的行、以及代码里以档名命名的标识符（`thincoder-core/prompt-files.mjs` 的 `expandKnowledgeTopics` 档位选项一形）。旧名 `minimal` 只作为读兼容的输入值存在，不作第二称谓。
 
 只改键不改值，用户看见的仍是旧名：键与值是同一件事的两半，改名时两者同轮改。
 
@@ -134,7 +134,7 @@ embedding 键的保存只补缺口、不改既有值：`embeddingPatch` 在磁�
 
 ### 5.6 档位上下文上限
 
-`agent.contextCaps` 是四个键的对象：`{ tiny, normal, engineering, tangping }`，值 = 正整数 K，缺省 512 / 1024 / 1024 / 1024（`config-defaults.mjs` 的 `DEFAULTS.agent.contextCaps`，2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表）。有效窗口 = min(模型窗口, 该档上限 × 1024)：模型窗口小于上限时用模型窗口，大于时用上限。**加档必须同批加本表的键**：`window-policy.mjs` 的 `contextCapTokens` 按档位取键，缺键 ⇒ `undefined × 1024` = NaN ⇒ 有效窗口 NaN。
+`agent.contextCaps` 是五个键的对象：`{ tiny, normal, engineering, tangping, naked }`，值 = 正整数 K，缺省 512 / 1024 / 1024 / 1024 / 1024（`config-defaults.mjs` 的 `DEFAULTS.agent.contextCaps`，2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表，naked 随 #264 第五档同轮入表）。有效窗口 = min(模型窗口, 该档上限 × 1024)：模型窗口小于上限时用模型窗口，大于时用上限。**加档必须同批加本表的键**：`window-policy.mjs` 的 `contextCapTokens` 按档位取键，缺键 ⇒ `undefined × 1024` = NaN ⇒ 有效窗口 NaN。
 
 读取：`window-policy.mjs` 的 `resolveContextCaps(config)` 把三键归一（缺键与非法值回 DEFAULTS），`contextCapTokens(provider)` 给出 token 封顶，`effectiveWindow` 与 `budgetOf` 各处封一次顶。
 

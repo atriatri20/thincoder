@@ -83,7 +83,8 @@ async function computeEditGraphNote(agent, tool, args) {
    // 与 turn-loop 被动未读包同判据同键（那边在 passiveGraphGuard 上闸）。显式 repo_graph 查询不读本键。
    if (agent.config?.agent?.injectGraphHints === false) return null
    // 躺平档（台账 #263）：图谱被动注入关闭——与 turn-loop passiveGraphGuard 同判据同键源。
-   if (resolveWorkMode(agent.config?.agent) === "tangping") return null
+   // 躺平档与裸奔档（台账 #263 ∥ #264）：图谱被动注入关闭——两档都把「交给模型自己决定」写进了语义。
+   if (resolveWorkMode(agent.config?.agent) === "tangping" || resolveWorkMode(agent.config?.agent) === "naked") return null
   const rawPaths = toolTouchPaths(tool, args)
   const codePaths = rawPaths
     .filter((p) => typeof p === "string" && GRAPH_CODE_FILE_RE.test(p))

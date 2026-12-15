@@ -65,7 +65,7 @@ export const BUDGET_FLOOR_TOKENS = 1
 
 /**
  * 有效窗口（§2.1）：本 run 参与预算算式和一切上下文百分比分母的输入窗口。它 = min(模型窗口, 档位上限)，
-  * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal ∥ engineering ∥ tangping 封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表），四键都可经 `/config` 改。
+  * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal ∥ engineering ∥ tangping ∥ naked 封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表，naked 随 #264 第五档同轮入表），五键都可经 `/config` 改。
  * 模型事实仍只由 `providerSpec` 回答，本档不改它；渠道在配置里用 `modelContext` 按模型声明了覆盖时，
  * 解析链把覆盖值排在规格之前，本函数随之取覆盖值——覆盖是渠道事实，不是档位策略。
  * 窗口派生的一切读数（threshold ∥ limit ∥ 尾部两式 ∥ 百分比分母）全从本函数取，端侧不另立算式。

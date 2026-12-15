@@ -60,6 +60,9 @@ async function selectWorkMode(ctx, target, command) {
   if (target === "tangping") {
     pushLine("  → minimal mode: one-line persona, tools only — docs/rules/memories/graph hints and planning are all off", C.dim)
   }
+  if (target === "naked") {
+    pushLine("  → naked mode: one-line persona, `bash` is the only tool — everything else off (docs/rules/memories/graph hints/planning)", C.dim)
+  }
 }
 
 export async function handleEngCommand(ctx) {
@@ -75,6 +78,11 @@ export async function handleTinyCommand(ctx) {
 export async function handleTangpingCommand(ctx) {
   const current = resolveWorkMode(ctx.agent.config?.agent)
   await selectWorkMode(ctx, current === "tangping" ? "normal" : "tangping", "/tangping")
+}
+
+export async function handleNakedCommand(ctx) {
+  const current = resolveWorkMode(ctx.agent.config?.agent)
+  await selectWorkMode(ctx, current === "naked" ? "normal" : "naked", "/naked")
 }
 
 export async function handleNormalCommand(ctx) {

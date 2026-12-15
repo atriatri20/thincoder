@@ -12,8 +12,8 @@
  * `config-migrate.mjs` 的 `WORK_MODES` 是权威值域（Node 面直接 import 它），本件是其 browser 镜像——
  * 加档改核 + 改本件两处，parity 测试保证不漂。
  */
-/** 工作模式值域（四档；权威单源 = 核 `config-migrate.mjs`，本件为 browser 镜像，parity 锁）。 */
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping"])
+/** 工作模式值域（五档；权威单源 = 核 `config-migrate.mjs`，本件为 browser 镜像，parity 锁）。 */
+export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping", "naked"])
 /** 旧值读取别名（CONFIG §5.4）：`minimal` 是 `tiny` 的历史写法，只在读取口归一，写面不收旧值。 */
 export const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })
 /** 旧值归一（读取口单源）：只换别名、不判合法——合法性仍由 `WORK_MODES.includes` 判。 */

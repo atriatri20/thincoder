@@ -40,6 +40,7 @@ export const EN_CORE = Object.freeze({
   "slash.desc.eng": "toggle engineering ↔ normal work mode",
   "slash.desc.tiny": "toggle tiny ↔ normal work mode",
   "slash.desc.tangping": "toggle tangping ↔ normal work mode (one-line persona, tools only)",
+  "slash.desc.naked": "toggle naked ↔ normal work mode (one-line prompt, bash only)",
   "slash.desc.normal": "select normal work mode",
   "slash.desc.new": "start a new chat",
   "slash.desc.help": "this list",
@@ -82,6 +83,7 @@ export const EN_CORE = Object.freeze({
   "toolbar.modeNormal": "NORMAL",
   "toolbar.modeEngineering": "ENG",
   "toolbar.modeTangping": "TANGPING",
+  "toolbar.modeNaked": "NAKED",
   "toolbar.settings": "Settings",
   // 控件面 a11y 九键（car2 批——新键：en = 核件现值；zh 新撰）
   "toolbar.sendMessage": "Send message",

@@ -529,8 +529,9 @@ async function runTurnLoopBody(agent, {
     // 本路（被动未读包）在此闸掉；改码软提示在 computeEditGraphNote 首行同判据闸掉。显式 repo_graph 查询不读本键。
      const passiveGraphGuard = depth === 0 && !upstreamTurn && !agent.planMode
        && agent.config?.agent?.injectGraphHints !== false
-       // 躺平档（台账 #263）：图谱被动注入关闭——「其他都交给模型自己决定」，未读包不注入。
-       && resolveWorkMode(agent.config?.agent) !== "tangping"
+   // 躺平档与裸奔档（台账 #263 ∥ #264）：图谱被动注入关闭——未读包不注入。
+        && resolveWorkMode(agent.config?.agent) !== "tangping"
+        && resolveWorkMode(agent.config?.agent) !== "naked"
     if (planningCfg || passiveGraphGuard) {
       recordPlanningTurnOutcome(planningState, {
         results, toolByName, cwd: agent.cwd, sessionFullReadFiles: agent._graphFullReadFiles,

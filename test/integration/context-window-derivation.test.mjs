@@ -231,7 +231,7 @@ test("CLI 68B 档位上下文上限三键：缺键取 512/1024/1024，显式 128
   _setConfigPathForTest(cfgPath)
   t.after(() => { _resetConfigPathForTest(); removeTempDirBestEffort(proj) })
   const loaded = loadConfig()
-  assert.deepEqual(loaded.agent.contextCaps, { tiny: 512, normal: 1024, engineering: 2048, tangping: 1024 }, "0 与 \"abc\" 回落缺省键，2048 照收，tangping 补键取缺省 1024（resolveContextCaps 按 WORK_MODES 补齐缺档）")
+  assert.deepEqual(loaded.agent.contextCaps, { tiny: 512, normal: 1024, engineering: 2048, tangping: 1024, naked: 1024 }, "0 与 \"abc\" 回落缺省键，2048 照收，tangping ∥ naked 补键取缺省 1024（resolveContextCaps 按 WORK_MODES 补齐缺档）")
   assert.equal(policyBudget(loaded.provider, undefined, undefined, loaded).window, 524_288, "tiny 档 + contextCaps.tiny 非法 ⇒ 缺省 512K")
   assert.equal(readFileSync(cfgPath, "utf8").includes("\"tiny\": 0"), true, "磁盘原文逐字仍写着用户手写的 0（装载只动内存镜像）")
 

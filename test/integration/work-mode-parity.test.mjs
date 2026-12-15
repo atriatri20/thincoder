@@ -29,9 +29,11 @@ test("工作模式值域双源逐字相等（核 = browser 面镜像；漂移即
   assert.deepEqual([...RENDER_WORK_MODES], [...CORE_WORK_MODES])
 })
 
-test("tangping 档在两份单源都在场（#263 第四档回归锁）", () => {
+test("tangping 档与 naked 档在两份单源都在场（#263 第四档 ∥ #264 第五档回归锁）", () => {
   assert.ok(CORE_WORK_MODES.includes("tangping"))
   assert.ok(RENDER_WORK_MODES.includes("tangping"))
+  assert.ok(CORE_WORK_MODES.includes("naked"))
+  assert.ok(RENDER_WORK_MODES.includes("naked"))
 })
 
 /** browser 面消费方的值域取件路径表（档 → 期望的 import 单源字面）。 */
@@ -60,7 +62,7 @@ test("browser 面六处消费方一律 import 镜像单源（本地零硬编码�
 })
 
 /** Node 面（server src 的会话写径）取值域的路径断言——值域等价链 = 镜像 == 核，已在首条锁死。 */
-test("盒内壳保留本地表且已含第四档（离线自足例外·登记在册）", () => {
+test("盒内壳保留本地表且已含第四与第五档（离线自足例外·登记在册）", () => {
   const src = readFileSync(join(REPO, "thincoder-server/deploy/sandbox/member-shell/core-run-util.mjs"), "utf8")
-  assert.match(src, /Object\.freeze\(\s*\[\s*"tiny"\s*,\s*"normal"\s*,\s*"engineering"\s*,\s*"tangping"\s*\]\s*\)/)
+  assert.match(src, /Object\.freeze\(\s*\[\s*"tiny"\s*,\s*"normal"\s*,\s*"engineering"\s*,\s*"tangping"\s*,\s*"naked"\s*\]\s*\)/)
 })

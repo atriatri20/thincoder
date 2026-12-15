@@ -43,6 +43,7 @@ export const ZH_CORE = Object.freeze({
   "slash.desc.eng": "切换工程 ↔ 普通工作模式",
   "slash.desc.tiny": "切换极简 ↔ 普通工作模式",
   "slash.desc.tangping": "切换躺平 ↔ 普通工作模式（单句人格申明，只注工具）",
+  "slash.desc.naked": "切换裸奔 ↔ 普通工作模式（单句提示词，只注 bash）",
   "slash.desc.normal": "选择普通工作模式",
   "slash.desc.new": "新建会话",
   "slash.desc.help": "本清单",
@@ -85,6 +86,7 @@ export const ZH_CORE = Object.freeze({
   "toolbar.modeNormal": "NORMAL",
   "toolbar.modeEngineering": "ENG",
   "toolbar.modeTangping": "TANGPING",
+  "toolbar.modeNaked": "NAKED",
   "toolbar.settings": "设置",
   // 控件面 a11y 九键（car2 批——新键：en = 核件现值；zh 新撰）
   "toolbar.sendMessage": "发送消息",

@@ -26,13 +26,13 @@ export class ShellError extends Error {
   }
 }
 
-/** 会话布尔开关与四档工作模式。旧 engineering 只在读面迁移，不进入写面。
+/** 会话布尔开关与五档工作模式。旧 engineering 只在读面迁移，不进入写面。
  *  本表是**有意保留的本地副本**（盒镜像离线自足——不依赖宿主 node_modules），故值域加档必须同批改这里：
  *  第四档 `tangping` 曾在本批首版漏加，致 server 侧按四档放行、盒内按三档拒写（成员面 PATCH `mode:"tangping"`
- *  被 `core-run.mjs` 的 `updateSession` 拒为 `非法工作模式`）。两面不漂移由
- *  `test/integration/work-mode-parity.test.mjs` 的盒内壳档锁住。 */
+ *  被 `core-run.mjs` 的 `updateSession` 拒为 `非法工作模式`）。第五档 `naked`（#264）同批加。
+ *  两面不漂移由 `test/integration/work-mode-parity.test.mjs` 的盒内壳档锁住。 */
 export const FLAG_KEYS = Object.freeze(["autoApprove", "planMode", "advisorGuard"])
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping"])
+export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping", "naked"])
 /** 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法，只在读取口归一——写面仍只收旧值外的三档。 */
 const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })
 const normalizeMode = (mode) => LEGACY_MODE_ALIASES[mode] ?? mode

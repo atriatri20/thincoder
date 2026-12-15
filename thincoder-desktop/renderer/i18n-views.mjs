@@ -107,11 +107,12 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.other": "Other Roles Pool",
     "settings.agent.poolLimits.advisor": "Advisor Review Pool",
     "settings.agent.compactThreshold": "Compact Threshold (empty or 0 = auto — derived from the window and the output reserve; whole numbers)",
-    // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024。空控制 = 不回写。
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。空控制 = 不回写。
     "settings.agent.contextCaps.tiny": "Context cap — tiny (K)",
     "settings.agent.contextCaps.normal": "Context cap — normal (K)",
     "settings.agent.contextCaps.engineering": "Context cap — engineering (K)",
     "settings.agent.contextCaps.tangping": "Context cap — tangping (K)",
+    "settings.agent.contextCaps.naked": "Context cap — naked (K)",
     "settings.agent.keepToolTurns": "Tool turns kept (0 = keep all — whole numbers)",
     "settings.agent.verifyGuard": "Verify Guard (push to verify before finishing)",
     "settings.agent.consultTurns": "Turn limit",
@@ -324,11 +325,12 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.other": "其他角色并发池",
     "settings.agent.poolLimits.advisor": "advisor 评审池",
     "settings.agent.compactThreshold": "压缩阈值（留空或 0 = 自动——按当前窗口与输出预留现算；只收整数）",
-    // 档位上下文上限四键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024。空控制 = 不回写。
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。空控制 = 不回写。
     "settings.agent.contextCaps.tiny": "上下文上限 · tiny（K）",
     "settings.agent.contextCaps.normal": "上下文上限 · normal（K）",
     "settings.agent.contextCaps.engineering": "上下文上限 · engineering（K）",
     "settings.agent.contextCaps.tangping": "上下文上限 · tangping（K）",
+    "settings.agent.contextCaps.naked": "上下文上限 · naked（K）",
     "settings.agent.keepToolTurns": "保留几轮工具记录（0 = 全部保留；只收整数）",
     "settings.agent.verifyGuard": "Verify 守卫（完成前回推 verify）",
     "settings.agent.consultTurns": "轮数上限",

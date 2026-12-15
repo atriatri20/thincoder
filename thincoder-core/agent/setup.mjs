@@ -103,6 +103,9 @@ export async function prepareRun(agent, input, callbacks, {
   // 全部被动注入关闭——文档 ∥ 项目规则 ∥ 记忆三开关在此强制为关（先于用户配置判据），
   // 依赖大纲不构建；规划步与图谱被动提示的闸在各自消费点（planning-step ∥ turn-loop ∥ dispatch-run）。
   const tangping = mode === "tangping"
+  // 裸奔档（台账 #264）：躺平档的全部闸 + 工具表只留 `bash` 一件（见下方工具合成行的 naked 支）——
+  // 「不光提示词只有一句，连工具也只注入一个 bash，其他都不提供」。
+  const naked = mode === "naked"
   // 会话头块里的依赖大纲正文（最贵的一项）：只在 depth 0 构建，新建与续跑各构一次（见下方 depth-0 块）。
   // 声明在这里是因为它在 `if (!resume)` 之外被消费：下面的会话头块写入不判 depth。
   let outline = ""
@@ -111,11 +114,11 @@ export async function prepareRun(agent, input, callbacks, {
   const threshold = resolveCompactThreshold(agent.config?.agent?.compactThreshold, agent.provider, agent.config).value
   // 注入开关（PROMPT-SYSTEM.md §6.24 · 台账 #1420）：判据 `!== false`（缺省 = 现行为零变）——
   // 逐 run 现读 `agent.config` ⇒ `settings` 工具 ∕ `/config` 写入后本会话下一次组装即生效。
-  const injectDocs = !tiny && !tangping && agent.config?.agent?.injectDocs !== false
+  const injectDocs = !tiny && !tangping && !naked && agent.config?.agent?.injectDocs !== false
   // 2026-10-15（PROMPT-SYSTEM.md §6.27 · 台账 #1465）：项目指令块独立开关——与 `injectDocs`
   // 完全正交（用户 05:05 裁）；判点 = 下方 `projectRules` 装配支（原读 `injectDocs` ⇒ 换读本变量）。
-  const injectProjectRules = !tangping && agent.config?.agent?.injectProjectRules !== false
-  const injectMemories = !tiny && !tangping && agent.config?.agent?.injectMemories !== false
+  const injectProjectRules = !tangping && !naked && agent.config?.agent?.injectProjectRules !== false
+  const injectMemories = !tiny && !tangping && !naked && agent.config?.agent?.injectMemories !== false
 
   agent._lastPromptTokens = null
   agent._usageAt = null
@@ -192,8 +195,8 @@ export async function prepareRun(agent, input, callbacks, {
     await pushPeerReminder(agent)
     // 依赖大纲：会话头块里最贵的一项。构建坐在这里而不是 `if (!resume)` 里——续跑那一趟装回的线上没有块，
     // 正需要重算一次；新建与续跑各构一次，`tiny` 档由 `sessionOutlineOf` 自己跳过；
-    // `tangping` 档在调用点直接跳过（最贵的一项，与「只注工具」相悖）。
-    outline = tangping ? "" : await sessionOutlineOf(agent)
+     // `tangping` 档在调用点直接跳过（最贵的一项，与「只注工具」相悖）；`naked` 同判（#264）。
+     outline = tangping || naked ? "" : await sessionOutlineOf(agent)
   }
   // A1（§2.5——端壳编辑器上下文注入，序位 = env/peer 之后、time 之前）：端采集内容写 A 段 `editor` 格
   // （N 条并成一条，条间换行）；缺省 null ⇒ 零行为。
@@ -229,10 +232,16 @@ export async function prepareRun(agent, input, callbacks, {
     decorate: toolDecorate,
   })
   // 两段式：绑定值（基础集）→ 家族段 → caller 注入面（§2.3F 不相交义务在注入方），再按名码点排序保前缀缓存稳定。
-  const tools = sortToolsByName([...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])])
+  const tools = sortToolsByName([
+    // 裸奔档（台账 #264）：工具表只留 `bash` 一件——用户裁「连工具也只注入一个 bash，其他都不提供」。
+    // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
+    // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
+    ...(naked && depth === 0 ? [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])].filter((t) => t?.name === "bash") : []),
+    ...(naked && depth === 0 ? [] : [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])]),
+  ])
   // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode；`agent._role === "consult"` 取完整档
   // ——consult 与主链共用这处装配，取会话档就等于把 requirements §9.1「独立基底不被极简装配改写」撤掉。
-  const toolMode = agent._role === "consult" ? "normal" : mode
+  const toolMode = agent._role === "consult" ? "normal" : (mode === "naked" ? "normal" : mode)
   const toolSchemas = tools.map((tool) => toOpenAISchema(tool, toolMode))
   const toolByName = new Map(tools.map((t) => [t.name, t]))
   agent._onTaskUpdate = callbacks.onTaskUpdate
@@ -257,7 +266,9 @@ export async function prepareRun(agent, input, callbacks, {
       ? "consult"
       : tangping && depth === 0
         ? "tangping"
-        : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
+        : naked && depth === 0
+          ? "naked"
+          : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
           ? (engChildRole ?? "engineering")
           : (depth === 0 ? "normal" : agent._role ?? "normal"),
     mode,
