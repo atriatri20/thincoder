@@ -21,6 +21,10 @@ import { flattenHistory } from "@thincoder/core/context.mjs" // 回退支拍平�
 const TITLE_BREAK_RE = /[\r\n\t\v\f\u0085\u2028\u2029]/g
 export function singleLineTitle(s) { return typeof s === "string" ? s.replace(TITLE_BREAK_RE, " ") : s }
 
+// ---------- 工作模式横幅（五档闭集恒显——用户 2026-12-15 裁定：normal 在内五档全显式，不再只特判 ENG/TINY）----------
+/** 档名 → 横幅词面（值域闭集 = 核 `WORK_MODES`，`resolveWorkMode` 的返回值必在表内）。 */
+const MODE_LABELS = { tiny: "TINY", normal: "NORMAL", engineering: "ENG", tangping: "TANGPING", naked: "NAKED" }
+
 // ---------- status bar slash-command hints ----------
 const SLASH_HINTS = {
   "/config": "open config menu",
@@ -53,9 +57,12 @@ export function renderStatus(state, agent, cols, slashCommands) {
   const autoBanner = agent.autoApprove ? `${C.warn} AUTO${ansi.reset}${ansi.dim}│` : ""
   const planBanner = agent.planMode ? `${C.tool} PLAN${ansi.reset}${ansi.dim}│` : ""
   const advisorBanner = agent.config?.advisor?.guard === true ? `${C.advisor} ADVISOR${ansi.reset}${ansi.dim}│` : ""
-  const engBanner = agent.config?.agent?.engineering ? `${C.advisor} ENG${ansi.reset}${ansi.dim}│` : ""
-  const tinyBanner = resolveWorkMode(agent.config?.agent) === "tiny" ? `${C.tool} TINY${ansi.reset}${ansi.dim}│` : ""
-  const bannerPrefix = (agent.planMode ? " PLAN│ " : "") + (agent.autoApprove ? " AUTO│ " : "") + (agent.config?.advisor?.guard === true ? " ADVISOR│ " : "") + (agent.config?.agent?.engineering ? " ENG│ " : "") + (resolveWorkMode(agent.config?.agent) === "tiny" ? " TINY│ " : "")
+  // 模式横幅读核 `resolveWorkMode` 单源（旧 ENG 布尔不再作显示判据——mode 是唯一权威，CONFIG §5.4）；
+  // 五档恒显（2026-12-15 用户裁定），色面保留既有区分：engineering 亮绿，其余 tool 青。
+  const mode = resolveWorkMode(agent.config?.agent)
+  const modeColor = mode === "engineering" ? C.advisor : C.tool
+  const modeBanner = `${modeColor} ${MODE_LABELS[mode]}${ansi.reset}${ansi.dim}│`
+  const bannerPrefix = (agent.planMode ? " PLAN│ " : "") + (agent.autoApprove ? " AUTO│ " : "") + (agent.config?.advisor?.guard === true ? " ADVISOR│ " : "") + ` ${MODE_LABELS[mode]}│ `
   // 第 33 批（TUI.md §4 状态栏与活动）：attention 态 = chip 行首 + 整行注意力色对包裹（blocked >
   // awaiting；blocked 内 permission > question——与按键分发优先级同序）；平态零注入。
   const kind = attentionKind(state)
@@ -64,7 +71,7 @@ export function renderStatus(state, agent, cols, slashCommands) {
   const attentionPad = chip ? `${chip} │ ` : ""
   // 宽度预算（N9④）：chip 占位计入——整行仍 ≤ cols − 1（既有口径）。
   const statusMax = cols - 1 - (bannerPrefix ? stringWidth(bannerPrefix) : 0) - (attentionPad ? stringWidth(attentionPad) : 0)
-  const inner = `${ansi.dim}${planBanner}${autoBanner}${advisorBanner}${engBanner}${tinyBanner}${sliceByWidth(statusLine, Math.max(10, statusMax))}`
+  const inner = `${ansi.dim}${planBanner}${autoBanner}${advisorBanner}${modeBanner}${sliceByWidth(statusLine, Math.max(10, statusMax))}`
   // 负向锁（TUI.md §4 状态栏与活动）：attention 为 null ⇒ 半态路径逐字节等价（不经包裹 / 零字节注入）。
   if (!chip) return `${inner}${ansi.reset}`
   // 底色存活（TUI.md §4 状态栏与活动）：既有内容含内部 ansi.reset（banner / ctx 警示段）——每次内部复位后

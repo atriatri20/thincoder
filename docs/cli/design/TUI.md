@@ -58,6 +58,8 @@ provider 错误显示脱敏原因、Provider/Model 和 Retry 三键面：`y` 重
 
 状态栏组合模式、耗时、usage、上下文、标题、timer、团队态与当前 busy/队列提示；所有读数缺失时不伪造。
 
+**工作模式横幅（五档恒显，2026-12-15 用户裁定）**：模式档常显于横幅前缀簇（PLAN ∥ AUTO ∥ ADVISOR 之后），值域 = 核 `WORK_MODES` 五档闭集（TINY ∥ NORMAL ∥ ENG ∥ TANGPING ∥ NAKED），读取口 = 核 `resolveWorkMode` 单源——旧 `engineering` 布尔不再作显示判据。色面保留既有区分：engineering 亮绿，其余档青色。加档进 `WORK_MODES` 时端侧词面表补一行即入表，不再逐档写特判。
+
 usage 段的刷新点：每个模型响应一到（`tool-events.mjs` 的 `onUsage`，由 `agent/turn-loop.mjs` 在响应处直接调）就排一帧。旧做法只在累加后不排帧，读数落到下一个可见事件或 ticker 拍——旧行为最多滞后一个 ticker 拍（`agent-turn.mjs` 的 1s ticker 兜底），刷新点不在 usage 到达时刻。排帧口名是 `scheduleRender`，它实绑 `render`（`turn-face.mjs` 的 `scheduleRender: render`）；`render` 先置 `renderRequested` 再转给 `render-loop.mjs` 的 `scheduleRender` 出帧（16ms 节流 + 行 diff）。直接调后者而 `renderRequested` 为假时，它在 `if (!renderRequested) return` 处静默返回，不出帧。
 
 usage 段的口径：**整会话总流量**（用户 2026-11-28 23:21 裁定）。
