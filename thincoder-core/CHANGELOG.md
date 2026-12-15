@@ -3,6 +3,22 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.5] — 2026-12-15
+
+### Added
+
+- **桌面控制工具 `desktop_control`**：Windows 桌面鼠标 ∥ 键盘面——move ∥ click ∥ double ∥ right ∥ middle ∥ down ∥ up ∥ scroll ∥ drag ∥ type ∥ key ∥ hotkey ∥ focus；物理像素坐标（SetProcessDPIAware），视觉闸同 `screen_capture`；可选 `verify` 动作后回读屏捕（同一回执 `{ text, images }`）。仅 Windows。
+- **屏捕工具 `screen_capture`**：拍本地屏幕（含 `region`）→ `{ text, images }`；本地 TUI 调试与 ssh 远端 TUI（画面画在本地终端）两场景；非视觉模型显式拒。
+- **`read_image` 远端取图**：新增 `sshId` + `remotePath` 两参，一步取远端截图（经既有 ssh 传输链拉回暂存点）。
+- **browser 可观测与输入扩展**：`console` ∥ `network` ∥ `select` ∥ `upload` ∥ `back` ∥ `resize` ∥ `find` 七类动作 + 页面 dialog 自动兜底；动作表 19 → 26。
+- **browser 单段式截图 `shot`**：单段返回 `{ text, images }`（原 `screenshot` 落盘路径逐字不变，KD-31）。
+- **bash 描述携带执行器身份**：工具描述顶部 `Actual executor: <name> <version>` 行，锚 `{{identity:shell-line}}` 由装配每次替换。
+- **naked 工具面扩到三件**：`bash` ∥ `read_image` ∥ `websearch`（`NAKED_TOOL_WHITELIST` 闭集）。
+
+### Changed
+
+- **naked 档注入面收干净**：会话头块 ∥ 时间提醒 ∥ 自动审批状态行 ∥ bash 回执 hint ∥ 知识锚内联 ∥ 描述展开的 naked 支（`setup-reminders.mjs` ∥ `helpers.mjs` ∥ `setup.mjs` ∥ `prompt-files.mjs` ∥ `shared.mjs` ∥ `bash.mjs`）。
+
 ## [0.12.4] — 2026-12-15
 
 ### Added

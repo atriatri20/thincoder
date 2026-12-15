@@ -2,6 +2,16 @@
 
 All notable changes to ThinCoder Desktop are documented here.
 
+## [0.12.4] — 2026-12-15
+
+### Added
+
+- **随核升 0.12.5**：内嵌核带 `desktop_control` ∥ `screen_capture` 工具、browser 可观测与输入扩展、read_image 远端取图、bash 描述执行器身份。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.5`（随核本次发行）。
+
 ## [0.12.3] — 2026-12-14
 
 ### Added

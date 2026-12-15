@@ -2,6 +2,17 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.5] — 2026-12-15
+
+### Added
+
+- **新工具上架**：`desktop_control` ∥ `screen_capture` 进 VSC 工具表与多模态门（`tool-table.mjs` ∥ `src/tools/index.mjs`）；browser `shot` ∥ `console` ∥ `network` ∥ `select` ∥ `upload` ∥ `back` ∥ `resize` ∥ `find` 随核同步到 26 动作。
+
+### Changed
+
+- **随核升 0.12.5**：内嵌核带 desktop_control ∥ screen_capture ∥ browser 可观测输入扩展 ∥ read_image 远端取图 ∥ bash 描述执行器身份。
+- **依赖核声明收正**：`^0.12.5`（随核本次发行）。
+
 ## [0.12.4] — 2026-12-15
 
 ### Added

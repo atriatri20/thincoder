@@ -256,6 +256,10 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.89 (2026-12)
+- **Core `^0.12.5`** — new `desktop_control` and `screen_capture` tools; browser console/network/select/upload/back/resize/find actions plus single-step `shot`; `read_image` remote fetch (`sshId` + `remotePath`); bash tool description carries the actual executor identity; naked mode tool whitelist (bash / read_image / websearch).
+- The status bar now shows all five work modes; `/naked` and `/config` copy lists the three naked tools.
+
 ### 0.12.88 (2026-12)
 - **Core `^0.12.4`** — two new work modes: `/tangping` (one-line persona, tools only) and `/naked` (one-line prompt, bash-only); glob dialect revision (separator-less patterns match file names at any depth); repo_graph query-signal improvements.
 - `/config` menus cover all five modes; new `agent.injectGraphHints` switch (passive graph hints on/off).

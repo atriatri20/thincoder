@@ -1,3 +1,14 @@
+## [0.12.89] — 2026-12-15
+
+### Added
+
+- **状态栏工作模式横幅五档恒显**：tiny ∥ normal ∥ engineering ∥ tangping ∥ naked 均显式标出（`resolveWorkMode` 单源读取；normal/tangping/naked 不再零显式）。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.5`（随核本次发行——含 desktop_control ∥ screen_capture 工具、browser 可观测与输入扩展、read_image 远端取图、bash 描述执行器身份等）。
+- **`/naked` ∥ `/config` 的 naked 文案改列三件工具**（bash ∥ read_image ∥ websearch）。
+
 ## [0.12.88] — 2026-12-15
 
 ### Added
