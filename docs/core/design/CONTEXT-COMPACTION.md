@@ -307,7 +307,7 @@ return out
 
 ### 注入贴在哪一条消息上
 
-A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，十格的次序照旧；并成一块发生在上节装配线的循环之后（独立追加，不进循环）。
+A 段逐格存这个形不变：`setInject` 与 `agent._inject` 不动，九格的次序照旧；并成一块发生在上节装配线的循环之后（独立追加，不进循环）。
 
 九个名字的去向：`compaction-summary` 仍单独排在对话之前；其余八格——`plan` ∥ `work-state` ∥ `peer` ∥ `time` ∥ `mode` ∥ `turn-domain` ∥ `run-overlay` ∥ `editor`——按格序并进同一块。`agent-tools/context.mjs` 读 `_inject` 逐格取内容的那个面因此零改。
 
@@ -479,7 +479,7 @@ renderer 的 `namedOut` 只做既有 P14 归一（空 ∥ 非数 ⇒ 零发送�
 - `flattenHistory` · `none found:` 查过 `thincoder-core/token-window.mjs`（`splitHistory` 在拍平视图上算，但拍平本身由调用方 `...agent.history` 展开完成）∥ `thincoder-core/escape.mjs`（`stripLocalMessageFields` 剥本地字段，不拍平）——三个调用方各自展开一份，没有单点。
 - `flatIndexOf` ∥ `positionOf` · `none found:` 查过 `thincoder-core/token-window.mjs`——切点只在 `splitHistory` 内部消费，两向换算都没有同形面。两向同住一档（`thincoder-core/context-push.mjs`）：一处换算住在两个家里，迟早有一处按旧口径算。
 - `pushInject` ∥ `retain` · `existing but unusable:` `thincoder-core/context-push.mjs` 的 `pushReal`（写对话，双写人读线与记录存储）与 `pushRecord`（只写人读线）：两个都不进待发队、也不进累积段。
-- `setInject` · `existing but unusable:` 先例已存在但是各自持有：`thincoder-core/agent/setup-reminders.mjs` 的 `pushManifestStateReminder` 用 `agent._manifestLine` 活体引用 + `history.splice(i, 1)` + `history.push(...)` 做到「写一条即换掉旧的」；它没有共用入口，而 A 段有十格，每格各持一份引用就是十份要各自维护的位置。
+- `setInject` · `existing but unusable:` 先例已存在但是各自持有：`thincoder-core/agent/setup-reminders.mjs` 的 `pushManifestStateReminder` 用 `agent._manifestLine` 活体引用 + `history.splice(i, 1)` + `history.push(...)` 做到「写一条即换掉旧的」；它没有共用入口，而 A 段有九格，每格各持一份引用就是九份要各自维护的位置。
 - `agent._inject` · `existing but unusable:` 载体的位置本身在——`thincoder-core/agent.mjs` 的构造字面量里有 `_pendingReminders: []`（待发队，与 `_pendingTimers`、`_lastPromptTokens` 相邻），那是 B 段要替换的那一格（下一条）。A 段的固定格容器不在那一带：`_compactCheckpoint` 是压缩产物，装不下环境快照。
 - `agent._pendingInject` · `existing:` `thincoder-core/agent.mjs` 的 `_pendingReminders: []`——待发队已经在，与 `_pendingTimers`、`_lastPromptTokens` 相邻；本设计替换它：名字改 `_pendingInject`，条目从纯字符串升级为消息 `{ role, content }`。写入与消费点同改：`agent-tools/plan.mjs` ∥ `agent-tools/eng.mjs` ∥ `agent/setup.mjs` ∥ `agent/post-turn.mjs` ∥ `agent/record-results.mjs`（这一处删除）∥ `agent-tools/skill.mjs`（改落 C，技能块进累积段）∥ 异步族十档与 `agent/turn-loop.mjs` 的异步投递（`pushReal` 改 `pushInject`）。槽键同改：`thincoder-core/session.mjs` 落槽、`session-lifecycle.mjs` 恢复、`token-ttl.mjs` 的同源落槽，键名 `pendingInject`；装回时旧键 `pendingReminders` 也认一次，写只写新键（`SESSION.md` §2 的键清单同步）。端侧五处写者同改，它们今天都在裸字符串 push：`thincoder-cli/src/tui/key-modes.mjs`（`agent._pendingReminders = agent._pendingReminders ?? []` 之后 push 一条裸字符串）∥ `thincoder-cli/src/tui/cmd-eng.mjs`（`??= []` 之后 push `ENG_OFF_REMINDER`）∥ `thincoder-cli/src/command-interactive.mjs`（`= … ?? []` 之后 push）∥ `thincoder-desktop/src/main/agent-host.mjs`（MCP 警告消费，`= … ?? []` 之后 push）∥ `thincoder-vscode/src/agent/setup-reminders.mjs`（失败集提醒，`= … ?? []` 之后 push）。这五处的 `??= []` 写法本身就是失败面：字段改名之后它就地复活旧字段，那条提醒既不进待发队也不报错——端侧不报错却失效的一类；处置 = 改成 `pushInject(agent, { role: "user", content })`，不留旧字段的兜底赋值。端侧槽键面两处：`thincoder-vscode/src/agent/run-helpers.mjs` 的 `pendingReminders:` 写、`thincoder-vscode/src/agent/agent-state.mjs` 的 `slot?.pendingReminders` 读，键名与核内同改 `pendingInject`，装回认旧键一次。
 - `agent._retained` · `none found:` 查过 `thincoder-core/agent.mjs` 的构造字面量——没有任何按名字累积的载体；`agent.tasks` 是任务表、`agent._turns` 是轮记录，都不装注入内容。
@@ -1357,9 +1357,9 @@ Task list at compaction (snapshot):
 
 **成功路径与降级路径的分界**：判据 = 有没有摘要。
 
-- **成功路径**：压缩摘要就是摘要正文，一个字都不加。摘要写成了，被它覆盖的过去按摘要用；压缩点之后的轮次不进摘要；在飞工作状态由回注块给出（本节上文）。
+- **成功路径**：压缩摘要 = 摘要正文（+ 任务表快照，`agent.tasks` 非空时，见上「压缩摘要的文本」——两条路径同一处追加）。摘要写成了，被它覆盖的过去按摘要用；压缩点之后的轮次不进摘要；在飞工作状态由回注块给出（本节上文）。
 - `FALLBACK_COMPACTION_SUMMARY`（降级，`thincoder-core/context.mjs`）：摘要失败，中段没有摘要地被丢弃，模型这一侧读不到第二份。它是唯一该说 `Re-verify any state you need with tools before relying on it.` 的地方，该句逐字保留。
-- 两条文本各住一处、互不借用：把降级那句搬进成功路径，读者每次压缩后都会去工具里核一遍自己手上已有的东西，代价是每轮一次多余的全量核查。
+- 两条文本各住一处、互不借用（机制追加的任务表快照两条共用，不属借用）：把降级那句搬进成功路径，读者每次压缩后都会去工具里核一遍自己手上已有的东西，代价是每轮一次多余的全量核查。
 
 **压缩后的第一动作不是重锚**：压缩点之后的轮次不进摘要，它们就在对话线上（该轮的工具过程另有保留窗裁剪，§1「保留窗与跨轮清理」）；拿历史快照去和当下实况核对永远对不上。在飞工作状态由回注块给出，块答不出的才按需读批档 §1 与台账。要读的只有「不在对话里」的那一类——盘上的档、别的会话或子代理的写入，以及被保留窗裁掉的旧工具过程，且只在依赖它时读。
 
@@ -1487,7 +1487,7 @@ Continue from where you left off; read the batch record before acting on these.]
 **本节的函数与常量三问**：
 
 - `compaction-work-state.mjs` · `existing:` 回注块的家就是这一档（`workStateBlock` ∥ `WORK_STATE_*` 三个常量住在这里，`thincoder-core/context.mjs` 静态引它）；块文本只在这一档生成，摘旧由 `agent._inject` 的格位覆盖接手，因此不新立模块、不搬家。放别处不成面：`thincoder-core/context-echo.mjs` 只收回声归并、零 I/O；`thincoder-core/context.mjs` 是压缩面本体，读盘 ∥ 开库 ∥ 收窄混进去会把动态 import 的注意义务漏给每个 import 它的面。
-- `WORK_STATE_REINJECT_PREFIX` · `existing:` `thincoder-core/compaction-work-state.mjs` 已导出这个前缀常量，沿用、角色收成「生成块用」——摘旧版本交给 `agent._inject` 固定次序上的那一格；线上已无按前缀扫旧版本的读取，任务表那段同样写格（§1「连带面」）；不新立常量、不改名。
+- `WORK_STATE_REINJECT_PREFIX` · `existing:` `thincoder-core/compaction-work-state.mjs` 已导出这个前缀常量，沿用、角色收成「生成块用」——摘旧版本交给 `agent._inject` 固定次序上的那一格；线上已无按前缀扫旧版本的读取（任务表已不写格——§1「`tasks` 格已删」）；不新立常量、不改名。
 - `workStateBlock` · `none found:` 查过 `thincoder-core/agent-tools/batch-lifecycle.mjs`（`findInFlightBatch(cwd, bases)` 只回答「唯一在飞批档」，多本在飞即抛）∥ `thincoder-core/agent-tools/batch-ledger-link.mjs`（`resolveBatchLedgerLink` 只回答「某本批档还有没有未结行」，是本档要问的反向）∥ `thincoder-core/ledger-cmd.mjs`（`ledgerQuery` 只出行，不与批档关联）。「在飞批档 + 未结台账行 → 一段文本」没有现成面。
 - `reinjectAfterCompaction` · `existing:` 住 `thincoder-core/context.mjs`、档内不导出：两段各写 A 段自己那一格（`plan` ∥ `work-state`），顺序写死，`workState` 由调用方给、它不读盘；唯一调用点 = 同档 `applyCompression`。不复用 `pushReal` ∥ `pushRecord`（`thincoder-core/context-push.mjs`）：那两个写真实消息与轮记录，回注条是机制产物、进 `agent._inject`、不进 `_fullHistory`。
 
@@ -1495,7 +1495,7 @@ Continue from where you left off; read the batch record before acting on these.]
 
 **需求落点**：本节承载需求 §4「摘要与双线」与 §10「验收」的这几条，一条落本节的一个小节。
 
-- 需求 §4「摘要与双线」的「压缩摘要的文本：成功路径的文本 = 摘要正文 + 压缩时刻的任务表快照（任务表非空时，一次性并入）——不带任何固定说明前缀——前面再叠一段说明只是多花 token。降级路径（摘要没写出来、内容真丢了）仍有一段固定文本，要求重核任何依赖的状态。两条互不借用。」→ 本节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」与「成功路径与降级路径的分界」。
+- 需求 §4「摘要与双线」的「压缩摘要的文本：成功路径的文本 = 摘要正文 + 压缩时刻的任务表快照（任务表非空时，一次性并入；降级路径同样追加）——不带任何固定说明前缀——前面再叠一段说明只是多花 token。降级路径（摘要没写出来、内容真丢了）仍有一段固定文本，要求重核任何依赖的状态。两条互不借用（任务表快照不属借用）。」→ 本节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」与「成功路径与降级路径的分界」。
 - 需求同节「压缩后的第一个动作不是重锚：压缩点之后的对话本体就是这段历史的记录——保留窗每轮裁掉保留轮数之外的旧工具过程，裁完剩下的对话即是记录——不做全量重读；只有不在对话里的那一类（盘上的档、别的会话或子代理的写入，以及被裁掉的旧工具过程）在依赖它时才读。」→ 本节「压缩后的第一动作不是重锚」，落到两个提示词面。
 - 需求 §10「验收」的「压缩成功后不再要求重核对话内已有的状态，只有降级路径（摘要没写出来）仍要求重核；成功路径的压缩摘要 = 摘要正文（+ 任务表快照，任务表非空时），不含任何固定说明前缀文本。」→ 本节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」，以及本档 §10 的那条验证行。
 - 需求 §4「摘要与双线」的「压缩后模型能看到机制回注的在飞工作状态块：在途批档的路径与其既定边界（`§1` 已定决定摘录）、台账未结项及其编号。块只给路径与继续点；未决项的正文留在批档里，按路径读。该块由机制生成，不落机读线（§5），不以摘要作者是否记得为准。读失败时压缩照常完成，且该块不出现；台账库不存在按空账处理，不算读失败，也不得回注「无在飞任务」的断言。」→ 本节「注在哪里」「块的形状」「降级」。
@@ -1548,6 +1548,8 @@ Continue from where you left off; read the batch record before acting on these.]
 **代价**：上一份成功摘要的正文随覆盖消失，只在第一次压缩之前出现过的那批事实，从此在线上与检查点里都没有载体。下一次压缩读到的是降级文本，折不出那批事实——需求 §10「能回答只在第一次压缩前出现过的事实」在这一路失效。这是丢弃降级本来就先说过的损失（§6.1 的 `Re-verify any state you need with tools` 那句），覆盖只是不再假装它没发生。
 
 **一次只出一份**：合并成一份，不并列出「旧摘要 + 新摘要」两段。这是需求 §10「产出的合并摘要仍只有一份，且能回答只在第一次压缩前出现过的事实」的落点：上一次摘要已在输入里，作者只需把旧笔记里的事实折进新笔记。第二次及以后的压缩不带上一次摘要、或输出多份并列，都是不满足。
+
+**任务表快照不进合并摘要**：上一次摘要整段照送给 `buildCompressMessages`（它是回合前缀里 `compaction-summary` 格的原样——换掉就击穿上文的命中段），划界由 `SUMMARIZE_PROMPT` 承担：新加的一条说那一段「Task list at compaction (snapshot):」是时间点状态、不得抄进或折进新笔记（系统会在新摘要之后按当时 `agent.tasks` 自动附上当前快照）。
 
 **合并义务进 `SUMMARIZE_PROMPT`**：上一段那两件事（把旧笔记的事实折进新笔记、输出只有一份）都要落进提示词，不是只写在设计档里——设计档写构造与判据，模型读到的是 `thincoder-core/context.mjs` 的 `SUMMARIZE_PROMPT`。提示词因此补一条要求：上一次摘要已经作为输入给出，把它的内容折进这一份新笔记，产出一份合并摘要；其中的事实一条不省，输出不并列两份。
 
@@ -1692,7 +1694,7 @@ headless 没有回调 ⇒ 全链可选链（`callbacks?.onCompressStart?.` ∥ `
 - 压缩后块住 `agent._inject` 的 `work-state` 那一格（9 格次序里排在 `compaction-summary` ∥ `plan` 之后；装配序在对话之后——`compaction-summary` 是唯一一格装配在对话之前的）；同一会话压两次只留一份。
 - 台账读失败三形下块不出现而压缩照常完成（各留一行 `compaction:work-state-skip` 且 `reason` 对应）；台账库不存在与零条时块照出（条目区可为空）。
 - 块里每条批档行给出项目根相对路径与文档顺序头两条已定决定（超出的报条数）；越限收紧时条目级省略写出条数，字符级截断只留 `…`。
-- 成功路径的压缩摘要就是本次摘要正文逐字（`agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary` 两处同值），开头不含任何固定说明文本；降级压缩摘要（`FALLBACK_COMPACTION_SUMMARY`）与 §6.1「成功路径与降级路径的分界」那条里引的那句逐字相同，且成功路径的压缩摘要里不含 `Re-verify` 句。
+- 成功路径的压缩摘要 = 本次摘要正文（`agent.tasks` 非空时另附任务表快照；`agent._inject` 的 `compaction-summary` 格与 `agent._compactCheckpoint.compactionSummary` 两处同值），开头不含任何固定说明文本；降级路径带 `FALLBACK_COMPACTION_SUMMARY` 那句（任务表非空时同样附快照，所以逐字比较在空任务表下成立），且成功路径的压缩摘要里不含 `Re-verify` 句。
 - 压缩时刻 `agent.tasks` 非空 ⇒ 压缩摘要 = 摘要正文 + 任务表快照（`- [status] title` 行）；空表或缺 `tasks` 字段 ⇒ 摘要正文逐字；`INJECT_SLOTS` 里没有 `tasks` 格，任务表在每轮请求里只随 `compaction-summary` 那一条出现，不再另有逐轮拼接的旧块。
 
 也验证保留窗与跨轮清理按外层轮元素成立：同一份槽重启前后数出同一个保留窗起点、重启后压缩切点与 prune 保护尾照常收紧、`shrinkOversized` 在窗内的消息一条不改、更早轮次的调用与结果在轮登记那一刻离开该轮内层而该轮其余消息原对象原序仍在、中断支的占位结果由发送层按 `tool_call_id` 配对补齐而不在线上、中断注记进待发队、也不在线上。压缩之后登记下一轮时，被清理的仍是窗宽之外那一轮：轮记录侧按 `_turns.length − N`、机读线侧按 `history.length − 1 − N` 各取下标，窗内那一轮的工具调用一条不少。

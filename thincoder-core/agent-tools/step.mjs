@@ -51,8 +51,8 @@ function clampMaxTurns(raw) {
 /**
  * 构造注入到末尾 `role: "tool"` 消息中的分叉指令。
  * 关键不变量：必须以 `role: "tool"` 闭合主会话悬空的 `assistant(tool_calls)`，
- * 绝不追加 `role: "user"` 消息——否则 `assembleRequestMessages` 中的 `turnAt`（最后一条
- * user 消息索引）会后移，导致贴在主会话末尾 user 上的 A 段 8 格搬家并击穿 KV Cache 前缀。
+ * 绝不追加 `role: "user"` 消息——否则它会排进对话段、改写请求后缀（A 段 8 格并成的块
+ * 作为末尾独立一条 user 消息追加在对话之后）而击穿 KV Cache 前缀。
  */
 export function buildStepDirective({ goal, verify, readonly, maxTurns }) {
   const lines = [

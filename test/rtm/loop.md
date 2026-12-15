@@ -106,7 +106,7 @@ escalate 面合入点无角色门，但同样要真子代理回合，本例未�
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
-| 56-1 | 项目根夹具带一本在飞批档与四态各一条台账行；CLI 会话的机读线跨过压缩线（本机假 provider 只回摘要与回复，零外网），安全点自动压一次；随后同一会话再长出新的中段、再压一次 | 压完那一次请求里出现一条以 `[System reminder: work in flight at the moment of compaction:` 起头的块，住 `agent._inject` 的 `work-state` 那一格（9 格固定次序里排在 `compaction-summary` ∥ `plan` 之后）；首请求里 A 块贴在本轮用户消息的副本上、不另占消息位（装配序 `system → C → 压缩摘要 → 对话（头块贴首条真实用户消息、其余 8 格并成一块贴最后一条用户消息）→ B`，`work-state` 的内容随之进这一块），`compaction-summary` 仍在对话之前；`agent.history` 末尾仍是对话最后一条。批档行给项目根相对路径 + `§1` 已定决定摘录，台账行按待讨论 ∥ 待设计 ∥ 在途 ∥ 待核销四态各一行；压两次后全档只剩一条块，且仍住那一格 | — | `test/integration/compaction-work-state-block.test.mjs` |
+| 56-1 | 项目根夹具带一本在飞批档与四态各一条台账行；CLI 会话的机读线跨过压缩线（本机假 provider 只回摘要与回复，零外网），安全点自动压一次；随后同一会话再长出新的中段、再压一次 | 压完那一次请求里出现一条以 `[System reminder: work in flight at the moment of compaction:` 起头的块，住 `agent._inject` 的 `work-state` 那一格（9 格固定次序里排在 `compaction-summary` ∥ `plan` 之后）；首请求里 A 块作为末尾独立一条 user 消息追加（装配序 `system → C → 压缩摘要 → 对话（头块贴首条真实用户消息）→ A 其余 8 格 → B`，`work-state` 的内容随之进这一块），`compaction-summary` 仍在对话之前；`agent.history` 末尾仍是对话最后一条。批档行给项目根相对路径 + `§1` 已定决定摘录，台账行按待讨论 ∥ 待设计 ∥ 在途 ∥ 待核销四态各一行；压两次后全档只剩一条块，且仍住那一格 | — | `test/integration/compaction-work-state-block.test.mjs` |
 | 56-2 | 同一夹具，但把台账库档写成非库内容（在盘、读不开），再压一次 | 压缩照常完成（摘要请求发一次、压缩面板事件一次、无压缩失败），注入段里没有该块、`agent.history` 里零条；压缩摘要照落 | 「库不在盘」不是这一态（那是空账，块照出）——本例只判读失败 | `test/integration/compaction-work-state-block.test.mjs` |
 
 ## CLI 57. 重启后装回的机读线与退出前逐条一致，摘要过的轮不再重装

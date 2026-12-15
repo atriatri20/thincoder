@@ -47,6 +47,23 @@
 ```
 
 ## §3 设计评审（评审子代理）
+
+### 轮次 1（评审子代理）
+
+| # | Severity | Status | Evidence |
+|---|---|---|---|
+| 1 | 🔴 | New | design §6.1「成功路径与降级路径的分界」条「成功路径：压缩摘要就是摘要正文，一个字都不加」 vs 同节「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」 |
+| 2 | 🔴 | New | `context.mjs` 的 `applyCompression` 的 `const summaryText = compactionSummary + taskSnapshotBlock(agent)` × design §10 旧验证行「降级压缩摘要（`FALLBACK_COMPACTION_SUMMARY`）……逐字相同」 |
+| 3 | 🟡 | New | design §6.1 三问 `WORK_STATE_REINJECT_PREFIX` 条「任务表那段同样写格（§1「连带面」）」 |
+| 4 | 🟡 | New | design §1「A 段逐格存这个形不变……十格的次序照旧」与 `existing but unusable:` 条「而 A 段有十格」 vs 同节「A 的闭集 = 9 格」 |
+| 5 | 🟡 | New | `context.mjs` 的 `compressIfNeeded` 的 `agent._compactCheckpoint?.compactionSummary ?? null` × `SUMMARIZE_PROMPT`「no fact from it may be dropped」 |
+| 6 | 🟡 | New | requirement §10「成功路径的压缩摘要 = 摘要正文（+ 任务表快照，任务表非空时）」；RTM 56-1 ∥ 56-2 只钉空表路径 |
+| 7 | 🟡 | New | 批档 §5「验证读数」的「判为夹具时序抖动，与本次改动无关」 |
+| 8 | 🔵 | New | STEP-FORK §2.3「附加在 `line.findLastIndex(m => m?.role === "user")` 处」+ RTM 56-1 与 `session-machine-line-restore` 注释「A 其余 8 格并成一块贴最后一条用户消息」 |
+
+VERDICT: changes-required
+计数：🔴 2 · 🟡 5 · 🔵 1
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
@@ -59,6 +76,17 @@
 - **文档**：设计档 `CONTEXT-COMPACTION.md`（§1 闭集 9 格 + 删格说明 · §6.1「压缩摘要的文本 = 摘要正文（+ 压缩时刻的任务表快照）」 · §6.2 引用 · §10 新增验证行）；需求档 `CONTEXT-COMPACTION.md` §4 与 §10 两条原文；`STEP-FORK.md` §2.3 / §2.5；本档 §6.1 需求落点引文同步。
 - **本批单元测试**：`docs/batches/2026-12-15-task-slot-removal.test.mjs`（4 例，收口时删除）。
 
-**验证读数**：本批单测 4/4 pass；`test/integration/compaction-work-state-block.test.mjs` 2/2 pass；`context-overflow-guard` ∥ `context-window-derivation` ∥ `context-percent-calibrated` 三档 14/14 pass；`session-machine-line-restore.test.mjs` 3/3（第一次跑 CLI 57-1 断言 ⑤ 失败，重跑两次均 3/3 → 判为夹具时序抖动，与本次改动无关）；`doc_check` gate PASS。
+**验证读数**：本批单测 4/4 pass；`test/integration/compaction-work-state-block.test.mjs` 2/2 pass；`context-overflow-guard` ∥ `context-window-derivation` ∥ `context-percent-calibrated` 三档 14/14 pass；`session-machine-line-restore.test.mjs` 3/3（首跑 CLI 57-1 断言 ⑤ 失败：`AssertionError: 重开这一程落盘后线上多出本回合的消息`（file:217，该次 45.9s）；重跑两次均 3/3（21.5s ∥ 7.0s）。**未定因**：判为夹具时序抖动是推断（unverified），记为待复核 flake）；`doc_check` gate PASS。
+
+**评审响应（轮 1 · advisor code: changes-required → 已处理）**：
+- 🔴1 设计档 §6.1「成功路径」句与 §10 验证行改成本批新契约（摘要正文 + 任务表快照）。
+- 🔴2 决定：降级路径同样追加快照（`applyCompression` 一处拼）→ 需求 §4 与设计 §6.1 / §10 措辞同步（「降级路径同样追加」「快照不属借用」）。
+- 🟡3 §6.1 三问的 `WORK_STATE_REINJECT_PREFIX` 条去「任务表那段同样写格」。
+- 🟡4 设计档 §1 两处「十格 / 十份」改九格 / 九份。
+- 🟡5 §6.2 增「任务表快照不进合并摘要」段；`SUMMARIZE_PROMPT` 加一条边界（快照是时间点状态、不得折进新笔记）。
+- 🟡6 RTM 56 承载需求 §10 新条：**协同项**——集成面由用户定，本批不改 RTM，留给用户裁定。
+- 🟡7 §5 验证读数把 flake 判据改为「未定因、待复核」并附首跑断言与重跑读数。
+- 🔵8 STEP-FORK §2.3、rtm 56-1、session-machine-line-restore 注释、step.mjs 注释的贴法描述对齐现机制（末尾独立一条 user 消息）。
+- 🔵9 STEP-FORK §2.5「改动前的实测形态」过程叙述删除（历史留 git）。
 
 ## §6 验证与收口（父代理）
