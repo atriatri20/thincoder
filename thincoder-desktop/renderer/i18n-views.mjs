@@ -219,7 +219,7 @@ export const VIEWS_DICT = Object.freeze({
     "settings.inherit": "Inherit",
     "settings.effortLabel": "Effort",
     "settings.agent.autoThink": "Auto-think (classify task difficulty per turn)",
-    // #1420 #1465 注入开关（PROMPT-SYSTEM.md §6.24 §6.27——值逐字同 VSC `locales/en.json` 同名键）
+    // 注入开关（PROMPT-SYSTEM.md §6.24 §6.27——值逐字同 VSC `locales/en.json` 同名键）：#1420 #1465 三键 + #262 图谱被动注入键
     "settings.injectProjectRules": "Project instruction injection (AGENTS.md / project_rules.md)",
     "settings.injectDocs": "Document injection (automatic relevant-doc recall)",
     "settings.injectGraphHints": "Graph hint injection (passive reminders after search and soft hints after edits)",
@@ -435,7 +435,7 @@ export const VIEWS_DICT = Object.freeze({
     "settings.inherit": "继承",
     "settings.effortLabel": "推理强度",
     "settings.agent.autoThink": "自动思考（按回合分类任务难度）",
-    // #1420 #1465 注入开关（同上——值逐字同 VSC `locales/zh.json` 同名键）
+    // 注入开关（同上——值逐字同 VSC `locales/zh.json` 同名键）：#1420 #1465 三键 + #262 图谱被动注入键
     "settings.injectProjectRules": "项目指令注入（AGENTS.md / project_rules.md）",
     "settings.injectDocs": "文档注入（相关文档自动检索）",
     "settings.injectGraphHints": "图谱提示注入（未读文档提醒与改码软提示）",

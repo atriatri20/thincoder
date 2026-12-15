@@ -51,6 +51,26 @@
 | docs/core/design/PROMPT-SYSTEM.md | 不拆 |
 
 ## §3 设计评审（评审子代理）
+**状态行**：评审通过
+
+
+
+### 轮次 1（评审子代理）
+
+### 评审发现（代码 · 交付验证）
+
+| # | Severity | Status | Evidence |
+|---|----------|--------|----------|
+| 1 | 🟡 | New | `thincoder-desktop/renderer/views/settings-agent.mjs` `agentBody` 文档串：「agent 段体：**具名控件区**（三十键 · P15」——同档表头与 `NAMED_FIELDS` 文档串均写「三十一键」，批档 §5 记「表头「三十键」三处同轮改「三十一键」」，此处漏改。计数按表字面量核：`NAMED_FIELDS` = 31 项。R7c 文档卫生 |
+| 2 | 🔵 | New | 同档表头：「+ **注入开关三键**（#1420 #1465：`agent.injectProjectRules` ∥ `agent.injectDocs` ∥ `agent.injectMemories`」——#262 第四键只在 `NAMED_FIELDS` 文档串里点名，表头族谱未随之扩为四键（`config-defaults.mjs` 同段的族谱注记已扩，两档不同步） |
+| 3 | 🔵 | New | `thincoder-desktop/renderer/i18n-views.mjs` en/zh 两处注释：「#1420 #1465 注入开关（…）」——键集已含 `settings.injectGraphHints`（#262），注释仍列旧两台账号，与同段规划步注释「规划步（CONFIG.md §5.7）」的记账粒度不齐 |
+
+**核对通过的面**（非发现，供结算）：`turn-loop.mjs` `passiveGraphGuard` 追加 `agent.config?.agent?.injectGraphHints !== false` 且 `planningCfg ||` 分支保留规划步 outcome ∥ `dispatch-run.mjs` `computeEditGraphNote` 首行 `=== false` 早退覆盖 routed 与直执行两条调用路径 ∥ 三端 UI 同键同值域（CLI 注入组第 4 项 + view 行 ∥ VSC 读链两环 + 布尔写 + webview + EDIT_FIELDS ∥ 桌面 `NAMED_FIELDS` 第 31 键）∥ `agent-tools/settings.mjs` `TYPE_MAP` 派生自动收录 ∥ en/zh label + Help 四键在场。需求 F17 与设计 §5.9 逐条对上。
+
+VERDICT: pass
+
+计数：🔴 0 ∥ 🟡 1（可选——文档卫生，不阻断）∥ 🔵 2
+
 ## §4 用户批准（主 agent）
 ## §5 实施记录（实施者：主 agent ∥ coder）
 **状态行**：实施完成
@@ -68,3 +88,7 @@
 ## §6 验证与收口（父代理）
 
 **验证读数（2026-12-15）**：lint Syntax OK ×7（turn-loop ∥ dispatch-run ∥ cmd-config ∥ VSC settings ×2 ∥ webview settings-agent ∥ 桌面 settings-agent ∥ i18n-views）∥ en/zh 双 JSON valid（label + Help 四键在场）∥ DEFAULTS.agent.injectGraphHints = true 实读 ∥ 判据三态探针（undefined/true ⇒ 开，false ⇒ 关）∥ settings 工具面在档（TYPE_MAP 自动收录零改）∥ 集成 `doc-anchor-graph` 7/7 ∥ `tool-role-fitting` 3/3 ∥ doc_check gate PASS ×2（四档 + PROMPT-SYSTEM）。**未跑**：仓根全量集成（改动面收在判据单点与三端 UI，定向面已覆盖）∥ 三端真机 UI 走查（VSC/桌面面板未实开——静态走读 + 词键同构对位）∥ TUI 运行时读数。
+
+**评审响应轮（2026-12-15）**：advisor #10 VERDICT pass · 🔴0 ∥ 🟡1 ∥ 🔵2——三条全为桌面两档的计数与台账号文档卫生，已处置：`settings-agent.mjs` 头注「注入开关三键」→「四键（… + #262 `agent.injectGraphHints`）」、`NAMED_FIELDS` 注释同步、`agentBody` 段头「三十键 · P15」→「三十一键 · P15 起累次增键」（陈旧计数随累次增键失效，改为不绑死数字的表述）；`i18n-views.mjs` en ∥ zh 两处台账号注释补 `#262`。lint 三档 Syntax OK。
+
+**补跑读数**：桌面 `work-mode-renderer.test.mjs` 5/5 pass。**跑法如实记账**：首次以 plain `node --test` 直跑报 `ERR_MODULE_NOT_FOUND: /rc/subblocks/state.mjs`——根因是桌面测试须走 `test/run.mjs` 的 `--import test/rc-resolve.mjs` 钩子（`/rc/` 渲染取核路径的平 node 解析钩子，`run.mjs` L6-7 成文），plain 直跑绕过它必然炸；与本批改动无关（未触 `subagent-reduce.mjs`）。带钩子重跑全绿。该跑法约束已记，下次桌面面验证直接带钩子。

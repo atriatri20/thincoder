@@ -6,8 +6,8 @@
  * `agent.autoThink`**〔auto-think 档〕+ **B10 W3 增七键**：S10 子代理模型槽六件（`agent.subagentModel` +
  * `agent.subagentModels.{explore,plan,coder,eng-coder,eng-designer}` —— 模型**选择器**，候选 = `model:list`
  * 投影 · 写 `settings:agent` patch 同键 · 清空 = 删键）+ S14b guard 开关（`agent.advisor.guard` —— 值面 =
- * `sessionFlags` 槽投影，写经 `session:flags`）+ **注入开关三键**（#1420 #1465：`agent.injectProjectRules` ∥
- * `agent.injectDocs` ∥ `agent.injectMemories` —— 判据 `!== false` · 默认开）；S11 将 `agent.advisor.reasoningEffort` 改选项型；
+ * `sessionFlags` 槽投影，写经 `session:flags`）+ **注入开关四键**（#1420 #1465：`agent.injectProjectRules` ∥
+ * `agent.injectDocs` ∥ `agent.injectMemories`；#262：`agent.injectGraphHints` —— 判据 `!== false` · 默认开）；S11 将 `agent.advisor.reasoningEffort` 改选项型；
  * 字段形态不齐（敏感 / 非标量 / slot 权威键）⇒ 该键不落行（零行 —— 防把遮罩 ∕ 类型腐坏写回）；
  * **控件型三值** = P14 **∘ B10 W3 三新（`model` ∕ `effort` 选择器 · `guard` 槽开关）**）。
  * 导出面零改：`settings-sections.mjs` 原档 re-export 本档两件（`NAMED_FIELDS` ∕ `agentBody`）——消费面
@@ -24,7 +24,7 @@ const EDITABLE_KINDS = Object.freeze(["string", "number", "boolean"])
  *  照出空控件，禁假造值）：S10 模型槽 ∕ S11 推理档 ∕ S14b guard 开关。 */
 const SELF_FACED_KINDS = Object.freeze(["mode", "model", "effort", "guard"])
 
-/** agent 具名控件**三十一键**（「对齐第三批」P15 十键 + R7 增 `agent.autoThink`〔auto-think 档〕+ B10 W3 七键 + 注入开关三键（#1420 #1465）+ 图谱被动注入开关（#262 `agent.injectGraphHints`）
+/** agent 具名控件**三十一键**（「对齐第三批」P15 十键 + R7 增 `agent.autoThink`〔auto-think 档〕+ B10 W3 七键 + 注入开关四键（#1420 #1465 三键 + #262 `agent.injectGraphHints`）
  *  + 本批增 `agent.keepToolTurns`〔保留窗宽——0 ∥ 缺省 = 全部保留〕
  *  —— 本表 = 键集 / 词键 / 表定控型三面单源）：
  *  `path` = 全点分路径（字段读面同域；缺字段面 ⇒ 表定控型照出空控件）；`kind` = 字段缺位时的控型回退；
@@ -238,7 +238,7 @@ function namedFieldNode(entry, field, section, handlers) {
   }
 }
 
-/** agent 段体：**具名控件区**（三十键 · P15 —— 字段缺位亦在场〔空值控件，禁假造值〕；自持值面三型
+ /** agent 段体：**具名控件区**（三十一键 · P15 起累次增键 —— 字段缺位亦在场〔空值控件，禁假造值〕；自持值面三型
  *  〔model ∕ effort ∕ guard〕不受读面类型门约束；字段在场而敏感 / 非标量 ⇒ 不落具名控件（零行））。 */
 export function agentBody(section, handlers) {
   const fields = listOf(section?.fields)
