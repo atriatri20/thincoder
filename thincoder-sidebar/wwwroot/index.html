@@ -646,24 +646,36 @@
 
   (function () {
     var r = $('resizer');
-    var dragging = false, lastX = 0;
+    var dragging = false, lastX = 0, pending = 0, raf = 0;
+    function flush() {
+      raf = 0;
+      if (!pending) return;
+      var dx = pending; pending = 0;
+      post('ui_resize', { dx: dx });
+    }
+    function end() {
+      if (!dragging) return;
+      dragging = false;
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      if (pending) { post('ui_resize', { dx: pending }); pending = 0; }
+      post('ui_resize_end', {});
+    }
     r.addEventListener('pointerdown', function (e) {
-      dragging = true; lastX = e.screenX;
+      if (e.button !== 0) return;
+      dragging = true; lastX = e.screenX; pending = 0;
       r.setPointerCapture(e.pointerId);
       e.preventDefault();
     });
     r.addEventListener('pointermove', function (e) {
       if (!dragging) return;
-      var dx = e.screenX - lastX;
-      if (dx === 0) return;
+      // rAF 合并：一帧最多发一条，pointermove 再多也不刷爆桥。
+      pending += e.screenX - lastX;
       lastX = e.screenX;
-      post('ui_resize', { dx: dx });
+      if (!raf) raf = requestAnimationFrame(flush);
     });
-    r.addEventListener('pointerup', function (e) {
-      if (!dragging) return;
-      dragging = false;
-      post('ui_resize_end', {});
-    });
+    r.addEventListener('pointerup', end);
+    r.addEventListener('pointercancel', end);
+    r.addEventListener('lostpointercapture', end);
   })();
 
   // 快捷键：Ctrl+N 新会话 / Esc 停止

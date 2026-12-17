@@ -25,6 +25,7 @@ namespace ThinCoder.Sidebar
 
         private double _widthDip = DefaultWidthDip;
         private bool _collapsed;
+        private bool _resizeDirty;
 
         public MainWindow()
         {
@@ -81,7 +82,8 @@ namespace ThinCoder.Sidebar
                 }
                 else if (msg == WM_WINDOWPOSCHANGED)
                 {
-                    _appBar.NotifyWindowPosChanged();
+                    // 拖拽预览每帧的 SetWindowPos 也会发 WM_WINDOWPOSCHANGED；预览期不转发，否则每帧一次 ABM_WINDOWPOSCHANGED。
+                    if (!_appBar.IsPreviewing) _appBar.NotifyWindowPosChanged();
                 }
             }
             return IntPtr.Zero;
@@ -139,6 +141,14 @@ namespace ThinCoder.Sidebar
             var dip = CurrentWidthDip();
             Width = dip;
             if (_appBar != null && _appBar.IsRegistered) _appBar.SetWidth(DipToPixels(dip));
+        }
+
+        /// <summary>拖拽中的轻量预览：只改 Win32 窗口宽度（不跑 SHAppBarMessage）。</summary>
+        private void PreviewDragWidth()
+        {
+            var dip = CurrentWidthDip();
+            Width = dip;
+            if (_appBar != null && _appBar.IsRegistered) _appBar.PreviewWidth(DipToPixels(dip));
         }
 
         private void SaveWindowState()
@@ -225,13 +235,23 @@ namespace ThinCoder.Sidebar
                     double.TryParse(payload["dx"].ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out dx);
                 if (dx != 0 && !_collapsed)
                 {
-                    _widthDip = Math.Max(280, Math.Min(720, _widthDip - dx));
-                    ApplyWidth();
+                    var next = Math.Max(280, Math.Min(720, _widthDip - dx));
+                    if (next != _widthDip)
+                    {
+                        _widthDip = next;
+                        _resizeDirty = true;
+                        PreviewDragWidth();
+                    }
                 }
                 return;
             }
             if (type == "ui_resize_end")
             {
+                // 没真改过宽（点了一下热区 / 已铝在 280 ∥ 720）就不提交，免得白跑一趟 QUERYPOS ∥ SETPOS 与写盘。
+                if (!_resizeDirty) return;
+                _resizeDirty = false;
+                // 松手才提交：QUERYPOS ∥ SETPOS 一次，把新宽度写进 shell 的工作区。
+                if (_appBar != null && _appBar.IsRegistered) _appBar.Position();
                 SaveWindowState();
                 SendUi();
                 return;

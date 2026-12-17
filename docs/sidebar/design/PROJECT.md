@@ -19,6 +19,7 @@ WPF 主线程（STA）
 ## 2. 窗口与 AppBar
 
 - 窗口：WPF 无边框窗口（`WindowStyle=None`、`ResizeMode=NoResize`），贴主屏右侧；宽度可拖（280–720 DIP，默认 400），左边缘 6 DIP 拖拽热点（桥消息驱动，停手时落盘）；可收起成 ~28 DIP 窄条（只留「展开」钮）；宽度与收起态写 `sidebar-state.json`。
+- 拖宽的做法：拖拽中只 `SetWindowPos` 预览（左缘 = 右缘 − 宽），不碰 `SHAppBarMessage`；松手才 `ABM_QUERYPOS` → `ABM_SETPOS` 提交并落盘；前端用 `requestAnimationFrame` 合并 `pointermove`（一帧最多一条）；`Position()` 带重入保护（`ABM_SETPOS` 广播 `ABN_POSCHANGED` 会回调自己）。
 - 托盘：`System.Windows.Forms.NotifyIcon`（系统图标）；菜单「显示/隐藏」「退出」；顶栏「退出」→ `Close()` → `Closing` 走 `ABM_REMOVE`。
 - 注册：`SourceInitialized` 后经 `WindowInteropHelper` 取 HWND，用 `HwndSource.AddHook` 挂消息钩子；P/Invoke `SHAppBarMessage` 走 `ABM_NEW`（带 `uCallbackMessage`）→ `ABM_QUERYPOS` → `ABM_SETPOS`（`uEdge = ABE_RIGHT`）→ `SetWindowPos`。
 - 通知：`ABN_POSCHANGED` 重新 `QUERYPOS` / `SETPOS`；`ABN_FULLSCREENAPP` 按 `lParam` 降或恢复 z-order；`WM_ACTIVATE`、`WM_WINDOWPOSCHANGED` 补发 `ABM_ACTIVATE` / `ABM_WINDOWPOSCHANGED`。
