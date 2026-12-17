@@ -79,7 +79,7 @@ namespace ThinCoder.Sidebar.Agent
 
             list.Add(Function(
                 "music_play",
-                "Play music from ABC notation: parse the score and send the notes to MIDI. Give `abc` text or a `path` to an .abc file; use action 'stop' to stop playback. Multi-voice scores: `V:1` / `V:2` lines or inline `[V:1]` switches — voices play in parallel.",
+                "Play music from ABC notation: parse the score and send the notes to MIDI. Give `abc` text or a `path` to an .abc file; use action 'stop' to stop playback. Multi-voice scores: `V:1` / `V:2` lines or inline `[V:1]` switches — voices play in parallel. MIDI channels: `V:n channel=10` (1–16; 10 = GM drums) or `%%MIDI channel 10`; `V:n program=N` (0–127) picks an instrument for that voice.",
                 Props(
                     "action", new Dictionary<string, object> { { "type", "string" }, { "description", "play | stop (default play)" } },
                     "abc", new Dictionary<string, object> { { "type", "string" }, { "description", "ABC notation text, e.g. \"X:1\\nT:Scale\\nM:4/4\\nL:1/4\\nQ:1/4=120\\nK:C\\nC D E F |\"" } },

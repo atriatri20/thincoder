@@ -337,6 +337,32 @@ namespace ThinCoder.Sidebar
 
             var headerV = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nV:1\nK:C\nC D");
             Check("abc.header-v", headerV.Notes.Count == 2 && Math.Abs(headerV.TotalMs - 1000) < 0.01);
+
+            var chVoice = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC\nV:2 channel=10\nC,");
+            Check("abc.channel.voice", chVoice.Notes.Count == 2
+                && chVoice.Notes.Exists(n => n.Channel == 0 && n.Note == 60)
+                && chVoice.Notes.Exists(n => n.Channel == 9 && n.Note == 48));
+
+            var chHeader = AbcNotation.Parse("%%MIDI channel 10\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nC");
+            Check("abc.channel.header", chHeader.Notes.Count == 1 && chHeader.Notes[0].Channel == 9);
+
+            var chBody = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\n%%MIDI channel 10\nD");
+            Check("abc.channel.body", chBody.Notes.Count == 2 && chBody.Notes[0].Channel == 0 && chBody.Notes[1].Channel == 9);
+
+            var progAttr = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1 program=33\nC");
+            Check("abc.program.attr", progAttr.Notes.Count == 1 && progAttr.Programs.Exists(p => p.Channel == 0 && p.Program == 33));
+
+            var chComment = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\n% mention channel here\nC");
+            Check("abc.channel.comment", chComment.Notes.Count == 1 && chComment.Notes[0].Channel == 0);
+
+            var chReentry = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC\n%%MIDI channel 5\nD\nV:1 channel=10\nE");
+            Check("abc.channel.reentry", chReentry.Notes.Exists(n => n.Note == 64 && n.Channel == 9));
+
+            var chInlineAttr = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC [V:2 channel=10] C,");
+            Check("abc.channel.inline-attr", chInlineAttr.Notes.Exists(n => n.Note == 48 && n.Channel == 9));
+
+            var chBad = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1 channel=0\nC");
+            Check("abc.channel.bad", chBad.Warnings.Count == 1 && chBad.Warnings[0] == "channel=0" && chBad.Notes.Count == 1 && chBad.Notes[0].Channel == 0);
         }
 
         private static void TestArgs()

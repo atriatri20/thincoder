@@ -55,6 +55,7 @@ namespace ThinCoder.Sidebar.Agent
             try
             {
                 midi.ProgramChange(0, score.Program);
+                foreach (var pc in score.Programs) midi.ProgramChange(pc.Channel, pc.Program);
                 var notes = new List<MusicNote>(score.Notes);
                 notes.Sort((a, b) => a.StartMs.CompareTo(b.StartMs));
                 var dueOffs = new List<NoteOffEntry>();
@@ -67,14 +68,14 @@ namespace ThinCoder.Sidebar.Agent
                     {
                         if (dueOffs[k].DueMs <= now)
                         {
-                            midi.NoteOff(0, dueOffs[k].Note);
+                            midi.NoteOff(dueOffs[k].Channel, dueOffs[k].Note);
                             dueOffs.RemoveAt(k);
                         }
                     }
                     while (next < notes.Count && notes[next].StartMs <= now)
                     {
-                        midi.NoteOn(0, notes[next].Note, notes[next].Velocity);
-                        dueOffs.Add(new NoteOffEntry { DueMs = notes[next].StartMs + notes[next].DurMs, Note = notes[next].Note });
+                        midi.NoteOn(notes[next].Channel, notes[next].Note, notes[next].Velocity);
+                        dueOffs.Add(new NoteOffEntry { DueMs = notes[next].StartMs + notes[next].DurMs, Note = notes[next].Note, Channel = notes[next].Channel });
                         next++;
                     }
                     Thread.Sleep(6);
@@ -96,6 +97,7 @@ namespace ThinCoder.Sidebar.Agent
         {
             public double DueMs;
             public int Note;
+            public int Channel;
         }
     }
 }

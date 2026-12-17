@@ -13,6 +13,13 @@ namespace ThinCoder.Sidebar.Agent
         public double DurMs;
         public int Note;        // MIDI note 0..127
         public int Velocity;
+        public int Channel;     // MIDI 通道 0..15（#312）
+    }
+
+    internal sealed class ProgramChange
+    {
+        public int Channel;
+        public int Program;
     }
 
     internal sealed class MusicScore
@@ -20,6 +27,7 @@ namespace ThinCoder.Sidebar.Agent
         public string Title = "";
         public int TempoBpm = 120;
         public int Program = 0;
+        public List<ProgramChange> Programs = new List<ProgramChange>();   // 声部级 program=（#312）
         public List<MusicNote> Notes = new List<MusicNote>();
         public List<string> Warnings = new List<string>();   // 被忽略的行内字段（回执里说明）
         public bool HasTempoChange;                          // 谱里有行内/整行 Q: 变速
@@ -62,6 +70,7 @@ namespace ThinCoder.Sidebar.Agent
             public int[] Acc;               // 小节内临时升降号状态（小节线回落 Keysig）
             public double Now;              // 该声部当前时间（ms）
             public TempoState Tempo;        // 全局速度（各声部共享；Q 是全局的）
+            public int Channel;             // 该声部 MIDI 通道 0..15（V: channel= / %%MIDI channel；#312）
             public List<MusicNote> Notes = new List<MusicNote>();
         }
 
@@ -76,6 +85,10 @@ namespace ThinCoder.Sidebar.Agent
             int bpm = 120;
             string key = "C";
             int program = 0;
+            int defaultChannel = 0;   // 0-based；`%%MIDI channel N`（1–16）改它
+            var voiceChannel = new Dictionary<string, int>(StringComparer.Ordinal);   // 声部 id → 0-based 通道（V: channel=）
+            var voiceProgram = new Dictionary<string, int>(StringComparer.Ordinal);   // 声部 id → program（V: program=）
+            var warnings = new List<string>();
 
             // 体文本：字段行不拼进来；`V:` 统一转成 `[V:id]` 标记（行尾的音符保留），供 ParseMusic 切声部
             var music = new StringBuilder();
@@ -95,6 +108,13 @@ namespace ThinCoder.Sidebar.Agent
                             var num = ReadFirstInt(line.Substring(idx + 7));
                             if (num >= 0 && num <= 127) program = num;
                         }
+                        var cidx = line.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
+                        if (cidx >= 0)
+                        {
+                            var cn = ReadFirstInt(line.Substring(cidx + 7));
+                            if (cn >= 1 && cn <= 16) defaultChannel = cn - 1;
+                            else warnings.Add(line);
+                        }
                         continue;
                     }
                     if (line.Length >= 2 && char.IsLetter(line[0]) && line[1] == ':')
@@ -106,7 +126,13 @@ namespace ThinCoder.Sidebar.Agent
                         else if (tag == 'L') unit = ParseFraction(val);
                         else if (tag == 'Q') bpm = ParseTempo(val);
                         else if (tag == 'K') { key = val; inBody = true; }
-                        else if (tag == 'V') { string hv, ha; SplitVoiceLine(val, out hv, out ha); headerVoice = hv; }
+                        else if (tag == 'V')
+                        {
+                            var va = ParseVoiceLine(val, warnings);
+                            headerVoice = va.Id;
+                            if (va.Channel >= 1 && va.Channel <= 16) voiceChannel[va.Id] = va.Channel - 1;
+                            if (va.Program >= 0) voiceProgram[va.Id] = va.Program;
+                        }
                         continue;
                     }
                     if (line.Length == 0) continue;
@@ -120,11 +146,12 @@ namespace ThinCoder.Sidebar.Agent
                     var btag = char.ToUpperInvariant(line[0]);
                     if (btag == 'V')
                     {
-                        string vid, after;
-                        SplitVoiceLine(line.Substring(2), out vid, out after);
-                        music.Append("\n[V:").Append(vid).Append("]");
-                        if (after.Length > 0) music.Append(' ').Append(after);   // V:1 C D → 行尾的乐谱保留
+                        var va = ParseVoiceLine(line.Substring(2), warnings);
+                        music.Append("\n[V:").Append(va.Id).Append("]");
+                        if (va.Music.Length > 0) music.Append(' ').Append(va.Music);   // V:1 C D → 行尾的乐谱保留
                         music.Append('\n');
+                        if (va.Channel >= 1 && va.Channel <= 16) voiceChannel[va.Id] = va.Channel - 1;
+                        if (va.Program >= 0) voiceProgram[va.Id] = va.Program;
                     }
                     else if (btag == 'K' || btag == 'Q' || btag == 'M' || btag == 'L' || btag == 'T' || btag == 'P')
                     {
@@ -133,7 +160,7 @@ namespace ThinCoder.Sidebar.Agent
                     }
                     continue;   // 其余字段行（w:/W: 歌词等）：跳过
                 }
-                if (line.StartsWith("%", StringComparison.Ordinal)) continue;   // 注释 / MIDI 指令
+                if (line.StartsWith("%", StringComparison.Ordinal)) { music.Append(line).Append('\n'); continue; }   // 注释 / MIDI 指令（%%MIDI channel 由 ParseMusic 认）
                 music.Append(line).Append('\n');
             }
 
@@ -146,9 +173,16 @@ namespace ThinCoder.Sidebar.Agent
             else for (int i = 0; i < -ks && i < 7; i++) keysig[LetterIndex(FlatOrder[i])] = -1;
 
             if (headerVoice != null) music.Insert(0, "\n[V:" + headerVoice + "]\n");
-            var warnings = new List<string>();
             var tempo = new TempoState { MsPerWhole = msPerWhole };
-            var states = ParseMusic(music.ToString(), keysig, unit, tempo, warnings);
+            var states = ParseMusic(music.ToString(), keysig, unit, tempo, warnings, voiceChannel, voiceProgram, defaultChannel);
+
+            var programs = new List<ProgramChange>();
+            foreach (var kv in voiceProgram)
+            {
+                int ch;
+                if (!voiceChannel.TryGetValue(kv.Key, out ch)) ch = defaultChannel;
+                programs.Add(new ProgramChange { Channel = ch, Program = kv.Value });
+            }
 
             double totalMs = 0;
             var all = new List<MusicNote>();
@@ -163,6 +197,7 @@ namespace ThinCoder.Sidebar.Agent
             score.Title = title;
             score.TempoBpm = bpm;
             score.Program = program;
+            score.Programs = programs;
             score.Warnings = warnings;
             score.HasTempoChange = tempo.Changed;
             score.TotalMs = totalMs;
@@ -170,14 +205,33 @@ namespace ThinCoder.Sidebar.Agent
         }
 
         /// <summary>扫乐谱文本：按 `[V:id]` 切声部（每声部独立时间线从 0 起 + 独立调号/升降号状态），返回各声部状态。</summary>
-        private static Dictionary<string, VoiceState> ParseMusic(string s, int[] keysig, double unit, TempoState tempo, List<string> warnings)
+        private static Dictionary<string, VoiceState> ParseMusic(string s, int[] keysig, double unit, TempoState tempo, List<string> warnings,
+            Dictionary<string, int> voiceChannel, Dictionary<string, int> voiceProgram, int defaultChannel)
         {
             var states = new Dictionary<string, VoiceState>(StringComparer.Ordinal);
-            var state = StateFor(states, "", keysig, tempo);
+            var state = StateFor(states, "", keysig, tempo, defaultChannel);
             int p = 0;
             while (p < s.Length)
             {
                 char c = s[p];
+                if (c == '%')
+                {
+                    var e = s.IndexOf('\n', p);
+                    var end = e < 0 ? s.Length : e;
+                    var comment = s.Substring(p, end - p).Trim();
+                    if (comment.StartsWith("%%MIDI", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var ci = comment.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
+                        if (ci >= 0)
+                        {
+                            var cn = ReadFirstInt(comment.Substring(ci + 7));
+                            if (cn >= 1 && cn <= 16) state.Channel = cn - 1;   // %%MIDI channel N：当前声部换通道
+                            else warnings.Add(comment);
+                        }
+                    }
+                    p = e < 0 ? s.Length : e + 1;
+                    continue;
+                }
                 if (char.IsWhiteSpace(c) || c == '-' || c == '>' || c == '<' || c == '\\' || c == '&' || c == ']')
                 {
                     p++;
@@ -203,9 +257,21 @@ namespace ThinCoder.Sidebar.Agent
                 {
                     string vid;
                     int after;
-                    if (TryReadVoiceField(s, p, out vid, out after))
+                    int vchAttr, vprogAttr;
+                    if (TryReadVoiceField(s, p, warnings, out vid, out vchAttr, out vprogAttr, out after))
                     {
-                        state = StateFor(states, vid, keysig, tempo);   // 行内 [V:id]：切声部
+                        if (vchAttr >= 1 && vchAttr <= 16) voiceChannel[vid] = vchAttr - 1;
+                        if (vprogAttr >= 0) voiceProgram[vid] = vprogAttr;
+                        int vch;
+                        if (voiceChannel.TryGetValue(vid, out vch))
+                        {
+                            state = StateFor(states, vid, keysig, tempo, vch);
+                            state.Channel = vch;   // V: 行带 channel=：重入声部也生效
+                        }
+                        else
+                        {
+                            state = StateFor(states, vid, keysig, tempo, defaultChannel);
+                        }
                         p = after;
                         continue;
                     }
@@ -242,7 +308,7 @@ namespace ThinCoder.Sidebar.Agent
                     foreach (var m in pitches)
                     {
                         if (m < 0 || m > 127) continue;
-                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durChord, Note = m, Velocity = 80 });
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durChord, Note = m, Velocity = 80, Channel = state.Channel });
                     }
                     state.Now += durChord;
                     continue;
@@ -267,7 +333,7 @@ namespace ThinCoder.Sidebar.Agent
                     p = ReadLength(s, p, out mult);
                     var durMs = mult * unit * state.Tempo.MsPerWhole;
                     if (midi >= 0 && midi <= 127)
-                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durMs, Note = midi, Velocity = 80 });
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durMs, Note = midi, Velocity = 80, Channel = state.Channel });
                     state.Now += durMs;
                     continue;
                 }
@@ -303,44 +369,54 @@ namespace ThinCoder.Sidebar.Agent
             warnings.Add(field);
         }
 
-        private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo)
+        private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo, int channel)
         {
             VoiceState st;
             if (!states.TryGetValue(id, out st))
             {
-                st = new VoiceState { Keysig = (int[])keysig.Clone(), Acc = (int[])keysig.Clone(), Tempo = tempo };
+                st = new VoiceState { Keysig = (int[])keysig.Clone(), Acc = (int[])keysig.Clone(), Tempo = tempo, Channel = channel };
                 states[id] = st;
             }
             return st;
         }
 
         /// <summary>识别行内声部标记 `[V:id]` / `[V:2 name="x"]`：返回 id 与 ']' 之后的位置。</summary>
-        private static bool TryReadVoiceField(string s, int p, out string id, out int after)
+        private static bool TryReadVoiceField(string s, int p, List<string> warnings, out string id, out int channel, out int program, out int after)
         {
             id = null;
+            channel = 0;
+            program = -1;
             after = p;
             if (p + 2 >= s.Length || s[p] != '[' || (s[p + 1] != 'V' && s[p + 1] != 'v') || s[p + 2] != ':') return false;
             var close = s.IndexOf(']', p + 3);
             if (close < 0) return false;
-            string rest;
-            SplitVoiceLine(s.Substring(p + 3, close - p - 3), out id, out rest);
+            var vl = ParseVoiceLine(s.Substring(p + 3, close - p - 3), warnings);
+            id = vl.Id;
+            channel = vl.Channel;
+            program = vl.Program;
             after = close + 1;
             return true;
         }
 
+        private sealed class VoiceLine
+        {
+            public string Id = "_";
+            public string Music = "";
+            public int Channel;          // ABC 里是 1–16；0 = 没写
+            public int Program = -1;     // ABC 里是 0–127；-1 = 没写
+        }
+
         /// <summary>
-        /// `V:` 行的内容拆开：首个 token 是声部 id（按空白切）；其余把属性 token（`name="Bass"`、`clef=bass` 等带 '=' 的）去掉，
-        /// 剩下的当该声部的乐谱文本返回。
+        /// `V:` 行的内容拆开：首个 token 是声部 id（按空白切）；其余属性 token（`name="Bass Guitar"`、`clef=bass`、
+        /// `channel=N`、`program=N`）被认出（channel/program 采下），剩下的当该声部的乐谱文本。
         /// </summary>
-        private static void SplitVoiceLine(string rest, out string id, out string musicAfter)
+        private static VoiceLine ParseVoiceLine(string rest, List<string> warnings)
         {
             var s = (rest ?? "").Trim();
-            id = "_";
-            musicAfter = "";
+            var v = new VoiceLine();
             int i = 0;
             while (i < s.Length && !char.IsWhiteSpace(s[i])) i++;
-            if (i > 0) id = s.Substring(0, i);
-            // 余下：跳过属性（name="Bass Guitar" / clef=bass / "quoted"），剩下的就是乐谱
+            if (i > 0) v.Id = s.Substring(0, i);
             while (i < s.Length)
             {
                 while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
@@ -348,20 +424,46 @@ namespace ThinCoder.Sidebar.Agent
                 int start = i;
                 bool inQuote = false;
                 bool isAttr = s[start] == '"';
+                int eq = -1;
                 while (i < s.Length)
                 {
                     var ch = s[i];
                     if (ch == '"') { inQuote = !inQuote; i++; continue; }
                     if (!inQuote && char.IsWhiteSpace(ch)) break;
-                    if (!inQuote && ch == '=' && i > start) isAttr = true;
+                    if (!inQuote && ch == '=' && i > start) { isAttr = true; if (eq < 0) eq = i; }
                     i++;
                 }
-                if (!isAttr)
+                if (isAttr)
                 {
-                    musicAfter = s.Substring(start).Trim();
-                    break;
+                    if (eq > start)
+                    {
+                        var key = s.Substring(start, eq - start).Trim().ToLowerInvariant();
+                        var val = s.Substring(eq + 1, i - eq - 1).Trim().Trim('"');
+                        int n;
+                        if (int.TryParse(val, out n))
+                        {
+                            if (key == "channel")
+                            {
+                                if (n >= 1 && n <= 16) v.Channel = n;
+                                else if (warnings != null) warnings.Add(key + "=" + val);
+                            }
+                            else if (key == "program")
+                            {
+                                if (n >= 0 && n <= 127) v.Program = n;
+                                else if (warnings != null) warnings.Add(key + "=" + val);
+                            }
+                        }
+                        else if (warnings != null && (key == "channel" || key == "program"))
+                        {
+                            warnings.Add(key + "=" + val);
+                        }
+                    }
+                    continue;
                 }
+                v.Music = s.Substring(start).Trim();
+                break;
             }
+            return v;
         }
 
         private static int LetterIndex(char ch)
