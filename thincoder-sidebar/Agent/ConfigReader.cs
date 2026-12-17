@@ -42,10 +42,16 @@ namespace ThinCoder.Sidebar.Agent
 
         public static SidebarSettings Load()
         {
-            return Load(ConfigPath);
+            return Load(ConfigPath, null);
         }
 
         public static SidebarSettings Load(string path)
+        {
+            return Load(path, null);
+        }
+
+        /// <summary>modelOverride 非空时（`provider:model`）用它替掉 defaultModel（模型选择器选的）。</summary>
+        public static SidebarSettings Load(string path, string modelOverride)
         {
             var result = new SidebarSettings();
 
@@ -60,22 +66,52 @@ namespace ThinCoder.Sidebar.Agent
             catch (Exception ex) { result.Error = "配置解析失败：" + ex.Message; return result; }
             if (root == null) { result.Error = "配置解析失败：根不是对象"; return result; }
 
-            var defaultModel = GetString(root, "defaultModel");
-            if (string.IsNullOrEmpty(defaultModel)) { result.Error = "defaultModel 未配置"; return result; }
+            var modelRef = string.IsNullOrEmpty(modelOverride) ? GetString(root, "defaultModel") : modelOverride;
+            if (string.IsNullOrEmpty(modelRef)) { result.Error = "defaultModel 未配置"; return result; }
 
-            int colon = defaultModel.IndexOf(':');
-            if (colon <= 0 || colon == defaultModel.Length - 1)
+            int colon = modelRef.IndexOf(':');
+            if (colon <= 0 || colon == modelRef.Length - 1)
             {
-                result.Error = "defaultModel 形应为 provider:model：" + defaultModel;
+                result.Error = "defaultModel 形应为 provider:model：" + modelRef;
                 return result;
             }
 
-            var providerName = defaultModel.Substring(0, colon);
-            result.Model = defaultModel.Substring(colon + 1);
+            var providerName = modelRef.Substring(0, colon);
+            result.Model = modelRef.Substring(colon + 1);
 
             var providerObj = FindProvider(root, providerName);
             if (providerObj == null) { result.Error = "找不到 provider：" + providerName; return result; }
 
+            if (!BuildProvider(providerObj, providerName, result)) return result;
+            result.Temperature = ReadTemperature(root);
+            return result;
+        }
+
+        /// <summary>只按渠道名装载（模型清单用）：不要求 defaultModel。</summary>
+        public static SidebarSettings LoadProvider(string providerName)
+        {
+            var result = new SidebarSettings();
+
+            if (!File.Exists(ConfigPath)) { result.Error = "未找到配置文件：" + ConfigPath; return result; }
+
+            string text;
+            try { text = File.ReadAllText(ConfigPath); }
+            catch (Exception ex) { result.Error = "配置文件读不了：" + ex.Message; return result; }
+
+            Dictionary<string, object> root;
+            try { root = Json.ParseObject(text); }
+            catch (Exception ex) { result.Error = "配置解析失败：" + ex.Message; return result; }
+            if (root == null) { result.Error = "配置解析失败：根不是对象"; return result; }
+
+            var providerObj = FindProvider(root, providerName);
+            if (providerObj == null) { result.Error = "找不到 provider：" + providerName; return result; }
+
+            BuildProvider(providerObj, providerName, result);
+            return result;
+        }
+
+        private static bool BuildProvider(Dictionary<string, object> providerObj, string providerName, SidebarSettings result)
+        {
             // v1 不代理：配置了 proxy:true 就明说（不静默略过，需求 §5）。
             if (string.Equals(GetString(providerObj, "proxy"), "true", StringComparison.OrdinalIgnoreCase))
             {
@@ -87,7 +123,7 @@ namespace ThinCoder.Sidebar.Agent
             if (string.IsNullOrEmpty(entry.BaseUrl))
             {
                 result.Error = "provider " + providerName + " 缺 baseURL";
-                return result;
+                return false;
             }
 
             var fmt = GetString(providerObj, "format");
@@ -95,18 +131,18 @@ namespace ThinCoder.Sidebar.Agent
             if (!string.Equals(entry.Format, "openai", StringComparison.OrdinalIgnoreCase))
             {
                 result.Error = "不支持该渠道格式：" + entry.Format + "（v1 只支持 openai 形）";
-                return result;
+                return false;
             }
 
             entry.ChatPath = GetString(providerObj, "chatPath") ?? "";
             entry.ApiKey = ResolveEnvRef(GetString(providerObj, "apiKey"), providerName, "apiKey", ref result.Error);
-            if (result.Error != null) return result;
+            if (result.Error != null) return false;
 
             FillHeaders(providerObj, entry, providerName, ref result.Error);
-            if (result.Error != null) return result;
-            result.Temperature = ReadTemperature(root);
+            if (result.Error != null) return false;
+
             result.Provider = entry;
-            return result;
+            return true;
         }
 
         private static string ResolveEnvRef(string raw, string providerName, string what, ref string error)
@@ -184,6 +220,38 @@ namespace ThinCoder.Sidebar.Agent
             if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
                 return Path.Combine(home, path.Substring(2));
             return path;
+        }
+
+        /// <summary>渠道清单（模型选择器的第一级）：只给名字与 format（模型候选来自运行期 GET /models）。</summary>
+        public static List<Dictionary<string, object>> ListProviders()
+        {
+            var list = new List<Dictionary<string, object>>();
+            try
+            {
+                if (!File.Exists(ConfigPath)) return list;
+                var root = Json.ParseObject(File.ReadAllText(ConfigPath));
+                if (root == null || !root.ContainsKey("providers")) return list;
+                var arr = root["providers"] as object[];
+                if (arr == null) return list;
+                foreach (var item in arr)
+                {
+                    var p = item as Dictionary<string, object>;
+                    if (p == null) continue;
+                    var name = GetString(p, "name");
+                    if (string.IsNullOrEmpty(name)) continue;
+                    var fmt = GetString(p, "format");
+                    list.Add(new Dictionary<string, object>
+                    {
+                        { "name", name },
+                        { "format", string.IsNullOrEmpty(fmt) ? "openai" : fmt }
+                    });
+                }
+            }
+            catch
+            {
+                // 读不了就不给渠道清单（config 面已经会报错）。
+            }
+            return list;
         }
     }
 }

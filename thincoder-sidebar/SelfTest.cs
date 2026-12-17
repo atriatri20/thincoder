@@ -20,6 +20,7 @@ namespace ThinCoder.Sidebar
             TestConfigEnvVar();
             TestConfigUnsupportedFormat();
             TestConfigMissingDefaultModel();
+            TestModelOverride();
             TestCatalogCount();
             TestArgs();
 
@@ -87,6 +88,17 @@ namespace ThinCoder.Sidebar
         {
             var s = ConfigReader.Load(WriteTempConfig("{\"providers\":[]}"));
             Check("config.defaultModel.missing", s.Error != null && s.Error.IndexOf("defaultModel", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void TestModelOverride()
+        {
+            var path = WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m-default\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://a.test\",\"apiKey\":\"k\"},{\"name\":\"p2\",\"baseURL\":\"https://b.test\",\"apiKey\":\"k2\"}]}");
+            var s = ConfigReader.Load(path, "p2:m-other");
+            Check("config.override", s.Error == null && s.Model == "m-other" && s.Provider.Name == "p2");
+            var bad = ConfigReader.Load(path, "nope:m");
+            Check("config.override.missing-provider", bad.Error != null && bad.Error.IndexOf("nope", StringComparison.Ordinal) >= 0);
         }
 
         private static void TestCatalogCount()

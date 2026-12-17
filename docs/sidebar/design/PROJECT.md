@@ -31,7 +31,7 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：对话流、输入框、工具确认卡（含「本会话允许操作桌面」勾）、停止按钮、错误条、设置面板（「本模型支持图像输入」勾，默认关）、图像显示（工具回执里的图显示为缩略图，可点开原图）。
+- 界面 v1：顶栏（会话选择：新建 ∥ 切换 ∥ 删除；模型选择：渠道 → 模型两级）、对话流、输入框、工具确认卡（含「本会话允许操作桌面」勾）、停止按钮、错误条、设置面板（「本模型支持图像输入」勾，默认关）、图像显示（工具回执里的图显示为缩略图，可点开原图）。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
@@ -46,6 +46,8 @@ WPF 主线程（STA）
   - 视觉门：三件图像相关工具都要求模型能看图；非视觉模型时本地显式拒绝、不发带图请求（界面明说这个模型看不了图）；设置里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
+- 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动；回答进行中不允许切换（报错提示先停止）；启动时载入最近更新的一份。
+- 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
 - 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。
 - 停止：用户点停止 ⇒ 取消 `CancellationTokenSource`，流停止并在该条消息末尾提示「已停止」。
 
@@ -57,7 +59,7 @@ WPF 主线程（STA）
 - `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
 - `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
 - 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
-- 不写 `config.json`：侧栏自己的少量状态（工作目录、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；栏宽是常量；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
+- 不写 `config.json`：侧栏自己的少量状态（工作目录、当前模型 `currentModel`、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；会话另存 `.thincoder/sidebar-sessions/<id>.json`；栏宽是常量；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
 - 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
 
 ## 6. 发行

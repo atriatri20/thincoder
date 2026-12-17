@@ -25,10 +25,21 @@
   #footer { padding: 0 12px 8px; font-size: 12px; color: #7d8798; display: flex; gap: 12px; align-items: center; }
   #footer label { display: flex; gap: 4px; align-items: center; }
   .img-thumb { max-width: 100%; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; }
+  #bar { display: flex; gap: 6px; padding: 6px 12px; border-bottom: 1px solid #262a33; align-items: center; }
+  #bar select { flex: 1; min-width: 0; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 6px; padding: 3px 6px; font: inherit; }
 </style>
 </head>
 <body>
   <div id="header"><span id="status">连接中…</span></div>
+  <div id="bar">
+    <select id="sessions" title="会话"></select>
+    <button id="newsession">新会话</button>
+    <button id="delsession">删除</button>
+  </div>
+  <div id="bar">
+    <select id="provider" title="渠道"></select>
+    <select id="model" title="模型"></select>
+  </div>
   <div id="error" hidden></div>
   <div id="messages"></div>
   <div id="footer">
@@ -52,6 +63,15 @@
   var workdirEl = document.getElementById('workdir');
   var visionEl = document.getElementById('vision');
   var pickDirEl = document.getElementById('pickdir');
+  var sessionsEl = document.getElementById('sessions');
+  var newSessionEl = document.getElementById('newsession');
+  var delSessionEl = document.getElementById('delsession');
+  var providerEl = document.getElementById('provider');
+  var modelEl = document.getElementById('model');
+
+  var currentModelRef = '';
+  var currentProvider = '';
+  var modelCache = {};   // provider -> [model]
 
   var current = null;   // 当前流式 assistant 气泡
   var busy = false;
@@ -85,17 +105,90 @@
     setBusy(false);
   }
 
+  function fillProviders(list) {
+    providerEl.innerHTML = '';
+    (list || []).forEach(function (it) {
+      var opt = document.createElement('option');
+      opt.value = it.name;
+      opt.textContent = it.name + (it.format && it.format !== 'openai' ? ' (' + it.format + ')' : '');
+      providerEl.appendChild(opt);
+    });
+  }
+
+  function fillModels(list, selected) {
+    modelEl.innerHTML = '';
+    var seen = {};
+    (list || []).forEach(function (m) {
+      if (seen[m]) return;
+      seen[m] = true;
+      var opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m;
+      modelEl.appendChild(opt);
+    });
+    if (selected && !seen[selected]) {
+      var opt2 = document.createElement('option');
+      opt2.value = selected;
+      opt2.textContent = selected;
+      modelEl.appendChild(opt2);
+    }
+    if (selected) modelEl.value = selected;
+  }
+
+  function requestModels(provider) {
+    window.chrome.webview.postMessage({ type: 'models_request', payload: { provider: provider } });
+  }
+
   function handleMessage(msg) {
     if (!msg || !msg.type) return;
     var p = msg.payload || {};
 
     if (msg.type === 'config') {
+      if (p.providers) fillProviders(p.providers);
       if (p.error) { statusEl.textContent = '配置不可用'; showError(p.error); setBusy(false); return; }
       statusEl.textContent = (p.provider || '') + ' · ' + (p.model || '');
       if (p.needWorkDir) statusEl.textContent += ' · 还没选工作目录（点「选目录」）';
       if (p.warning) statusEl.textContent += ' · ' + p.warning;
       workdirEl.textContent = p.workdir || '';
       visionEl.checked = !!p.vision;
+      currentModelRef = p.modelRef || '';
+      currentProvider = p.provider || '';
+      if (currentProvider) providerEl.value = currentProvider;
+      if (currentProvider) {
+        var sel = currentModelRef.indexOf(currentProvider + ':') === 0 ? currentModelRef.substring(currentProvider.length + 1) : '';
+        if (modelCache[currentProvider]) fillModels(modelCache[currentProvider], sel);
+        else requestModels(currentProvider);
+      }
+      return;
+    }
+    if (msg.type === 'sessions') {
+      sessionsEl.innerHTML = '';
+      (p.items || []).forEach(function (s) {
+        var opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.title || '新会话';
+        sessionsEl.appendChild(opt);
+      });
+      if (p.currentId) sessionsEl.value = p.currentId;
+      return;
+    }
+    if (msg.type === 'history') {
+      messagesEl.innerHTML = '';
+      current = null;
+      (p.items || []).forEach(function (it) {
+        add(it.role === 'tool' ? 'tool' : it.role, it.text || '');
+      });
+      return;
+    }
+    if (msg.type === 'models') {
+      if (!p.error) modelCache[p.provider] = p.models || [];
+      if (p.provider !== currentProvider) return;
+      if (p.error) showError('模型清单拉取失败：' + p.error);
+      var selectedModel = '';
+      if (currentModelRef && currentModelRef.indexOf(p.provider + ':') === 0) {
+        selectedModel = currentModelRef.substring(p.provider.length + 1);
+      }
+      fillModels(p.models, selectedModel);
       return;
     }
     if (msg.type === 'delta') {
@@ -112,6 +205,10 @@
     if (msg.type === 'error') {
       showError(p.message || '未知错误');
       finishStream();
+      return;
+    }
+    if (msg.type === 'notice') {
+      showError(p.message || '');
       return;
     }
     if (msg.type === 'tool_result') {
@@ -184,6 +281,35 @@
     window.chrome.webview.postMessage({ type: 'setting', payload: { vision: visionEl.checked } });
   });
   pickDirEl.onclick = function () { window.chrome.webview.postMessage({ type: 'pick_folder', payload: {} }); };
+
+  sessionsEl.onchange = function () {
+    window.chrome.webview.postMessage({ type: 'session_switch', payload: { id: sessionsEl.value } });
+  };
+  newSessionEl.onclick = function () { window.chrome.webview.postMessage({ type: 'session_new', payload: {} }); };
+  var delArmed = false;
+  var delTimer = null;
+  delSessionEl.onclick = function () {
+    if (!delArmed) {
+      delArmed = true;
+      delSessionEl.textContent = '确认删除？';
+      delTimer = setTimeout(function () { delArmed = false; delSessionEl.textContent = '删除'; }, 4000);
+      return;
+    }
+    clearTimeout(delTimer);
+    delArmed = false;
+    delSessionEl.textContent = '删除';
+    window.chrome.webview.postMessage({ type: 'session_delete', payload: { id: sessionsEl.value } });
+  };
+  providerEl.onchange = function () {
+    currentProvider = providerEl.value;
+    modelEl.innerHTML = '';
+    if (modelCache[currentProvider]) fillModels(modelCache[currentProvider], '');
+    else requestModels(currentProvider);
+  };
+  modelEl.onchange = function () {
+    if (!providerEl.value || !modelEl.value) return;
+    window.chrome.webview.postMessage({ type: 'model_set', payload: { model: providerEl.value + ':' + modelEl.value } });
+  };
 })();
 </script>
 </body>

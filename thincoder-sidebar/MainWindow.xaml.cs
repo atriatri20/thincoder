@@ -152,6 +152,26 @@ namespace ThinCoder.Sidebar
                         _agent.SetWorkDir(dialog.SelectedPath);
                 }
             }
+            else if (type == "session_new")
+            {
+                _agent.NewSession();
+            }
+            else if (type == "session_switch" && payload != null)
+            {
+                _agent.SwitchSession(payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null);
+            }
+            else if (type == "session_delete" && payload != null)
+            {
+                _agent.DeleteSession(payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null);
+            }
+            else if (type == "model_set" && payload != null)
+            {
+                _agent.SetModel(payload.ContainsKey("model") && payload["model"] != null ? payload["model"].ToString() : null);
+            }
+            else if (type == "models_request" && payload != null)
+            {
+                _agent.RequestModels(payload.ContainsKey("provider") && payload["provider"] != null ? payload["provider"].ToString() : null);
+            }
         }
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)

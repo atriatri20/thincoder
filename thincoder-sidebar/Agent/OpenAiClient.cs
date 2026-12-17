@@ -24,6 +24,12 @@ namespace ThinCoder.Sidebar.Agent
         public string Error;
     }
 
+    internal sealed class ModelListResult
+    {
+        public List<string> Models = new List<string>();
+        public string Error;
+    }
+
     /// <summary>
     /// OpenAI 形 `{baseURL}{chatPath ?? "/chat/completions"}` 的 SSE 客户端。
     /// .NET Framework 4.8 的坑（SO 76365654）：HttpClient 默认约 60 秒断流——故 Timeout=Infinite + ResponseHeadersRead 流式读。
@@ -162,6 +168,45 @@ namespace ThinCoder.Sidebar.Agent
                 if (fn.ContainsKey("name") && fn["name"] != null) tc.Name = fn["name"].ToString();
                 if (fn.ContainsKey("arguments") && fn["arguments"] != null) tc.Arguments += fn["arguments"].ToString();
             }
+        }
+
+        /// <summary>渠道的模型候选：`GET {baseURL}/models`（openai 形 + Bearer，解析 `data[].id`）。</summary>
+        public async Task<ModelListResult> ListModelsAsync(SidebarSettings settings, CancellationToken ct)
+        {
+            var result = new ModelListResult();
+            try
+            {
+                var request = new HttpRequestMessage(HttpMethod.Get, settings.Provider.BaseUrl + "/models");
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Provider.ApiKey);
+                foreach (var kv in settings.Provider.Headers) request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+
+                using (var response = await Http.SendAsync(request, ct).ConfigureAwait(false))
+                {
+                    var text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        result.Error = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " " + Truncate(text, 200);
+                        return result;
+                    }
+
+                    var root = Json.ParseObject(text);
+                    var data = root != null && root.ContainsKey("data") ? root["data"] as object[] : null;
+                    if (data != null)
+                    {
+                        foreach (var item in data)
+                        {
+                            var d = item as Dictionary<string, object>;
+                            if (d != null && d.ContainsKey("id") && d["id"] != null) result.Models.Add(d["id"].ToString());
+                        }
+                    }
+                    result.Models.Sort(StringComparer.OrdinalIgnoreCase);
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex.Message;
+            }
+            return result;
         }
 
         private static string Truncate(string text, int max)

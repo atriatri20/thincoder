@@ -12,6 +12,7 @@ namespace ThinCoder.Sidebar.Agent
         public string WorkDir;
         public bool WorkDirChosen;
         public bool VisionModel;
+        public string CurrentModel = "";
     }
 
     internal static class StateStore
@@ -47,6 +48,10 @@ namespace ThinCoder.Sidebar.Agent
                 {
                     state.VisionModel = string.Equals(obj["visionModel"].ToString(), "true", StringComparison.OrdinalIgnoreCase);
                 }
+                if (obj.ContainsKey("currentModel") && obj["currentModel"] != null)
+                {
+                    state.CurrentModel = obj["currentModel"].ToString();
+                }
             }
             catch
             {
@@ -55,7 +60,7 @@ namespace ThinCoder.Sidebar.Agent
             return state;
         }
 
-        public static void Save(SidebarState state)
+        public static bool Save(SidebarState state)
         {
             try
             {
@@ -64,13 +69,16 @@ namespace ThinCoder.Sidebar.Agent
                 {
                     { "workdir", state.WorkDir },
                     { "workdirChosen", state.WorkDirChosen },
-                    { "visionModel", state.VisionModel }
+                    { "visionModel", state.VisionModel },
+                    { "currentModel", state.CurrentModel ?? "" }
                 };
                 File.WriteAllText(StatePath, Json.Stringify(obj), new UTF8Encoding(false));
+                return true;
             }
             catch
             {
-                // 状态写失败不阻塞会话（不是业务门）；界面已经拿到当前值。
+                // 不阻塞会话（不是业务门），但把失败交回调用方去告知界面（重启即失是真实后果）。
+                return false;
             }
         }
     }
