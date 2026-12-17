@@ -184,7 +184,7 @@ namespace ThinCoder.Sidebar
             Check("desktop.vk.down", DesktopInput.VkOf("down") == 0x28);
             Check("desktop.vk.arrowleft", DesktopInput.VkOf("ArrowLeft") == 0x25);
             Check("desktop.vk.return", DesktopInput.VkOf("return") == 0x0D);
-            Check("desktop.vk.single", DesktopInput.VkOf("a") == 0x41);
+            Check("desktop.vk.single", DesktopInput.VkOf("a") == (byte)(NativeMethods.VkKeyScan('a') & 0xFF) && DesktopInput.VkOf("a") != 0);
             int nx, ny;
             DesktopInput.AbsoluteFromScreen(0, 0, 0, 0, 1920, 1080, out nx, out ny);
             Check("desktop.abs.origin", nx == 0 && ny == 0);
@@ -192,6 +192,15 @@ namespace ThinCoder.Sidebar
             Check("desktop.abs.max", nx == 65535 && ny == 65535);
             DesktopInput.AbsoluteFromScreen(960, 540, 0, 0, 1920, 1080, out nx, out ny);
             Check("desktop.abs.mid", Math.Abs(nx - 32768) < 60 && Math.Abs(ny - 32768) < 60);
+            Check("desktop.vk.symbol-minus", DesktopInput.VkOf("-") == (byte)(NativeMethods.VkKeyScan('-') & 0xFF) && DesktopInput.VkOf("-") != 0x2D);
+            Check("desktop.vk.symbol-dot", DesktopInput.VkOf(".") == (byte)(NativeMethods.VkKeyScan('.') & 0xFF) && DesktopInput.VkOf(".") != 0x2E);
+            Check("desktop.vk.no-shift-lower", !DesktopInput.NeedsShift("a"));
+            Check("desktop.vk.shift-upper", DesktopInput.NeedsShift("A"));
+            Check("desktop.clicks.lo", DesktopInput.ClampClicks(-5) == 1);
+            Check("desktop.clicks.hi", DesktopInput.ClampClicks(100000) == 50);
+            Check("desktop.scroll.clamp", DesktopInput.ClampScroll(-999) == -50);
+            Check("desktop.steps.clamp", DesktopInput.ClampSteps(100000) == 100);
+            Check("desktop.mod.unknown", DesktopInput.ModifierOf("crtl") == 0);
         }
 
         private static void TestArgs()

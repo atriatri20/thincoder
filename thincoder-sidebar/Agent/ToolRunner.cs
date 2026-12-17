@@ -53,7 +53,14 @@ namespace ThinCoder.Sidebar.Agent
                 var x = Args.Int(args, "x");
                 var y = Args.Int(args, "y");
                 var extra = "";
-                if (action == "type")
+                if (action == "get_pos") extra = "（读光标位置）";
+                else if (action == "move" && !x.HasValue)
+                {
+                    var ddx = Args.Int(args, "dx");
+                    var ddy = Args.Int(args, "dy");
+                    if (ddx.HasValue || ddy.HasValue) extra = " dx=" + (ddx ?? 0) + " dy=" + (ddy ?? 0);
+                }
+                else if (action == "type")
                 {
                     var text = Args.Str(args, "text") ?? "";
                     extra = " \"" + (text.Length > 40 ? text.Substring(0, 40) + "…" : text) + "\"";
@@ -70,6 +77,16 @@ namespace ThinCoder.Sidebar.Agent
                     {
                         var val = Args.Str(args, "value") ?? "";
                         extra += " = \"" + (val.Length > 40 ? val.Substring(0, 40) + "…" : val) + "\"";
+                    }
+                }
+                else if (action == "click" || action == "double" || action == "drag" || action == "down" || action == "up")
+                {
+                    var btn = Args.Str(args, "button");
+                    if (!string.IsNullOrEmpty(btn)) extra += " " + btn;
+                    if (action != "down" && action != "up")
+                    {
+                        var mods = Args.StrArray(args, "modifiers");
+                        if (mods != null && mods.Length > 0) extra += " +" + string.Join("+", mods);
                     }
                 }
                 return "操作桌面：" + action + extra + (x.HasValue ? " (" + x.Value + ", " + y.GetValueOrDefault() + ")" : "");

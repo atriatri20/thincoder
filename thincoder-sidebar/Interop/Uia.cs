@@ -175,7 +175,7 @@ namespace ThinCoder.Sidebar.Interop
             int cy = (int)Math.Round(r.Top + r.Height / 2);
             DesktopInput.MoveTo(cx, cy);
             DesktopInput.RememberPointTarget(cx, cy);
-            DesktopInput.Click(NativeMethods.MOUSEEVENTF_LEFTDOWN, NativeMethods.MOUSEEVENTF_LEFTUP, 1);
+            DesktopInput.Click("left", 1);
             return "没有可用 UIA pattern，已回退为坐标点击控件中心 (" + cx + "," + cy + ")";
         }
 

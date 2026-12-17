@@ -1,12 +1,16 @@
 // 设计 = docs/sidebar/design/PROJECT.md §4
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
 namespace ThinCoder.Sidebar.Interop
 {
-    /// <summary>桌面输入：光标、鼠标键、滚轮、拖拽、Unicode 打字、按键 / 热键、按标题提窗口；焦点链。</summary>
+    /// <summary>
+    /// 桌面输入：光标、鼠标键（左/右/中）、滚轮（纵/横）、拖拽、Unicode 打字、按键 / 热键、按标题提窗口；焦点链。
+    /// 鼠标与键盘统一走 SendInput（绝对坐标 + 显式键/按钮标志）：SetCursorPos 生成的移动 Win11 画图不认。
+    /// </summary>
     internal static class DesktopInput
     {
         /// <summary>上次 focus ∥ 点击落的顶层窗口（hwnd）——键盘动作前用它重附前台。</summary>
@@ -15,61 +19,21 @@ namespace ThinCoder.Sidebar.Interop
         /// <summary>最近一次键盘动作前重附焦点的说明（空串 = 没动过焦点）。</summary>
         public static string LastFocusNote = "";
 
+        /// <summary>当前按着没松的鼠标键（down 之后忘了 up 会被释放在这里，出错时 ReleaseAllButtons 兜底）。</summary>
+        private static readonly HashSet<string> PressedButtons = new HashSet<string>();
+
+        // ── 坐标 ────────────────────────────────────────────────
+
+        public static void GetCursor(out int x, out int y)
+        {
+            NativeMethods.POINT p;
+            NativeMethods.GetCursorPos(out p);
+            x = p.X;
+            y = p.Y;
+        }
+
+        /// <summary>绝对坐标移动（SendInput 的虚拟桌面 0..65535 归一坐标）。</summary>
         public static void MoveTo(int x, int y)
-        {
-            NativeMethods.SetCursorPos(x, y);
-        }
-
-        /// <summary>记住某个屏幕点下的顶层窗口（点击族用，供后续键盘动作重附焦点）。</summary>
-        public static void RememberPointTarget(int x, int y)
-        {
-            var hwnd = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
-            if (hwnd == IntPtr.Zero) return;
-            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
-            if (root != IntPtr.Zero) _lastTarget = root;
-        }
-
-        public static void Click(uint downFlag, uint upFlag, int clicks)
-        {
-            for (int i = 0; i < clicks; i++)
-            {
-                NativeMethods.mouse_event(downFlag, 0, 0, 0, UIntPtr.Zero);
-                NativeMethods.mouse_event(upFlag, 0, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(30);
-            }
-        }
-
-        public static void LeftDown() { NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero); }
-        public static void LeftUp() { NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero); }
-
-        public static void Scroll(int amount)
-        {
-            NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)(amount * 120)), UIntPtr.Zero);
-        }
-
-        /// <summary>
-        /// 拖拽用 SendInput 的绝对坐标移动（而不是 SetCursorPos）：后者生成的移动 Win11 画图不认（只画出起点一个点）。
-        /// </summary>
-        public static void Drag(int x1, int y1, int x2, int y2, int steps)
-        {
-            if (steps < 2) steps = 2;
-            if (steps > 100) steps = 100;   // 上界：每步 10ms，模型给个 100000 会卡死（且 int 乘法会溢出）
-            MoveAbsolute(x1, y1);
-            Thread.Sleep(30);
-            LeftDown();
-            Thread.Sleep(30);
-            for (int i = 1; i <= steps; i++)
-            {
-                var x = (int)(x1 + (long)(x2 - x1) * i / steps);
-                var y = (int)(y1 + (long)(y2 - y1) * i / steps);
-                MoveAbsolute(x, y);
-                Thread.Sleep(10);
-            }
-            Thread.Sleep(30);
-            LeftUp();
-        }
-
-        public static void MoveAbsolute(int x, int y)
         {
             var vx = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
             var vy = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
@@ -77,19 +41,19 @@ namespace ThinCoder.Sidebar.Interop
             var vh = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
             int nx, ny;
             AbsoluteFromScreen(x, y, vx, vy, vw, vh, out nx, out ny);
-            var input = new NativeMethods.INPUT
+            SendInputs(new[]
             {
-                type = NativeMethods.INPUT_MOUSE_TYPE,
-                mi = new NativeMethods.MOUSEINPUT
+                new NativeMethods.INPUT
                 {
-                    dx = nx,
-                    dy = ny,
-                    dwFlags = NativeMethods.MOUSEEVENTF_MOVE | NativeMethods.MOUSEEVENTF_ABSOLUTE | NativeMethods.MOUSEEVENTF_VIRTUALDESK
+                    type = NativeMethods.INPUT_MOUSE_TYPE,
+                    mi = new NativeMethods.MOUSEINPUT
+                    {
+                        dx = nx,
+                        dy = ny,
+                        dwFlags = NativeMethods.MOUSEEVENTF_MOVE | NativeMethods.MOUSEEVENTF_ABSOLUTE | NativeMethods.MOUSEEVENTF_VIRTUALDESK
+                    }
                 }
-            };
-            var sent = NativeMethods.SendInput(1, new[] { input }, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
-            if (sent != 1)
-                throw new InvalidOperationException("SendInput 被拒（Win32 " + Marshal.GetLastWin32Error() + "）");
+            });
         }
 
         /// <summary>屏幕像素 → 虚拟桌面 0..65535 归一坐标（纯函数，便于 selftest）。</summary>
@@ -104,18 +68,199 @@ namespace ThinCoder.Sidebar.Interop
             return v < 0 ? 0 : (v > 65535 ? 65535 : v);
         }
 
+        /// <summary>记住某个屏幕点下的顶层窗口（点击族用，供后续键盘动作重附焦点）。</summary>
+        public static void RememberPointTarget(int x, int y)
+        {
+            var hwnd = NativeMethods.WindowFromPoint(new NativeMethods.POINT { X = x, Y = y });
+            if (hwnd == IntPtr.Zero) return;
+            var root = NativeMethods.GetAncestor(hwnd, NativeMethods.GA_ROOT);
+            if (root != IntPtr.Zero) _lastTarget = root;
+        }
+
+        // ── 鼠标键 ──────────────────────────────────────────────
+
+        private static uint DownFlag(string button)
+        {
+            switch ((button ?? "left").ToLowerInvariant())
+            {
+                case "left": return NativeMethods.MOUSEEVENTF_LEFTDOWN;
+                case "right": return NativeMethods.MOUSEEVENTF_RIGHTDOWN;
+                case "middle": return NativeMethods.MOUSEEVENTF_MIDDLEDOWN;
+                default: throw new InvalidOperationException("未知鼠标键：" + button + "（可用：left / right / middle）");
+            }
+        }
+
+        private static uint UpFlag(string button)
+        {
+            switch ((button ?? "left").ToLowerInvariant())
+            {
+                case "left": return NativeMethods.MOUSEEVENTF_LEFTUP;
+                case "right": return NativeMethods.MOUSEEVENTF_RIGHTUP;
+                case "middle": return NativeMethods.MOUSEEVENTF_MIDDLEUP;
+                default: throw new InvalidOperationException("未知鼠标键：" + button + "（可用：left / right / middle）");
+            }
+        }
+
+        private static void MouseInput(uint flags, uint mouseData = 0)
+        {
+            SendInputs(new[]
+            {
+                new NativeMethods.INPUT
+                {
+                    type = NativeMethods.INPUT_MOUSE_TYPE,
+                    mi = new NativeMethods.MOUSEINPUT { mouseData = mouseData, dwFlags = flags }
+                }
+            });
+        }
+
+        /// <summary>点一次/多次指定的鼠标键（clicks 夹 1..50，每次间隔 30ms）。</summary>
+        public static void Click(string button, int clicks)
+        {
+            clicks = ClampClicks(clicks);
+            var down = DownFlag(button);
+            var up = UpFlag(button);
+            for (int i = 0; i < clicks; i++)
+            {
+                MouseInput(down);
+                MouseInput(up);
+                Thread.Sleep(30);
+            }
+        }
+
+        public static void ButtonDown(string button)
+        {
+            MouseInput(DownFlag(button));
+            PressedButtons.Add((button ?? "left").ToLowerInvariant());
+        }
+
+        public static void ButtonUp(string button)
+        {
+            MouseInput(UpFlag(button));
+            PressedButtons.Remove((button ?? "left").ToLowerInvariant());
+        }
+
+        /// <summary>把还按着的鼠标键都松开（出错 ∥ 中止时兜底，免得按键一直按着）。</summary>
+        public static void ReleaseAllButtons()
+        {
+            if (PressedButtons.Count == 0) return;
+            foreach (var b in new List<string>(PressedButtons))
+            {
+                try { MouseInput(UpFlag(b)); }
+                catch { }
+            }
+            PressedButtons.Clear();
+        }
+
+        /// <summary>滚轮：纵向（WHEEL，正=上）或横向（HWHEEL，正=右）；amount 夹 -50..50。</summary>
+        public static void Scroll(int amount, bool horizontal)
+        {
+            amount = ClampScroll(amount);
+            if (amount == 0) return;
+            MouseInput(horizontal ? NativeMethods.MOUSEEVENTF_HWHEEL : NativeMethods.MOUSEEVENTF_WHEEL,
+                unchecked((uint)(amount * 120)));
+        }
+
+        /// <summary>
+        /// 拖拽：SendInput 绝对坐标插值 + 指定鼠标键按下/松开（try/finally 保证松键）。
+        /// steps 夹 2..100，每步 10ms。
+        /// </summary>
+        public static void Drag(int x1, int y1, int x2, int y2, int steps, string button)
+        {
+            steps = ClampSteps(steps);
+            MoveTo(x1, y1);
+            Thread.Sleep(30);
+            ButtonDown(button);
+            Thread.Sleep(30);
+            try
+            {
+                for (int i = 1; i <= steps; i++)
+                {
+                    var x = (int)(x1 + (long)(x2 - x1) * i / steps);
+                    var y = (int)(y1 + (long)(y2 - y1) * i / steps);
+                    MoveTo(x, y);
+                    Thread.Sleep(10);
+                }
+                Thread.Sleep(30);
+            }
+            finally
+            {
+                ButtonUp(button);
+            }
+        }
+
+        // 参数夹紧（纯函数便于 selftest）
+        public static int ClampClicks(int clicks) { return clicks < 1 ? 1 : (clicks > 50 ? 50 : clicks); }
+        public static int ClampScroll(int amount) { return amount < -50 ? -50 : (amount > 50 ? 50 : amount); }
+        public static int ClampSteps(int steps) { return steps < 2 ? 2 : (steps > 100 ? 100 : steps); }
+
+        // ── 键盘 ────────────────────────────────────────────────
+
+        /// <summary>按住修饰键（未知名字直接抛）；返回按下的 VK 列表，交给 ModifiersUp 松开。</summary>
+        public static byte[] ModifiersDown(string[] modifiers)
+        {
+            if (modifiers == null || modifiers.Length == 0) return new byte[0];
+            var vks = new byte[modifiers.Length];
+            for (int i = 0; i < modifiers.Length; i++)
+            {
+                var vk = ModifierOf(modifiers[i]);
+                if (vk == 0) throw new InvalidOperationException("未知修饰键：" + modifiers[i] + "（可用：ctrl / alt / shift / meta）");
+                vks[i] = vk;
+            }
+            foreach (var vk in vks) KeyDown(vk);
+            return vks;
+        }
+
+        public static void ModifiersUp(byte[] vks)
+        {
+            if (vks == null) return;
+            for (int i = vks.Length - 1; i >= 0; i--) KeyUp(vks[i]);
+        }
+
+        /// <summary>按住 modifiers 做一件事再松开（click / drag 等组合动作）。</summary>
+        public static void WithModifiers(string[] modifiers, Action body)
+        {
+            var vks = ModifiersDown(modifiers);
+            try { body(); }
+            finally { ModifiersUp(vks); }
+        }
+
         public static void TypeText(string text)
         {
             LastFocusNote = "";
             if (string.IsNullOrEmpty(text)) return;
             EnsureForeground();
-            foreach (var c in text)
+
+            if (UsesClipboard(text))
             {
+                // 长文本（或含 emoji 这类代理对的文本）走剪贴板粘贴：逐字符 5ms 太慢 / 代理对单发不保证合成；注意会覆盖用户剪贴板。
+                SetClipboardText(text);
+                WithModifiers(new[] { "ctrl" }, () => { KeyDown(0x56); KeyUp(0x56); });   // Ctrl+V
+                return;
+            }
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c == '\r')
+                {
+                    if (i + 1 < text.Length && text[i + 1] == '\n') continue;   // \r\n 算一次换行
+                    PressVk(0x0D);
+                    continue;
+                }
+                if (c == '\n') { PressVk(0x0D); continue; }    // 换行发真 Enter（U+000A 控件不认）
+                if (c == '\t') { PressVk(0x09); continue; }
                 var down = UnicodeInput(c, false);
                 var up = UnicodeInput(c, true);
                 SendInputs(new[] { down, up });
                 Thread.Sleep(5);
             }
+        }
+
+        private static void PressVk(byte vk)
+        {
+            KeyDown(vk);
+            KeyUp(vk);
+            Thread.Sleep(5);
         }
 
         public static void PressKey(string keyName, string[] modifiers)
@@ -126,17 +271,45 @@ namespace ThinCoder.Sidebar.Interop
 
             EnsureForeground();
 
-            var mods = new byte[0];
-            if (modifiers != null)
-            {
-                mods = new byte[modifiers.Length];
-                for (int i = 0; i < modifiers.Length; i++) mods[i] = ModifierOf(modifiers[i]);
-            }
+            var scanState = VkScanState(keyName);
+            if (scanState < 0) throw new InvalidOperationException("当前键盘布局打不出这个字符：" + keyName);
+            if ((scanState & 0x06) != 0)
+                throw new InvalidOperationException("这个字符需要 Ctrl/Alt（AltGr）组合，当前不支持：" + keyName);
 
-            foreach (var m in mods) KeyDown(m);
-            KeyDown(vk);
-            KeyUp(vk);
-            for (int i = mods.Length - 1; i >= 0; i--) KeyUp(mods[i]);
+            var mods = ModifiersDown(modifiers);
+            var needShift = (scanState & 0x01) != 0;
+            try
+            {
+                if (needShift) KeyDown(0x10);   // VK_SHIFT（单字符如 'A' '!' 需要）
+                KeyDown(vk);
+                KeyUp(vk);
+            }
+            finally
+            {
+                if (needShift) KeyUp(0x10);
+                ModifiersUp(mods);
+            }
+        }
+
+        /// <summary>type 是否走剪贴板粘贴（>200 字符或含代理对的 emoji）：回执也要照这句说明。</summary>
+        public static bool UsesClipboard(string text)
+        {
+            return !string.IsNullOrEmpty(text) && (text.Length > 200 || HasSurrogate(text));
+        }
+
+        private static bool HasSurrogate(string s)
+        {
+            foreach (var c in s) if (char.IsSurrogate(c)) return true;
+            return false;
+        }
+
+        /// <summary>单字符键的 VkKeyScan 高字节（Shift=1, Ctrl=2, Alt=4）；-1 = 当前布局打不出。</summary>
+        public static int VkScanState(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.Length != 1) return 0;
+            var v = NativeMethods.VkKeyScan(name[0]);
+            if (v == -1) return -1;
+            return (v >> 8) & 0xFF;
         }
 
         /// <summary>键盘动作前：若上次落的目标窗口已不是前台，就把它重新提到前台并记一条说明。</summary>
@@ -296,18 +469,56 @@ namespace ThinCoder.Sidebar.Interop
                 case "f11": return 0x7A;
                 case "f12": return 0x7B;
             }
-            if (name.Length == 1) return (byte)char.ToUpperInvariant(name[0]);
+            if (name.Length == 1)
+            {
+                // 符号/字母按当前键盘布局映射（旧实现用 char.ToUpperInvariant 当 VK：'-'→Insert、'.'→Delete 是错的）。
+                var v = NativeMethods.VkKeyScan(name[0]);
+                if (v == -1) return 0;
+                return (byte)(v & 0xFF);
+            }
             return 0;
+        }
+
+        /// <summary>单字符键是否需要 Shift（VkKeyScan 高字节 bit0，如 'A' '!'）。</summary>
+        public static bool NeedsShift(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.Length != 1) return false;
+            var v = NativeMethods.VkKeyScan(name[0]);
+            return v != -1 && (v & 0x100) != 0;
         }
 
         private static void KeyDown(byte vk)
         {
-            if (vk != 0) NativeMethods.keybd_event(vk, 0, 0, UIntPtr.Zero);
+            if (vk != 0) SendInputs(new[] { KeyInput(vk, false) });
         }
 
         private static void KeyUp(byte vk)
         {
-            if (vk != 0) NativeMethods.keybd_event(vk, 0, NativeMethods.KEYEVENTF_KEYUP, UIntPtr.Zero);
+            if (vk != 0) SendInputs(new[] { KeyInput(vk, true) });
+        }
+
+        private static NativeMethods.INPUT KeyInput(byte vk, bool up)
+        {
+            var scan = NativeMethods.MapVirtualKey(vk, 0);
+            uint flags = up ? NativeMethods.KEYEVENTF_KEYUP : 0;
+            if (IsExtendedVk(vk)) flags |= NativeMethods.KEYEVENTF_EXTENDEDKEY;
+            return new NativeMethods.INPUT
+            {
+                type = NativeMethods.INPUT_KEYBOARD_TYPE,
+                ki = new NativeMethods.KEYBDINPUT
+                {
+                    wVk = vk,
+                    wScan = (ushort)scan,
+                    dwFlags = flags,
+                    time = 0,
+                    dwExtraInfo = IntPtr.Zero
+                }
+            };
+        }
+
+        private static bool IsExtendedVk(byte vk)
+        {
+            return (vk >= 0x21 && vk <= 0x28) || vk == 0x2D || vk == 0x2E || vk == 0x90 || vk == 0x2C;
         }
 
         private static NativeMethods.INPUT UnicodeInput(char c, bool up)
@@ -330,7 +541,41 @@ namespace ThinCoder.Sidebar.Interop
 
         private static void SendInputs(NativeMethods.INPUT[] inputs)
         {
-            NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+            var sent = NativeMethods.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+            if (sent != (uint)inputs.Length)
+                throw new InvalidOperationException("SendInput 被拒（Win32 " + Marshal.GetLastWin32Error() + "）");
+        }
+
+        /// <summary>把文本写进剪贴板（CF_UNICODETEXT）——长文本 type 走 Ctrl+V 用。</summary>
+        public static void SetClipboardText(string text)
+        {
+            var data = Encoding.Unicode.GetBytes((text ?? "") + "\0");
+            var hMem = NativeMethods.GlobalAlloc(NativeMethods.GMEM_MOVEABLE, (UIntPtr)data.Length);
+            if (hMem == IntPtr.Zero) throw new InvalidOperationException("GlobalAlloc 失败（写剪贴板）");
+            var ptr = NativeMethods.GlobalLock(hMem);
+            if (ptr == IntPtr.Zero)
+            {
+                NativeMethods.GlobalFree(hMem);
+                throw new InvalidOperationException("GlobalLock 失败（写剪贴板）");
+            }
+            try { Marshal.Copy(data, 0, ptr, data.Length); }
+            finally { NativeMethods.GlobalUnlock(hMem); }
+
+            if (!NativeMethods.OpenClipboard(IntPtr.Zero))
+            {
+                NativeMethods.GlobalFree(hMem);
+                throw new InvalidOperationException("OpenClipboard 失败（Win32 " + Marshal.GetLastWin32Error() + "）");
+            }
+            try
+            {
+                NativeMethods.EmptyClipboard();
+                if (NativeMethods.SetClipboardData(NativeMethods.CF_UNICODETEXT, hMem) == IntPtr.Zero)
+                {
+                    NativeMethods.GlobalFree(hMem);
+                    throw new InvalidOperationException("SetClipboardData 失败（Win32 " + Marshal.GetLastWin32Error() + "）");
+                }
+            }
+            finally { NativeMethods.CloseClipboard(); }
         }
     }
 }

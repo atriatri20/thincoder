@@ -18,6 +18,7 @@ namespace ThinCoder.Sidebar.Agent
             }
             catch (Exception ex)
             {
+                DesktopInput.ReleaseAllButtons();   // 出错兜底：别让按着的鼠标键卡住
                 return ToolRunner.Error("桌面操作失败：" + ex.Message);
             }
 
@@ -38,66 +39,79 @@ namespace ThinCoder.Sidebar.Agent
             switch (action)
             {
                 case "move":
-                    EnsurePoint(args);
-                    DesktopInput.MoveTo(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    return Ok(action);
+                {
+                    int mx, my;
+                    MoveTarget(args, out mx, out my);
+                    DesktopInput.MoveTo(mx, my);
+                    return new ToolOutput { Text = "已移动光标到 (" + mx + ", " + my + ")" };
+                }
+
+                case "get_pos":
+                {
+                    int gx, gy;
+                    DesktopInput.GetCursor(out gx, out gy);
+                    return new ToolOutput { Text = "光标位置：(" + gx + ", " + gy + ")" };
+                }
 
                 case "click":
-                    EnsurePoint(args);
-                    DesktopInput.MoveTo(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.RememberPointTarget(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.Click(NativeMethods.MOUSEEVENTF_LEFTDOWN, NativeMethods.MOUSEEVENTF_LEFTUP, Args.Int(args, "clicks") ?? 1);
-                    return Ok(action);
-
                 case "double":
+                {
                     EnsurePoint(args);
-                    DesktopInput.MoveTo(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.RememberPointTarget(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.Click(NativeMethods.MOUSEEVENTF_LEFTDOWN, NativeMethods.MOUSEEVENTF_LEFTUP, 2);
+                    MovePoint(args);
+                    var button = ButtonOf(args);
+                    var clicks = action == "double" ? 2 : DesktopInput.ClampClicks(Args.Int(args, "clicks") ?? 1);
+                    DesktopInput.WithModifiers(Args.StrArray(args, "modifiers"), () => DesktopInput.Click(button, clicks));
                     return Ok(action);
+                }
 
                 case "right":
-                    EnsurePoint(args);
-                    DesktopInput.MoveTo(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.RememberPointTarget(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.Click(NativeMethods.MOUSEEVENTF_RIGHTDOWN, NativeMethods.MOUSEEVENTF_RIGHTUP, 1);
-                    return Ok(action);
-
                 case "middle":
+                {
                     EnsurePoint(args);
-                    DesktopInput.MoveTo(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.RememberPointTarget(Args.Int(args, "x").Value, Args.Int(args, "y").Value);
-                    DesktopInput.Click(NativeMethods.MOUSEEVENTF_MIDDLEDOWN, NativeMethods.MOUSEEVENTF_MIDDLEUP, 1);
+                    MovePoint(args);
+                    var button = action == "right" ? "right" : "middle";
+                    DesktopInput.WithModifiers(Args.StrArray(args, "modifiers"), () => DesktopInput.Click(button, 1));
                     return Ok(action);
+                }
 
                 case "down":
-                    DesktopInput.LeftDown();
-                    return Ok(action);
+                    RejectModifiersForButtonHold(args, action);
+                    DesktopInput.ButtonDown(ButtonOf(args));
+                    return Ok(action + " " + ButtonOf(args));
 
                 case "up":
-                    DesktopInput.LeftUp();
-                    return Ok(action);
+                    RejectModifiersForButtonHold(args, action);
+                    DesktopInput.ButtonUp(ButtonOf(args));
+                    return Ok(action + " " + ButtonOf(args));
 
                 case "scroll":
-                    DesktopInput.Scroll(Args.Int(args, "amount") ?? 1);
-                    return Ok(action);
+                {
+                    var amount = Args.Int(args, "amount") ?? 1;
+                    var horizontal = Args.Flag(args, "horizontal");
+                    DesktopInput.Scroll(amount, horizontal);
+                    return Ok(action + (horizontal ? " horizontal " : " ") + DesktopInput.ClampScroll(amount));
+                }
 
                 case "drag":
+                {
                     EnsurePoint(args);
                     if (!Args.Int(args, "toX").HasValue || !Args.Int(args, "toY").HasValue)
                         throw new InvalidOperationException("drag 需要 toX / toY");
-                    DesktopInput.Drag(
+                    var button = ButtonOf(args);
+                    DesktopInput.WithModifiers(Args.StrArray(args, "modifiers"), () => DesktopInput.Drag(
                         Args.Int(args, "x").Value, Args.Int(args, "y").Value,
                         Args.Int(args, "toX").Value, Args.Int(args, "toY").Value,
-                        Args.Int(args, "steps") ?? 10);
+                        Args.Int(args, "steps") ?? 10, button));
                     return Ok(action);
+                }
 
                 case "type":
                     var text = Args.Str(args, "text");
                     if (text == null) throw new InvalidOperationException("type 需要 text");
                     DesktopInput.TypeText(text);
                     var snippet = text.Length > 40 ? text.Substring(0, 40) + "…" : text;
-                    return new ToolOutput { Text = "已输入 " + text.Length + " 个字符：\"" + snippet + "\"" + DesktopInput.LastFocusNote };
+                    var how = DesktopInput.UsesClipboard(text) ? "（走剪贴板粘贴，剪贴板内容被覆盖）" : "";
+                    return new ToolOutput { Text = "已输入 " + text.Length + " 个字符" + how + "：\"" + snippet + "\"" + DesktopInput.LastFocusNote };
 
                 case "key":
                     var keyName = Args.Str(args, "key");
@@ -190,6 +204,49 @@ namespace ThinCoder.Sidebar.Agent
         {
             if (!Args.Int(args, "x").HasValue || !Args.Int(args, "y").HasValue)
                 throw new InvalidOperationException("需要 x / y 坐标");
+        }
+
+        /// <summary>移动目标：x/y（绝对）或 dx/dy（相对当前光标）。</summary>
+        private static void MoveTarget(Dictionary<string, object> args, out int x, out int y)
+        {
+            var ax = Args.Int(args, "x");
+            var ay = Args.Int(args, "y");
+            if (ax.HasValue && ay.HasValue) { x = ax.Value; y = ay.Value; return; }
+            var dx = Args.Int(args, "dx");
+            var dy = Args.Int(args, "dy");
+            if (dx.HasValue || dy.HasValue)
+            {
+                int cx, cy;
+                DesktopInput.GetCursor(out cx, out cy);
+                x = cx + (dx ?? 0);
+                y = cy + (dy ?? 0);
+                return;
+            }
+            throw new InvalidOperationException("move 需要 x/y（绝对）或 dx/dy（相对）");
+        }
+
+        private static void MovePoint(Dictionary<string, object> args)
+        {
+            var x = Args.Int(args, "x").Value;
+            var y = Args.Int(args, "y").Value;
+            DesktopInput.MoveTo(x, y);
+            DesktopInput.RememberPointTarget(x, y);
+        }
+
+        /// <summary>down/up 只按 button；带 modifiers 明确报错（不静默丢，也不假称按住了修饰键）。</summary>
+        private static void RejectModifiersForButtonHold(Dictionary<string, object> args, string action)
+        {
+            var mods = Args.StrArray(args, "modifiers");
+            if (mods != null && mods.Length > 0)
+                throw new InvalidOperationException(action + " 不支持 modifiers；按住修饰键点击/拖动请用 click / double / right / middle / drag 的 modifiers 参数（它们会自动按住再松开）");
+        }
+
+        private static string ButtonOf(Dictionary<string, object> args)
+        {
+            var b = (Args.Str(args, "button") ?? "left").ToLowerInvariant();
+            if (b != "left" && b != "right" && b != "middle")
+                throw new InvalidOperationException("未知鼠标键：" + b + "（可用：left / right / middle）");
+            return b;
         }
 
         private static ToolOutput Ok(string action)
