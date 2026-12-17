@@ -13,6 +13,9 @@ namespace ThinCoder.Sidebar.Agent
     {
         public const string Scheme = "sidebarimg://";
 
+        /// <summary>回放缩略图的虚拟主机（MainWindow 把它映射到 images 目录）——不再把 base64 塞进桥消息。</summary>
+        public const string UrlHost = "https://sidebarimg.local/";
+
         public static string Dir
         {
             get { return Path.Combine(ConfigReader.ConfigDir, "sidebar-sessions", "images"); }
@@ -60,6 +63,13 @@ namespace ThinCoder.Sidebar.Agent
             if (!ValidId(id)) return null;
             var path = Path.Combine(Dir, id);
             return File.Exists(path) ? path : null;
+        }
+
+        /// <summary>回放缩略图用的虚拟主机 URL（校验 id + 文件在盘上）；非法 id 或文件不在盘上 ⇒ null。</summary>
+        public static string UrlOf(string id)
+        {
+            if (!ValidId(id)) return null;
+            return File.Exists(Path.Combine(Dir, id)) ? UrlHost + id : null;
         }
 
         /// <summary>深拷贝 messages，把其中的 sidebarimg:// 引用替换成 data URL（给模型请求用）。</summary>

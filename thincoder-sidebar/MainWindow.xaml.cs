@@ -105,11 +105,20 @@ namespace ThinCoder.Sidebar
                 var wwwroot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wwwroot");
                 Web.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "sidebar.local", wwwroot, CoreWebView2HostResourceAccessKind.Allow);
+                // 历史回放的缩略图走这个虚拟主机（不再把图片 base64 塞进桥消息）；主机名从 ImageStore.UrlHost 派生，避免两处字面量漂移。
+                try
+                {
+                    Directory.CreateDirectory(ImageStore.Dir);
+                    var imgHost = new Uri(ImageStore.UrlHost).Host;
+                    Web.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                        imgHost, ImageStore.Dir, CoreWebView2HostResourceAccessKind.Allow);
+                }
+                catch (Exception ex) { Log.Info("sidebarimg host mapping failed: " + ex.Message); }
                 // 桥要从 UI 线程写 WebView2（AgentLoop 的 delta ∥ confirm 都来自后台线程）。
                 _bridge = new Bridge(json => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     try { Web.CoreWebView2.PostWebMessageAsJson(json); }
-                    catch { }
+                    catch (Exception ex) { Log.Info("post web message failed: " + ex.Message); }
                 })));
                 _agent = new AgentLoop(_bridge);
                 Web.CoreWebView2.WebMessageReceived += OnWebMessage;
@@ -278,7 +287,10 @@ namespace ThinCoder.Sidebar
             }
             if (type == "ui_request")
             {
+                // 页面脚本就绪后主动来问：除了窗口状态，把 config/sessions/history 全量重发一遍
+                // （启动时 Initialize 发的那批可能早于页面加载，被 WebView2 丢掉）。
                 SendUi();
+                if (_agent != null) _agent.ResendState();
                 return;
             }
             if (type == "quit")

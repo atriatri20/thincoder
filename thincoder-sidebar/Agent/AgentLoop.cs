@@ -50,6 +50,16 @@ namespace ThinCoder.Sidebar.Agent
             Log.Info("sidebar start");
         }
 
+        /// <summary>
+        /// 页面就绪（JS 发来 ui_request）后全量重发状态：启动时 Initialize 发的那批可能早于页面加载，被 WebView2 丢掉。
+        /// </summary>
+        public void ResendState()
+        {
+            SendConfig();
+            SendSessions();
+            SendHistory();
+        }
+
         private static bool IsVisionModel(SidebarState state, string modelRef)
         {
             if (state == null || state.VisionModels == null || string.IsNullOrEmpty(modelRef)) return false;

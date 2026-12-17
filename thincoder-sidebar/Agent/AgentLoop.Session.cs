@@ -43,8 +43,10 @@ namespace ThinCoder.Sidebar.Agent
                     var imgRef = FirstImageRef(m);
                     if (imgRef != null)
                     {
-                        var data = ImageStore.LoadDataUrl(imgRef);
-                        if (data != null) { item["image"] = data; item["imageId"] = imgRef; }
+                        // 回放缩略图走虚拟主机 URL（sidebarimg.local → images 目录）；不内嵌 base64，
+                        // 否则历史一多条桥消息就是几十 MB（WebView2 并发/丢弃，重启时历史空白）。
+                        var url = ImageStore.UrlOf(imgRef);
+                        if (url != null) { item["image"] = url; item["imageId"] = imgRef; }
                     }
                     items.Add(item);
                 }

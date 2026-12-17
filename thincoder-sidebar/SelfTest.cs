@@ -177,6 +177,20 @@ namespace ThinCoder.Sidebar
             Check("image.path.traversal", ImageStore.PathOf("../x.png") == null);
             Check("image.path.bad-ext", ImageStore.PathOf(new string('a', 32) + ".bmp") == null);
             Check("image.path.missing", ImageStore.PathOf(new string('a', 32) + ".png") == null);
+            Check("image.url.traversal", ImageStore.UrlOf("../x.png") == null);
+            Check("image.url.missing", ImageStore.UrlOf(new string('a', 32) + ".png") == null);
+            var tmpId = Guid.NewGuid().ToString("N") + ".png";
+            try
+            {
+                // 在用户真实 images 目录里落一个临时文件再删；断言用字面主机名（文档/映射依赖的就是它）
+                Directory.CreateDirectory(ImageStore.Dir);
+                File.WriteAllBytes(Path.Combine(ImageStore.Dir, tmpId), new byte[] { 1, 2, 3 });
+                Check("image.url.ok", ImageStore.UrlOf(tmpId) == "https://sidebarimg.local/" + tmpId);
+            }
+            finally
+            {
+                try { File.Delete(Path.Combine(ImageStore.Dir, tmpId)); } catch { }
+            }
         }
 
         private static void TestDesktopInput()
