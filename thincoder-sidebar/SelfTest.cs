@@ -372,7 +372,11 @@ namespace ThinCoder.Sidebar
             Check("abc.velocity.body", velBody.Notes.Count == 2 && velBody.Notes[0].Velocity == 80 && velBody.Notes[1].Velocity == 40);
 
             var velZero = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\n%%MIDI velocity 0\nD");
-            Check("abc.velocity.zero", velZero.Notes.Count == 2 && velZero.Notes[1].Velocity == 80 && velZero.Warnings.Count == 1);
+            Check("abc.velocity.zero", velZero.Notes.Count == 2 && velZero.Notes[1].Velocity == 80 && velZero.Warnings.Count == 1
+                && velZero.Warnings[0].IndexOf("1–127", StringComparison.Ordinal) >= 0);
+
+            var velNeg = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\n%%MIDI velocity -5\nD");
+            Check("abc.velocity.negative", velNeg.Notes.Count == 2 && velNeg.Notes[1].Velocity == 80 && velNeg.Warnings.Count == 1);
         }
 
         private static void TestMidiText()
@@ -397,6 +401,9 @@ namespace ThinCoder.Sidebar
             Check("midi.split.running-status", rs.Count == 2 && rs[1][0] == 0x90 && rs[1][1] == 0x3E && rs[1][2] == 0x7F);
             var rt = MidiText.SplitMessages(new byte[] { 0x90, 0xF8, 0x3C, 0x7F });
             Check("midi.split.realtime-mid", rt.Count == 2 && rt[0][0] == 0xF8 && rt[1].Length == 3 && rt[1][0] == 0x90 && rt[1][2] == 0x7F);
+            Check("midi.cc7.zero", MidiText.Cc7FromVolume(0) == 0);
+            Check("midi.cc7.mid", MidiText.Cc7FromVolume(32639) == 63);
+            Check("midi.cc7.max", MidiText.Cc7FromVolume(65535) == 127);
         }
 
         private static void TestArgs()

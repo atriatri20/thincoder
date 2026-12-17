@@ -38,7 +38,7 @@ namespace ThinCoder.Sidebar.Agent
     /// ABC 子集解析（#309/#310）：头 T/M/L/Q/K/%%MIDI program；音名 A–G a–g + ^_= + ' ,；
     /// 时值数字与 /；休止 z x；和弦 [CEG]；小节线；多声部 `V:` 行 ∥ 行内 `[V:id]` 分轨并行
     /// （各声部独立时间线从 0 起算、独立临时升降号状态）；行内 `[K:]` 换调、`[Q:]` 换速生效。
-    /// 反复记号与 V 行的属性（name= 等）忽略；其余未支持的行内字段记进 Warnings。
+    /// 反复记号与 V 行的属性（name= 等）忽略；被忽略的行内字段与越界 `%%MIDI` 指令（带原因）记进 Warnings。
     /// </summary>
     internal static class AbcNotation
     {
@@ -356,27 +356,46 @@ namespace ThinCoder.Sidebar.Agent
             warnings.Add(field);
         }
 
-        /// <summary>解析一行 `%%MIDI ...` 指令（#314 抽出共用）：program（0–127）/ channel（1–16→0-based）/ velocity（1–127）；越界记进 warnings。</summary>
+        /// <summary>解析一行 `%%MIDI ...` 指令（#314 抽出共用）：program（0–127）/ channel（1–16→0-based）/ velocity（1–127）；越界（含负数）带原因记进 warnings。</summary>
         private static void ApplyMidiDirective(string line, List<string> warnings, ref int program, ref int channel0, ref int velocity)
         {
             var idx = line.IndexOf("program", StringComparison.OrdinalIgnoreCase);
             if (idx >= 0)
             {
-                var num = ReadFirstInt(line.Substring(idx + 7));
-                if (num >= 0 && num <= 127) program = num; else warnings.Add(line);
+                int num;
+                if (TryReadDirectiveInt(line, idx + 7, out num) && num >= 0 && num <= 127) program = num;
+                else warnings.Add(line + "（program 需 0–127，已忽略）");
             }
             var cidx = line.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
             if (cidx >= 0)
             {
-                var cn = ReadFirstInt(line.Substring(cidx + 7));
-                if (cn >= 1 && cn <= 16) channel0 = cn - 1; else warnings.Add(line);
+                int cn;
+                if (TryReadDirectiveInt(line, cidx + 7, out cn) && cn >= 1 && cn <= 16) channel0 = cn - 1;
+                else warnings.Add(line + "（channel 需 1–16，已忽略）");
             }
             var vidx = line.IndexOf("velocity", StringComparison.OrdinalIgnoreCase);
             if (vidx >= 0)
             {
-                var vn = ReadFirstInt(line.Substring(vidx + 8));
-                if (vn >= 1 && vn <= 127) velocity = vn; else warnings.Add(line);   // 0 会变 NoteOff，不收
+                int vn;
+                if (TryReadDirectiveInt(line, vidx + 8, out vn) && vn >= 1 && vn <= 127) velocity = vn;
+                else warnings.Add(line + "（velocity 需 1–127，已忽略）");   // 0 会变 NoteOff，不收
             }
+        }
+
+        /// <summary>读指令后的带符号整数（#315）：`-5` → -5（ReadFirstInt 会把它当 5）。</summary>
+        private static bool TryReadDirectiveInt(string line, int start, out int value)
+        {
+            value = 0;
+            int i = start;
+            while (i < line.Length && (line[i] == ' ' || line[i] == '\t')) i++;
+            bool neg = false;
+            if (i < line.Length && (line[i] == '-' || line[i] == '+')) { neg = line[i] == '-'; i++; }
+            var sb = new StringBuilder();
+            while (i < line.Length && char.IsDigit(line[i])) { sb.Append(line[i]); i++; }
+            int n;
+            if (sb.Length == 0 || !int.TryParse(sb.ToString(), out n)) return false;
+            value = neg ? -n : n;
+            return true;
         }
 
         private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo, int channel, int velocity)

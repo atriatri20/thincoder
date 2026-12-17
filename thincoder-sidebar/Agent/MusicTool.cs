@@ -1,6 +1,7 @@
 // 设计 = docs/sidebar/design/PROJECT.md §4
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -66,7 +67,7 @@ namespace ThinCoder.Sidebar.Agent
             foreach (var n in score.Notes) if (!chList.Contains(n.Channel)) chList.Add(n.Channel);
             chList.Sort();
             var chText = "；通道：" + string.Join(",", chList.ConvertAll(c => (c + 1).ToString()));
-            var warn = (score.Warnings.Count > 0 ? "；注意：谱里有未支持的行内字段已忽略：" + string.Join("、", score.Warnings) : "")
+            var warn = (score.Warnings.Count > 0 ? "；注意：谱里有被忽略的字段：" + string.Join("、", score.Warnings) : "")
                 + (score.HasTempoChange ? "；谱里有变速（这里列的是开头速度）" : "");
             return new ToolOutput
             {
@@ -164,9 +165,15 @@ namespace ThinCoder.Sidebar.Agent
 
         private static ToolOutput Volume(Dictionary<string, object> args)
         {
-            var v = Args.Int(args, "value");
-            if (v.HasValue && (v.Value < 0 || v.Value > 0xFFFF))
-                return ToolRunner.Error("value 应在 0–65535（低 16 位是左声道、高 16 位是右声道）");
+            long? v = null;
+            var raw = Args.Str(args, "value");
+            if (raw != null)
+            {
+                long parsed;
+                if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) || parsed < 0 || parsed > 0xFFFFFFFFL)
+                    return ToolRunner.Error("value 应在 0–4294967295（0xFFFFFFFF；低 16 位是左声道、高 16 位是右声道）");
+                v = parsed;
+            }
             lock (Player.SyncRoot)   // 借播放句柄期间挡住播放线程的 Close（#314）
             {
                 bool owned = false;
@@ -177,13 +184,23 @@ namespace ThinCoder.Sidebar.Agent
                     if (v.HasValue)
                     {
                         var rc = midi.SetVolume((uint)v.Value);
-                        if (rc != 0) return ToolRunner.Error("midiOutSetVolume 失败：" + WinMmMidi.ErrorText(rc) + VolumeHint);
-                        return new ToolOutput { Text = "MIDI 音量设为 " + v.Value + "（左 " + (v.Value & 0xFFFF) + "，右 " + (v.Value >> 16) + "）" };
+                        if (rc == 0)
+                            return new ToolOutput { Text = "MIDI 音量设为 " + v.Value + "（左 " + (v.Value & 0xFFFF) + "，右 " + ((v.Value >> 16) & 0xFFFF) + "）" };
+                        if (rc == 8)   // MMSYSERR_NOTSUPPORTED → 自动退化成通道 1 的 CC7（通道音量）
+                        {
+                            int cc = MidiText.Cc7FromVolume((uint)v.Value);
+                            midi.SendShort((uint)(0xB0 | (7 << 8) | (cc << 16)));
+                            var note = owned ? "；注意：这条 CC7 发在临时端口上（端口随即关闭），设备可能会重置通道音量（播放中且省略 device 时才会走正在用的端口）" : "";
+                            return new ToolOutput { Text = "midiOutSetVolume 不支持（" + WinMmMidi.ErrorText(rc) + "）；已改用通道 1 的 CC7 = " + cc + "（由 value " + v.Value + " 换算）代替" + note };
+                        }
+                        return ToolRunner.Error("midiOutSetVolume 失败：" + WinMmMidi.ErrorText(rc) + VolumeHint);
                     }
                     uint vol;
                     var rc2 = midi.GetVolume(out vol);
-                    if (rc2 != 0) return ToolRunner.Error("midiOutGetVolume 失败：" + WinMmMidi.ErrorText(rc2) + VolumeHint);
-                    return new ToolOutput { Text = "MIDI 音量 " + vol + "（左 " + (vol & 0xFFFF) + "，右 " + (vol >> 16) + "）" };
+                    if (rc2 == 0) return new ToolOutput { Text = "MIDI 音量 " + vol + "（左 " + (vol & 0xFFFF) + "，右 " + ((vol >> 16) & 0xFFFF) + "）" };
+                    if (rc2 == 8)
+                        return ToolRunner.Error("midiOutGetVolume 失败：" + WinMmMidi.ErrorText(rc2) + "；读不了音量，设音量可用 value（会自动退化成通道 1 的 CC7）");
+                    return ToolRunner.Error("midiOutGetVolume 失败：" + WinMmMidi.ErrorText(rc2) + VolumeHint);
                 }
                 catch (Exception ex) { return ToolRunner.Error(ex.Message); }
                 finally { if (owned && midi != null) { try { midi.Dispose(); } catch { } } }

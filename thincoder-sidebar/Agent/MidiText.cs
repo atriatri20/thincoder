@@ -130,6 +130,13 @@ namespace ThinCoder.Sidebar.Agent
             return "MIDI " + HexOf(b);
         }
 
+        /// <summary>#315：32 位 WinMM 音量（低 16 位 = 左声道）→ CC7 0–127（四舍五入，夹 0–127）。</summary>
+        public static int Cc7FromVolume(uint volume)
+        {
+            double left = volume & 0xFFFF;
+            return Math.Min(127, (int)Math.Round(left * 127.0 / 65535.0));
+        }
+
         /// <summary>把 MIDI 输入录到的原始字节流切成一条条消息：支持 running status（省略重复的状态字节）；
         /// 系统实时字节（0xF8–0xFF）单字节成条且不打断正在累积的通道消息；SysEx 到 F7。</summary>
         public static List<byte[]> SplitMessages(byte[] data)
