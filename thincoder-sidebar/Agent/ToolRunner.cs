@@ -58,12 +58,19 @@ namespace ThinCoder.Sidebar.Agent
             return name;
         }
 
+        /// <summary>三件图像相关工具：未启用视觉时本地拒（门在确认卡之前判）。</summary>
+        public static bool IsVisionGated(string name)
+        {
+            return name == "read_image" || name == "screen_capture" || name == "desktop_control";
+        }
+
         public static async Task<ToolOutput> ExecuteAsync(string name, Dictionary<string, object> args, ToolContext ctx, CancellationToken ct)
         {
             // 视觉门：三件图像相关工具在默认（未勾「本模型支持图像输入」）时本地显式拒、不发带图请求。
-            if (!ctx.VisionEnabled && (name == "read_image" || name == "screen_capture" || name == "desktop_control"))
+            if (!ctx.VisionEnabled && IsVisionGated(name))
             {
-                return Error("未启用视觉：这个模型看不了图（先在设置里勾「本模型支持图像输入」）");
+                return Error("未启用视觉：没有拿到任何画面、也没有发出带图请求（先在侧栏底部勾「本模型支持图像输入」）。" +
+                    "请直接告诉用户看不到，不要猜测或描述屏幕/图片内容。");
             }
 
             switch (name)

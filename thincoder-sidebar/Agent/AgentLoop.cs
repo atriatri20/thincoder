@@ -354,7 +354,7 @@ namespace ThinCoder.Sidebar.Agent
         {
             try
             {
-                if (_session.Messages.Count == 0) _session.Messages.Add(SystemMessage());
+                EnsureSystemMessage();
                 _session.Messages.Add(new Dictionary<string, object> { { "role", "user" }, { "content", userText } });
                 if (string.IsNullOrEmpty(_session.Title) || _session.Title == DefaultTitle)
                 {
@@ -459,7 +459,8 @@ namespace ThinCoder.Sidebar.Agent
             try { args = Json.ParseObject(tc.Arguments ?? "{}") ?? new Dictionary<string, object>(); }
             catch { args = new Dictionary<string, object>(); }
 
-            var needsConfirm = ToolRunner.NeedsConfirm(tc.Name)
+            var visionBlocked = !_ctx.VisionEnabled && ToolRunner.IsVisionGated(tc.Name);
+            var needsConfirm = !visionBlocked && ToolRunner.NeedsConfirm(tc.Name)
                 && !(tc.Name == "desktop_control" && _desktopSessionAllowed);
             if (needsConfirm)
             {
@@ -546,6 +547,23 @@ namespace ThinCoder.Sidebar.Agent
             };
         }
 
+        private void EnsureSystemMessage()
+        {
+            var fresh = SystemMessage();
+            if (_session.Messages.Count > 0
+                && _session.Messages[0].ContainsKey("role")
+                && _session.Messages[0]["role"] != null
+                && _session.Messages[0]["role"].ToString() == "system")
+            {
+                // 提示词会改版：老会话里存的是旧版系统提示，每次跑前刷成当前版本。
+                _session.Messages[0] = fresh;
+            }
+            else
+            {
+                _session.Messages.Insert(0, fresh);
+            }
+        }
+
         private static Dictionary<string, object> SystemMessage()
         {
             return new Dictionary<string, object>
@@ -556,6 +574,8 @@ namespace ThinCoder.Sidebar.Agent
                     "你是 ThinCoder Sidebar 的助手：在 Windows 右侧常驻栏里帮用户完成本机上的活。" +
                     "可用工具读写文件、执行 PowerShell 命令、读图、截屏、操作桌面。" +
                     "写文件、执行命令、操作桌面之前需要用户确认；图像类工具需要用户已启用视觉。" +
+                    "工具返回错误或没有返回图像时，照实告诉用户并停下，绝不猜测或编造工具没给你的内容" +
+                    "（例如没拿到画面就不要描述屏幕上有什么）。" +
                     "回答用用户的语言。"
                 }
             };

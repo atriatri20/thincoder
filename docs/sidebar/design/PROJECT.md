@@ -43,7 +43,8 @@ WPF 主线程（STA）
   - 命令：`run_command`（`command`；`powershell.exe`，工作目录 = 选定工作目录）——先出确认卡。
   - 图像：`read_image`（`path`；png/jpg/gif/webp，>15MB 或 bmp 拒；svg 按文本返回）、`screen_capture`（可选 `region`，形 `x,y,width,height`）——只读取，不询问。
   - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
-  - 视觉门：三件图像相关工具都要求模型能看图；非视觉模型时本地显式拒绝、不发带图请求（界面明说这个模型看不了图）；设置里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
+  - 视觉门：三件图像相关工具都要求模型能看图；未勾「本模型支持图像输入」时本地显式拒绝、不发带图请求，错误文本写明「没有画面、请如实说看不到，不要猜测」（不把锅甩给模型能力）；设置里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
+  - 诚实约束（系统提示）：工具返回错误或没返回图像时，照实告诉用户并停下，绝不猜测/编造（如没拿到画面就不描述屏幕）。
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
 - 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动；回答进行中不允许切换（报错提示先停止）；启动时载入最近更新的一份。
