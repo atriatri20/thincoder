@@ -205,6 +205,13 @@ namespace ThinCoder.Sidebar
             Check("desktop.scroll.clamp", DesktopInput.ClampScroll(-999) == -50);
             Check("desktop.steps.clamp", DesktopInput.ClampSteps(100000) == 100);
             Check("desktop.mod.unknown", DesktopInput.ModifierOf("crtl") == 0);
+            var path = DesktopInput.PathPoints(0, 0, 100, 0);
+            Check("desktop.path.end", path.Length > 0 && path[path.Length - 1][0] == 100 && path[path.Length - 1][1] == 0);
+            Check("desktop.path.steps", path.Length == 5);   // ceil(100/24)=5
+            var far = DesktopInput.PathPoints(0, 0, 100000, 0);
+            Check("desktop.path.cap", far.Length == 60 && far[59][0] == 100000 && far[59][1] == 0);
+            var still = DesktopInput.PathPoints(7, 7, 7, 7);
+            Check("desktop.path.zero", still.Length == 1 && still[0][0] == 7 && still[0][1] == 7);
         }
 
         private static void TestArgs()

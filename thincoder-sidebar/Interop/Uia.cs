@@ -173,7 +173,7 @@ namespace ThinCoder.Sidebar.Interop
                 throw new InvalidOperationException("该控件没有可用的动作（没有 Invoke/Toggle/… pattern，也没有可点的矩形）");
             int cx = (int)Math.Round(r.Left + r.Width / 2);
             int cy = (int)Math.Round(r.Top + r.Height / 2);
-            DesktopInput.MoveTo(cx, cy);
+            DesktopInput.MoveSmooth(cx, cy);
             DesktopInput.RememberPointTarget(cx, cy);
             DesktopInput.Click("left", 1);
             return "没有可用 UIA pattern，已回退为坐标点击控件中心 (" + cx + "," + cy + ")";

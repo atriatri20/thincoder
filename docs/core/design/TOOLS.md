@@ -308,7 +308,7 @@ SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get �
 
 为什么是独立工具而不是 read_image 的第三个形：read_image 的形检以「取到一个路径」为轴（本地 path ∥ 远端 sshId+remotePath），屏捕不取任何输入路径——它的第一动作是调平台屏捕 API，再落到同一条编码路径。两种典型用法都是**本地屏捕**（2026-12-15 用户裁定「我要的就是截屏器，比如本地调试 thincoder TUI，或 ssh 远端跑 TUI」）：本地 TUI 直接截；ssh 远端 TUI 的画面画在本地终端里（ssh 只传文本流）——截本地屏幕就截到了远端 TUI，远端无需任何动作、无需 X11。
 
-四个口径沿用而不新立：`multimodal: true` 与回执 `{ text, images }` 与 read_image 同形（注入链同一条）；注册闸同 read_image（`specForModel(model).multimodal` 才挂——核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；非视觉模型显式拒（不毒化会话）；临时 PNG 落 `tmpdir()` 不删（落点是用户的盘）。平台实现：Windows = PowerShell `System.Drawing.CopyFromScreen` ∥ Linux = `import -window root`（区域 `-crop`，需 X11）∥ macOS = `screencapture -x`（区域 `-R`）。naked 白名单**不扩**——三件不变（#271 的裁定面是「靠 bash 实现不了」，扩不扩是用户裁量，本批未动）。
+四个口径沿用而不新立：`multimodal: true` 与回执 `{ text, images }` 与 read_image 同形（注入链同一条）；注册闸同 read_image（`specForModel(model).multimodal` 才挂——核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；非视觉模型显式拒（不毒化会话）；临时 PNG 落 `tmpdir()` 不删（落点是用户的盘）。平台实现：Windows = PowerShell `System.Drawing.CopyFromScreen` ∥ Linux = `import -window root`（区域 `-crop`，需 X11）∥ macOS = `screencapture -x`（区域 `-R`）。Windows 支在 `CopyFromScreen` 之后用 `GetCursorInfo` + `DrawIconEx` 把光标画进截图（GDI 屏捕不含光标；#308）。naked 白名单**不扩**——三件不变（#271 的裁定面是「靠 bash 实现不了」，扩不扩是用户裁量，本批未动）。
 
 ### 6.8 桌面控制挂在独立工具 `desktop_control` 上（台账 #278）
 

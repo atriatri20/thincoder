@@ -42,7 +42,7 @@ namespace ThinCoder.Sidebar.Agent
                 {
                     int mx, my;
                     MoveTarget(args, out mx, out my);
-                    DesktopInput.MoveTo(mx, my);
+                    DesktopInput.MoveSmooth(mx, my);
                     return new ToolOutput { Text = "已移动光标到 (" + mx + ", " + my + ")" };
                 }
 
@@ -229,7 +229,7 @@ namespace ThinCoder.Sidebar.Agent
         {
             var x = Args.Int(args, "x").Value;
             var y = Args.Int(args, "y").Value;
-            DesktopInput.MoveTo(x, y);
+            DesktopInput.MoveSmooth(x, y);
             DesktopInput.RememberPointTarget(x, y);
         }
 

@@ -87,18 +87,45 @@ export function captureCommand(outputPath, region) {
     // 与 desktop_control 的 user32 物理坐标同一坐标系——缩放≠100% 时两侧不差缩放因子。
     // 本机 100% 缩放下行为不变（声明前后都是物理像素）；高缩放机上是真修复。
     ps += `Add-Type -Namespace N -Name Dpi -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'\n[void][N.Dpi]::SetProcessDPIAware()\n`
+    // #308 B：截图里画光标（GDI CopyFromScreen 不含光标）——C# 定义塞进同一段 PS 脚本。
+    ps += [
+      "Add-Type -TypeDefinition @'",
+      "using System;",
+      "using System.Runtime.InteropServices;",
+      "public static class CursorMark {",
+      "  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }",
+      "  [StructLayout(LayoutKind.Sequential)] public struct CI { public int cbSize; public int flags; public IntPtr hCursor; public PT pt; }",
+      "  [DllImport(\"user32.dll\")] static extern bool GetCursorInfo(ref CI pci);",
+      "  [DllImport(\"user32.dll\")] static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon, int cx, int cy, int istep, IntPtr hbr, int flags);",
+      "  public static void Draw(IntPtr hdc, int ox, int oy) {",
+      "    CI ci = new CI(); ci.cbSize = Marshal.SizeOf(typeof(CI));",
+      "    if (!GetCursorInfo(ref ci)) return;",
+      "    if ((ci.flags & 1) == 0 || ci.hCursor == IntPtr.Zero) return;",
+      "    // 按光标位图左上角落点（箭头光标 hotspot=(0,0) 精确；I-beam 等会略偏右下）",
+      "    DrawIconEx(hdc, ci.pt.X - ox, ci.pt.Y - oy, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3);",
+      "  }",
+      "}",
+      "'@",
+    ].join("\n") + "\n"
     if (parsed) {
       ps += `$bmp = New-Object System.Drawing.Bitmap ${parsed.w},${parsed.h};
 $g = [System.Drawing.Graphics]::FromImage($bmp);
-$g.CopyFromScreen(${parsed.x},${parsed.y},0,0,$bmp.Size);`
+$g.CopyFromScreen(${parsed.x},${parsed.y},0,0,$bmp.Size);
+$ox=${parsed.x};
+$oy=${parsed.y};`
     } else {
       ps += `Add-Type -AssemblyName 'System.Windows.Forms';
 $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen;
 $bmp = New-Object System.Drawing.Bitmap $vs.Width,$vs.Height;
 $g = [System.Drawing.Graphics]::FromImage($bmp);
-      $g.CopyFromScreen($vs.X,$vs.Y,0,0,$bmp.Size);`
+      $g.CopyFromScreen($vs.X,$vs.Y,0,0,$bmp.Size);
+$ox=$vs.X;
+$oy=$vs.Y;`
     }
     ps += `
+$hdc = $g.GetHdc();
+[CursorMark]::Draw($hdc, $ox, $oy);
+$g.ReleaseHdc($hdc);
 $g.Dispose();
 $bmp.Save('${outputPath}', [System.Drawing.Imaging.ImageFormat]::Png);
 $bmp.Dispose()`

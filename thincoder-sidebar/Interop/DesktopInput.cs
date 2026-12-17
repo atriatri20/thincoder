@@ -56,6 +56,42 @@ namespace ThinCoder.Sidebar.Interop
             });
         }
 
+        /// <summary>
+        /// 平滑移动的落点序列（纯函数，selftest 可测）：从起点到终点每约 24px 一步，至少 1 步、至多 60 步，
+        /// 最后一点就是终点 (x1, y1)。距离为 0 时也返回终点（一步到位）。
+        /// </summary>
+        public static int[][] PathPoints(int x0, int y0, int x1, int y1)
+        {
+            var dx = x1 - x0;
+            var dy = y1 - y0;
+            var dist = Math.Sqrt((double)dx * dx + (double)dy * dy);
+            var steps = (int)Math.Ceiling(dist / 24.0);
+            if (steps < 1) steps = 1;
+            if (steps > 60) steps = 60;
+            var pts = new int[steps][];
+            for (int i = 1; i <= steps; i++)
+            {
+                var t = (double)i / steps;
+                pts[i - 1] = new[] { (int)Math.Round(x0 + dx * t), (int)Math.Round(y0 + dy * t) };
+            }
+            pts[steps - 1][0] = x1;
+            pts[steps - 1][1] = y1;
+            return pts;
+        }
+
+        /// <summary>平滑移动：从当前光标位置分步滑到 (x, y)，每步 10ms——让屏幕上的光标看得出在移动。</summary>
+        public static void MoveSmooth(int x, int y)
+        {
+            int cx, cy;
+            GetCursor(out cx, out cy);
+            if (cx == x && cy == y) return;
+            foreach (var p in PathPoints(cx, cy, x, y))
+            {
+                MoveTo(p[0], p[1]);
+                Thread.Sleep(10);
+            }
+        }
+
         /// <summary>屏幕像素 → 虚拟桌面 0..65535 归一坐标（纯函数，便于 selftest）。</summary>
         public static void AbsoluteFromScreen(int x, int y, int vx, int vy, int vw, int vh, out int nx, out int ny)
         {
@@ -167,7 +203,7 @@ namespace ThinCoder.Sidebar.Interop
         public static void Drag(int x1, int y1, int x2, int y2, int steps, string button)
         {
             steps = ClampSteps(steps);
-            MoveTo(x1, y1);
+            MoveSmooth(x1, y1);
             Thread.Sleep(30);
             ButtonDown(button);
             Thread.Sleep(30);

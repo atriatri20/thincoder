@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Runtime.InteropServices;
 using ThinCoder.Sidebar.Interop;
 
 namespace ThinCoder.Sidebar.Agent
@@ -63,10 +64,11 @@ namespace ThinCoder.Sidebar.Agent
         {
             if (width <= 0 || height <= 0)
             {
-                width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSCREEN);
-                height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYSCREEN);
-                x = 0;
-                y = 0;
+                // 全屏 = 虚拟桌面（与 CLI screen_capture 的 VirtualScreen 同口径；副屏上的光标也才画得到）
+                x = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
+                y = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
+                width = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
+                height = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
             }
             try
             {
@@ -74,6 +76,7 @@ namespace ThinCoder.Sidebar.Agent
                 using (var graphics = Graphics.FromImage(bitmap))
                 {
                     graphics.CopyFromScreen(x, y, 0, 0, new Size(width, height));
+                    DrawCursor(graphics, x, y, width, height);
                     using (var stream = new MemoryStream())
                     {
                         bitmap.Save(stream, ImageFormat.Png);
@@ -91,6 +94,21 @@ namespace ThinCoder.Sidebar.Agent
             {
                 return ToolRunner.Error("屏捕失败：" + ex.Message);
             }
+        }
+
+        /// <summary>把当前光标画到截图上（GDI 的 CopyFromScreen 不含光标）——#308 B。</summary>
+        private static void DrawCursor(Graphics graphics, int offsetX, int offsetY, int width, int height)
+        {
+            var ci = new NativeMethods.CURSORINFO { cbSize = Marshal.SizeOf(typeof(NativeMethods.CURSORINFO)) };
+            if (!NativeMethods.GetCursorInfo(ref ci)) return;
+            if ((ci.flags & NativeMethods.CURSOR_SHOWING) == 0 || ci.hCursor == IntPtr.Zero) return;
+            var lx = ci.ptScreenPos.X - offsetX;
+            var ly = ci.ptScreenPos.Y - offsetY;
+            if (lx < 0 || ly < 0 || lx >= width || ly >= height) return;
+            // 按光标位图左上角落点（箭头光标的 hotspot 就是 (0,0)，所以精确；I-beam 等会略偏右下）
+            var hdc = graphics.GetHdc();
+            try { NativeMethods.DrawIconEx(hdc, lx, ly, ci.hCursor, 0, 0, 0, IntPtr.Zero, NativeMethods.DI_NORMAL); }
+            finally { graphics.ReleaseHdc(hdc); }
         }
 
         private static string MimeOf(string ext)

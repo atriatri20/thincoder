@@ -16,7 +16,7 @@
 
 - apply_patch 在 hunk 阶段全预检，写盘阶段失败按真实已提交文件报告，不承诺跨文件回滚。
 - read_image 仅对当前多模态能力装配；可经 `sshId` + `remotePath` 一步取会话主机上的图（先拉到本地暂存点再按同一条读图路径返回）。
-- screen_capture 同按多模态能力装配；拍本地屏幕（或 region）直返图——ssh 远端 TUI 的画面画在本地终端，两种调试场景都是本地屏捕。
+- screen_capture 同按多模态能力装配；拍本地屏幕（或 region）直返图（Windows 支在图上画光标）——ssh 远端 TUI 的画面画在本地终端，两种调试场景都是本地屏捕。
 - desktop_control 同门装配——坐标读自 screen_capture 的图，看不到图就无从定位；仅 Windows（鼠标 user32 SetCursorPos + mouse_event；`drag` 走 SendInput 绝对坐标移动——SetCursorPos 生成的移动 Win11 画图不认；键盘 SendInput，打字走 KEYEVENTF_UNICODE 免键盘布局，换行按 Enter 键发 ∥ \r\n 折一个，每个换行带 10ms settle），点击与打字都不可撤销，审批闸按用户裁定本批不接（安全后研）。
 - desktop_control 带可选 `verify:true`：动作成功后复用 screen_capture 拍一张全屏回读图附进同一回执（一个调用拿到动作回执与画面变化），不带时回执仍是纯文本行；回读失败不改判动作成败。
 - focus 标题先精确匹配、失配时降级标题子串匹配（多处命中即 AMBIGUOUS 拒）；focus 解析出的窗口（HWND + class）由后续键盘动作在发键的那一次调用内重附（焦点链，不跨调用；鼠标点击族更新焦点目标），发键回执（type ∥ key ∥ hotkey）带 `foreground` 前后诊断（`⚠ focus drift` = 字可能打给了别的窗口）。
