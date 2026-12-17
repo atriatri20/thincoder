@@ -665,6 +665,7 @@
       dragging = true; lastX = e.screenX; pending = 0;
       r.setPointerCapture(e.pointerId);
       e.preventDefault();
+      post('ui_resize_start', {});
     });
     r.addEventListener('pointermove', function (e) {
       if (!dragging) return;

@@ -26,6 +26,8 @@ namespace ThinCoder.Sidebar
         private double _widthDip = DefaultWidthDip;
         private bool _collapsed;
         private bool _resizeDirty;
+        private bool _dragging;
+        private double _virtualWidthDip;
 
         public MainWindow()
         {
@@ -228,6 +230,14 @@ namespace ThinCoder.Sidebar
             var payload = msg.ContainsKey("payload") ? msg["payload"] as Dictionary<string, object> : null;
 
             // 窗口级消息不依赖 _agent。
+            if (type == "ui_resize_start")
+            {
+                // 新的拖拽开始：不依赖上一轮 end 是否收到，虚拟宽度从当前宽重新起算，预览态也清掉。
+                _dragging = false;
+                _resizeDirty = false;
+                if (_appBar != null) _appBar.EndPreview();
+                return;
+            }
             if (type == "ui_resize" && payload != null)
             {
                 double dx = 0;
@@ -235,7 +245,10 @@ namespace ThinCoder.Sidebar
                     double.TryParse(payload["dx"].ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out dx);
                 if (dx != 0 && !_collapsed)
                 {
-                    var next = Math.Max(280, Math.Min(720, _widthDip - dx));
+                    // 用「未夹紧的虚拟宽度」累计：夹紧后的超限位移不丢，回程先把超出段走完，指针与边框不错位。
+                    if (!_dragging) { _dragging = true; _virtualWidthDip = _widthDip; }
+                    _virtualWidthDip -= dx;
+                    var next = WidthMath.Clamp(_virtualWidthDip);
                     if (next != _widthDip)
                     {
                         _widthDip = next;
@@ -247,7 +260,8 @@ namespace ThinCoder.Sidebar
             }
             if (type == "ui_resize_end")
             {
-                // 没真改过宽（点了一下热区 / 已铝在 280 ∥ 720）就不提交，免得白跑一趟 QUERYPOS ∥ SETPOS 与写盘。
+                _dragging = false;
+                // 没真改过宽（点了一下热区 / 已夹在 280 ∥ 720）就不提交，免得白跑一趟 QUERYPOS ∥ SETPOS 与写盘。
                 if (!_resizeDirty) return;
                 _resizeDirty = false;
                 // 松手才提交：QUERYPOS ∥ SETPOS 一次，把新宽度写进 shell 的工作区。

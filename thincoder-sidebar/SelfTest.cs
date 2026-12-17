@@ -23,6 +23,7 @@ namespace ThinCoder.Sidebar
             TestModelOverride();
             TestCatalogCount();
             TestArgs();
+            TestWidthClamp();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -104,6 +105,17 @@ namespace ThinCoder.Sidebar
         private static void TestCatalogCount()
         {
             Check("catalog.six", ToolCatalog.Definitions().Count == 6);
+        }
+
+        private static void TestWidthClamp()
+        {
+            var v = WidthMath.Step(700, -50);          // 往左拖 50：700 → 750，被夹到 720
+            Check("width.clamp.max", WidthMath.Clamp(v) == 720);
+            v = WidthMath.Step(v, 50);                  // 往回拖 50：750 → 700（先走完超出段）
+            Check("width.clamp.return", WidthMath.Clamp(v) == 700);
+            var v2 = WidthMath.Step(300, 40);           // 往右拖 40：300 → 260，被夹到 280
+            Check("width.clamp.min", WidthMath.Clamp(v2) == 280);
+            Check("width.clamp.in-range", WidthMath.Clamp(400) == 400);
         }
 
         private static void TestArgs()

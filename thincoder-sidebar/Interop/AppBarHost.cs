@@ -129,6 +129,12 @@ namespace ThinCoder.Sidebar.Interop
                 NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
         }
 
+        /// <summary>拖拽被中断（没收到 end）时的兜底：清预览态，让回调恢复。</summary>
+        public void EndPreview()
+        {
+            _previewing = false;
+        }
+
         public void HandleCallback(IntPtr wParam, IntPtr lParam)
         {
             var note = wParam.ToInt32();
