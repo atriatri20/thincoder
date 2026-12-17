@@ -373,6 +373,17 @@ namespace ThinCoder.Sidebar.Agent
                         delta => _bridge.Send("delta", new Dictionary<string, object> { { "text", delta } }),
                         ct).ConfigureAwait(false);
 
+                    if (result.Cancelled)
+                    {
+                        if (!string.IsNullOrEmpty(result.Content))
+                        {
+                            _session.Messages.Add(new Dictionary<string, object> { { "role", "assistant" }, { "content", result.Content } });
+                        }
+                        SaveSession();
+                        _bridge.Send("done", new Dictionary<string, object> { { "stopped", true } });
+                        return;
+                    }
+
                     if (!string.IsNullOrEmpty(result.Error))
                     {
                         SaveSession();

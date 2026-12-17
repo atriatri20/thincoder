@@ -47,8 +47,8 @@ WPF 主线程（STA）
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
 - 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动；回答进行中不允许切换（报错提示先停止）；启动时载入最近更新的一份。
-- 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
-- 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。
+- 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；界面里显示的组合就是当前选择（换渠道后默认选中的模型项也提交）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
+- 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。异常链展开（外层的「发送请求时出错」不够，带上 `InnerException` 真因与目标 URL）；用户点停止引起的取消不报错（走「已停止」）。
 - 停止：用户点停止 ⇒ 取消 `CancellationTokenSource`，流停止并在该条消息末尾提示「已停止」。
 
 ## 5. 配置读取（只读子集）

@@ -22,6 +22,7 @@ namespace ThinCoder.Sidebar.Agent
         public string Content = "";
         public List<ToolCall> ToolCalls = new List<ToolCall>();
         public string Error;
+        public bool Cancelled;
     }
 
     internal sealed class ModelListResult
@@ -75,47 +76,72 @@ namespace ThinCoder.Sidebar.Agent
             {
                 response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
-                result.Error = ex.Message;
-                return result;
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var errText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                result.Error = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " " + Truncate(errText, 500);
+                result.Error = "请求 " + url + " 失败：" + Describe(ex);
                 return result;
             }
 
             var toolMap = new Dictionary<int, ToolCall>();
             var sawDone = false;
-            using (response)
+            try
             {
-                var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                using (response)
                 {
-                    while (true)
+                    using (ct.Register(() => { try { response.Dispose(); } catch { } }))
                     {
-                        ct.ThrowIfCancellationRequested();
-                        var line = await reader.ReadLineAsync().ConfigureAwait(false);
-                        if (line == null) break;
-                        if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-                        var payload = line.Substring(5).Trim();
-                        if (payload == "[DONE]") { sawDone = true; break; }
-                        if (payload.Length == 0) continue;
+                        if (!response.IsSuccessStatusCode)
+                        {
+                            var errText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            result.Error = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " " + Truncate(errText, 500);
+                            return result;
+                        }
 
-                        Dictionary<string, object> chunk;
-                        try { chunk = Json.ParseObject(payload); }
-                        catch { continue; }
-                        if (chunk == null) continue;
-                        Accumulate(chunk, result, toolMap, onDelta);
+                        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                        using (var reader = new StreamReader(stream, Encoding.UTF8))
+                        {
+                            while (true)
+                            {
+                                if (ct.IsCancellationRequested) { result.Cancelled = true; break; }
+                                string line;
+                                try { line = await reader.ReadLineAsync().ConfigureAwait(false); }
+                                catch (Exception) when (ct.IsCancellationRequested) { result.Cancelled = true; break; }
+                                if (line == null) break;
+                                if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                                var payload = line.Substring(5).Trim();
+                                if (payload == "[DONE]") { sawDone = true; break; }
+                                if (payload.Length == 0) continue;
+
+                                Dictionary<string, object> chunk;
+                                try { chunk = Json.ParseObject(payload); }
+                                catch { continue; }
+                                if (chunk == null) continue;
+                                Accumulate(chunk, result, toolMap, onDelta);
+                            }
+                        }
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                result.Cancelled = true;
+            }
+            catch (Exception) when (ct.IsCancellationRequested)
+            {
+                result.Cancelled = true;
+            }
+
+            if (ct.IsCancellationRequested) result.Cancelled = true;
+
+            // 取消：把已经收到的部分回答带回去（外层会落档并回「已停止」），不把它报成错误。
+            if (result.Cancelled) return result;
 
             // 没有 [DONE] 就 EOF = 流中断；不要把它当完整回答（设计 §4「流中断 ⇒ 真实报错」）。
-            if (!sawDone && !ct.IsCancellationRequested)
+            if (!sawDone)
             {
                 result.Error = "流中断：没有收到 [DONE]（连接提前结束）";
                 return result;
@@ -204,9 +230,21 @@ namespace ThinCoder.Sidebar.Agent
             }
             catch (Exception ex)
             {
-                result.Error = ex.Message;
+                result.Error = "请求 " + settings.Provider.BaseUrl + "/models 失败：" + Describe(ex);
             }
             return result;
+        }
+
+        /// <summary>异常链展开：.NET 的 HttpRequestException.Message 常只给「发送请求时出错」，真因在 InnerException。</summary>
+        private static string Describe(Exception ex)
+        {
+            var sb = new StringBuilder();
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (sb.Length > 0) sb.Append(" · ");
+                sb.Append(e.Message);
+            }
+            return sb.ToString();
         }
 
         private static string Truncate(string text, int max)

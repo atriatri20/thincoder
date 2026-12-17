@@ -93,12 +93,15 @@
     stopEl.disabled = !next;
   }
 
-  function showError(text) {
+  var errorSource = '';
+  function showError(text, source) {
     errorEl.hidden = false;
     errorEl.textContent = text;
+    errorSource = source || '';
   }
 
-  function clearError() { errorEl.hidden = true; errorEl.textContent = ''; }
+  function clearError() { errorEl.hidden = true; errorEl.textContent = ''; errorSource = ''; }
+  function clearErrorIf(source) { if (errorSource === source) clearError(); }
 
   function finishStream() {
     current = null;
@@ -137,6 +140,15 @@
 
   function requestModels(provider) {
     window.chrome.webview.postMessage({ type: 'models_request', payload: { provider: provider } });
+  }
+
+  // 界面里显示的「渠道 · 模型」就是当前选择：换渠道后模型项默认选中第一项，也得提交，否则显示与请求脱节。
+  function commitModel() {
+    if (!currentProvider || !modelEl.value) return;
+    var ref = currentProvider + ':' + modelEl.value;
+    if (ref === currentModelRef) return;
+    currentModelRef = ref;
+    window.chrome.webview.postMessage({ type: 'model_set', payload: { model: ref } });
   }
 
   function handleMessage(msg) {
@@ -183,12 +195,26 @@
     if (msg.type === 'models') {
       if (!p.error) modelCache[p.provider] = p.models || [];
       if (p.provider !== currentProvider) return;
-      if (p.error) showError('模型清单拉取失败：' + p.error);
+      if (p.error) {
+        showError('模型清单拉取失败：' + p.error, 'models');
+        // 清单拉不到就换不了模型：把渠道选择还原到已提交的那一个，别让界面显示与请求脱节。
+        if (currentModelRef) {
+          var idx = currentModelRef.indexOf(':');
+          if (idx > 0) {
+            currentProvider = currentModelRef.substring(0, idx);
+            providerEl.value = currentProvider;
+            fillModels([], currentModelRef.substring(idx + 1));
+          }
+        }
+        return;
+      }
+      clearErrorIf('models');
       var selectedModel = '';
       if (currentModelRef && currentModelRef.indexOf(p.provider + ':') === 0) {
         selectedModel = currentModelRef.substring(p.provider.length + 1);
       }
       fillModels(p.models, selectedModel);
+      commitModel();
       return;
     }
     if (msg.type === 'delta') {
@@ -198,7 +224,10 @@
       return;
     }
     if (msg.type === 'done') {
-      if (p.stopped && current) current.textContent += '\n（已停止）';
+      if (p.stopped) {
+        if (current) current.textContent += '\n（已停止）';
+        else add('assistant', '（已停止）');
+      }
       finishStream();
       return;
     }
@@ -303,12 +332,13 @@
   providerEl.onchange = function () {
     currentProvider = providerEl.value;
     modelEl.innerHTML = '';
-    if (modelCache[currentProvider]) fillModels(modelCache[currentProvider], '');
+    if (modelCache[currentProvider]) { fillModels(modelCache[currentProvider], ''); commitModel(); }
     else requestModels(currentProvider);
   };
   modelEl.onchange = function () {
     if (!providerEl.value || !modelEl.value) return;
-    window.chrome.webview.postMessage({ type: 'model_set', payload: { model: providerEl.value + ':' + modelEl.value } });
+    currentProvider = providerEl.value;
+    commitModel();
   };
 })();
 </script>
