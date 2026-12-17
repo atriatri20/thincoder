@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace ThinCoder.Sidebar.Agent
 {
-    /// <summary>v1 七件工具的 OpenAI function 定义（JSON Schema）。</summary>
+    /// <summary>v1 八件工具的 OpenAI function 定义（JSON Schema）。</summary>
     internal static class ToolCatalog
     {
         public static List<object> Definitions()
@@ -88,6 +88,17 @@ namespace ThinCoder.Sidebar.Agent
                     "device", new Dictionary<string, object> { { "type", "integer" }, { "description", "MIDI device index from 'devices' (output: default MIDI mapper; listen: input device, default 0)" } },
                     "value", new Dictionary<string, object> { { "type", "integer" }, { "description", "Volume for 'volume' (0–4294967295: low 16 bits left, high 16 bits right); omit to read" } },
                     "seconds", new Dictionary<string, object> { { "type", "integer" }, { "description", "Listen duration in seconds (listen; default 3, 1–30)" } }),
+                new string[0]));
+
+            list.Add(Function(
+                "scanner_scan",
+                "Scan a page with a Windows scanner via WIA (Windows Image Acquisition). Actions: 'devices' (list WIA scanners: index, name, device id), 'scan' (default; scan one page from `device` and return the image). `dpi` default 200 (50–1200), `color` = color | gray | bw (default color), `format` = png | jpg (default png). 'scan' returns an image and requires vision enabled. Needs a scanner installed with a WIA driver — if none, the reply says so.",
+                Props(
+                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "devices | scan (default scan)" } },
+                    "device", new Dictionary<string, object> { { "type", "integer" }, { "description", "Scanner index from 'devices' (default 0)" } },
+                    "dpi", new Dictionary<string, object> { { "type", "integer" }, { "description", "Scan resolution in DPI (default 200, 50–1200)" } },
+                    "color", new Dictionary<string, object> { { "type", "string" }, { "description", "color | gray | bw (default color)" } },
+                    "format", new Dictionary<string, object> { { "type", "string" }, { "description", "png | jpg (default png)" } }),
                 new string[0]));
 
             return list;

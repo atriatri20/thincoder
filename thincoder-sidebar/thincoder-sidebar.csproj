@@ -26,6 +26,8 @@
     <!-- UI Automation（net48 自带）：desktop_control 的 tree / find / invoke / set_value / toggle -->
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
+    <!-- scanner_scan 的 WIA late-binding 用 dynamic（#316） -->
+    <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
 
   <ItemGroup>

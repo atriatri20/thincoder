@@ -21,7 +21,7 @@ namespace ThinCoder.Sidebar.Agent
         public string ImageDataUrl;
     }
 
-    /// <summary>七件工具的确认判据、摘要与分发。</summary>
+    /// <summary>八件工具的确认判据、摘要与分发。</summary>
     internal static class ToolRunner
     {
         private const int CommandTimeoutSeconds = 120;
@@ -98,6 +98,13 @@ namespace ThinCoder.Sidebar.Agent
                 var src = Args.Str(args, "abc") ?? Args.Str(args, "path") ?? "";
                 return "演奏谱子（" + src.Length + " 字符）";
             }
+            if (name == "scanner_scan")
+            {
+                var action = Args.Str(args, "action") ?? "scan";
+                if (action == "devices") return "扫描：列 WIA 扫描仪";
+                return "扫描：device " + (Args.Int(args, "device") ?? 0) + "，dpi " + (Args.Int(args, "dpi") ?? 200)
+                    + "，" + (Args.Str(args, "color") ?? "color") + "，" + (Args.Str(args, "format") ?? "png");
+            }
             return name;
         }
 
@@ -109,7 +116,7 @@ namespace ThinCoder.Sidebar.Agent
 
         public static async Task<ToolOutput> ExecuteAsync(string name, Dictionary<string, object> args, ToolContext ctx, CancellationToken ct)
         {
-            // 视觉门：三件图像相关工具在默认（未勾「本模型支持图像输入」）时本地显式拒、不发带图请求。
+            // 视觉门：图像相关工具（read_image / screen_capture / desktop_control / scanner_scan 的 scan；它在 ScannerTool 内部判）在默认（未勾「本模型支持图像输入」）时本地显式拒、不发带图请求。
             if (!ctx.VisionEnabled && IsVisionGated(name))
             {
                 return Error("未启用视觉：没有拿到任何画面、也没有发出带图请求（先在侧栏底部勾「本模型支持图像输入」）。" +
@@ -125,6 +132,7 @@ namespace ThinCoder.Sidebar.Agent
                 case "screen_capture": return ImageTools.ScreenCapture(args, ctx);
                 case "desktop_control": return DesktopControlTool.Run(args, ctx);
                 case "music_play": return MusicTool.Run(args, ctx, ct);
+                case "scanner_scan": return ScannerTool.Run(args, ctx, ct);
                 default: return Error("未知工具：" + name);
             }
         }

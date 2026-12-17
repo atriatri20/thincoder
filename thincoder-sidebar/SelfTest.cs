@@ -32,6 +32,7 @@ namespace ThinCoder.Sidebar
             TestDesktopInput();
             TestAbcNotation();
             TestMidiText();
+            TestScanner();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -149,7 +150,7 @@ namespace ThinCoder.Sidebar
 
         private static void TestCatalogCount()
         {
-            Check("catalog.seven", ToolCatalog.Definitions().Count == 7);
+            Check("catalog.eight", ToolCatalog.Definitions().Count == 8);
         }
 
         private static void TestWidthClamp()
@@ -404,6 +405,22 @@ namespace ThinCoder.Sidebar
             Check("midi.cc7.zero", MidiText.Cc7FromVolume(0) == 0);
             Check("midi.cc7.mid", MidiText.Cc7FromVolume(32639) == 63);
             Check("midi.cc7.max", MidiText.Cc7FromVolume(65535) == 127);
+        }
+
+        private static void TestScanner()
+        {
+            string name;
+            int dt;
+            Check("scanner.color.color", ScannerTool.TryDatatype("color", out name, out dt) && dt == 3);
+            Check("scanner.color.gray", ScannerTool.TryDatatype("GRAY", out name, out dt) && dt == 2 && name == "gray");
+            Check("scanner.color.bw", ScannerTool.TryDatatype("bw", out name, out dt) && dt == 0);
+            Check("scanner.color.bad", !ScannerTool.TryDatatype("sepia", out name, out dt));
+            Check("scanner.color.default", ScannerTool.TryDatatype(null, out name, out dt) && dt == 3);
+            string fname, guid, mime;
+            Check("scanner.format.png", ScannerTool.TryFormat("png", out fname, out guid, out mime) && mime == "image/png" && guid == ScannerTool.PngGuid);
+            Check("scanner.format.jpg", ScannerTool.TryFormat("jpeg", out fname, out guid, out mime) && mime == "image/jpeg" && fname == "jpg" && guid == ScannerTool.JpegGuid);
+            Check("scanner.format.bad", !ScannerTool.TryFormat("gif", out fname, out guid, out mime));
+            Check("scanner.format.default", ScannerTool.TryFormat(null, out fname, out guid, out mime) && mime == "image/png");
         }
 
         private static void TestArgs()

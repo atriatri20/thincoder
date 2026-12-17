@@ -8,7 +8,7 @@ Sidebar（ThinCoder Sidebar，中文「侧栏」）是 Windows 桌面右侧的�
 
 与 CLI / VS Code 扩展 / Desktop 同级，但运行时独立：壳与 agent 都用 .NET 重写，不依赖 Node 运行时，不引入 Rust。配置面只读共享同一份 `config.json`（用户主目录的 `.thincoder` 下）。
 
-首版能力 = 对话 + 文件读写 + 命令执行 + 读图 + 拍屏幕 + 操作桌面 + 演奏（ABC 谱 → MIDI）。
+首版能力 = 对话 + 文件读写 + 命令执行 + 读图 + 拍屏幕 + 操作桌面 + 演奏（ABC 谱 → MIDI）+ 扫描（WIA）。
 
 ## 2. 功能需求（用户故事）
 
@@ -236,13 +236,19 @@ Ctrl+N 新会话、Esc 停止。
 
 范围：WinMM 的 MIDI 能力面（输出/输入设备、短/长消息、音量、位置、复位、定时精度）。未接入（不在本需求内）：`midiStream*` 流排程、`midiConnect`/`midiDisconnect`、`midiOutMessage`/`midiInMessage`、`midiOutCachePatches`/`midiOutCacheDrumPatches`、`midiOutGetID`/`midiInGetID`、`CALLBACK_*` 通知、`timeSetEvent`、WinMM 的非 MIDI 部分（waveOut/waveIn/mixer/MCI/joystick）。
 
+### S-38 扫描仪也能用
+
+我把扫描仪接上（Windows 的 WIA 扫描仪），让侧栏列出机器上的扫描仪，扫一页进来 —— 它能看到扫到的纸面内容并回答我；可以选择分辨率和彩色/灰度/黑白。
+
+通过条件：`scanner_scan` 的 `devices` 列出 WIA 扫描仪（序号、名字、设备 ID）；`scan` 用 `device` 选设备（默认 0）、`dpi`（默认 200，50–1200）与 `color`（color/gray/bw）扫一页，扫到的图以 data URL 进对话（缩略图可见，走与 `screen_capture` 相同的图片管线）；未启用视觉时 `scan` 本地显式拒（不发出带图请求）；没连扫描仪或设备号超界时给可读错误、不静默失败；`scan` 不需要确认卡。
+
 ## 3. 首版约定
 
 - 工作目录：第一次打开侧栏时选一个工作目录，之后记住。
 - 工具确认：写文件与执行命令之前要确认；读文件不询问。
 - `desktop_control` 确认：默认每个动作都确认；另给一个「本会话允许操作桌面」开关（默认关），开了本会话内不再逐动作问，会话结束失效。
 - 只读取的两个工具（`read_image`、`screen_capture`）不询问。
-- 未启用视觉（未勾「本模型支持图像输入」）：默认本地显式拒绝、不发出带图请求，说明「没有拿到任何画面」（不归因于模型能力）；页脚里有一个「本模型支持图像输入」的勾（默认关），勾了才允许调这三个读图类工具。
+- 未启用视觉（未勾「本模型支持图像输入」）：默认本地显式拒绝、不发出带图请求，说明「没有拿到任何画面」（不归因于模型能力）；页脚里有一个「本模型支持图像输入」的勾（默认关），勾了才允许调这几个读图类工具（`read_image`、`screen_capture`、`desktop_control`、`scanner_scan` 的 `scan`；`devices` 是纯文本不限）。
 - 会话：会话落盘（`~/.thincoder/sidebar-sessions/`），重启后还在；可新建、切换、删除；每个会话有自己的标题。
 - 模型选择：默认用 `defaultModel`；顶栏可换模型（渠道 → 模型两级），选择记在 `sidebar-state.json`，只在本端生效（不写 `config.json`）。
 - 窗口：宽度可拖（280–720 DIP，记住）；可收起成窄条（约 28 DIP）；收起与宽度写 `sidebar-state.json`。
@@ -253,6 +259,7 @@ Ctrl+N 新会话、Esc 停止。
 - 设置：温度、系统提示、字号存 `sidebar-state.json`。
 - 回合上限：跟 `config.json` 的 `agent.maxTurns`（未设则 200）；到限弹「继续？」询问卡，不报错。
 - 演奏：`music_play` 工具（ABC 谱 → MIDI + WinMM MIDI 全能力动作：`devices`/`send`/`sysex`/`volume`/`position`/`reset`/`listen`；当前 WinMM 后端，Windows MIDI Services 新栈以后按同一 `IMidiOut` 抽象接入），不需要确认。
+- 扫描：`scanner_scan` 工具（WIA：`devices` 列扫描仪、`scan` 扫一页成图；`scan` 走视觉门、不需要确认）。
 - 思考显示：模型的 `reasoning_content` / `reasoning` 流实时显示在回答气泡顶部的「思考」块里（正文开始后折叠）；不落盘、不回发。
 - 图片显示：对话里的图片是小缩略图（≤96×72）；点开独立弹窗看原图（可滚轮／按钮缩放 10%–800%、拖动平移、适应／100%），Esc 关。
 - 日志：`~/.thincoder/sidebar-logs/`（不含密钥）。
