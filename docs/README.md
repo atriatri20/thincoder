@@ -237,3 +237,9 @@
 | 标签页 | — | `server/design/webui/TABS.md` |
 | 终端界面 | — | `server/design/webui/TERMINAL.md` |
 | WebUI 总体 | — | `server/design/webui/WEBUI.md` |
+
+## 10. Sidebar 文档索引
+
+| 主题 | 需求 | 设计 |
+|---|---|---|
+| 项目 | `sidebar/requirements/PROJECT.md` | `sidebar/design/PROJECT.md` |

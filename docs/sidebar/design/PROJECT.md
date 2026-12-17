@@ -1,0 +1,67 @@
+# Sidebar 总体设计
+
+> 需求 = `docs/sidebar/requirements/PROJECT.md`。
+> 相邻：`docs/core/design/CONFIG.md`（配置源与只读子集）、`docs/core/design/PROVIDER.md`（渠道形制）。
+
+## 1. 架构
+
+单进程：WPF（.NET Framework 4.8，STA 主线程）承载窗口与 AppBar；同一进程内的 .NET agent 做模型调用与工具执行；界面住在 WebView2 里。
+
+不依赖 Node 运行时，不引 Rust；与 `@thincoder/core` 零共用代码，唯一接口是只读的共享 `config.json`。
+
+```text
+WPF 主线程（STA）
+  ├─ Window + AppBar（SHAppBarMessage）
+  ├─ WebView2（UI 与控制桥）
+  └─ Agent（async/await，向外打 SSE）
+```
+
+## 2. 窗口与 AppBar
+
+- 窗口：WPF 无边框窗口（`WindowStyle=None`、`ResizeMode=NoResize`），贴主屏右侧，宽度固定（约 380–420 DIP）。
+- 注册：`SourceInitialized` 后经 `WindowInteropHelper` 取 HWND，用 `HwndSource.AddHook` 挂消息钩子；P/Invoke `SHAppBarMessage` 走 `ABM_NEW`（带 `uCallbackMessage`）→ `ABM_QUERYPOS` → `ABM_SETPOS`（`uEdge = ABE_RIGHT`）→ `SetWindowPos`。
+- 通知：`ABN_POSCHANGED` 重新 `QUERYPOS` / `SETPOS`；`ABN_FULLSCREENAPP` 按 `lParam` 降或恢复 z-order；`WM_ACTIVATE`、`WM_WINDOWPOSCHANGED` 补发 `ABM_ACTIVATE` / `ABM_WINDOWPOSCHANGED`。
+- 退出：`Closing` 时 `ABM_REMOVE`，让系统恢复工作区。
+- 只挂主显示器：`SHAppBarMessage` 只对主屏生效；副屏不做停靠。
+- DPI：清单声明 PerMonitorV2；位置宽度用 DIP、P/Invoke 时换算像素。
+- 焦点：侧栏不抢焦点——启动、`ABN_POSCHANGED` 重新定位与后台流式更新都不得激活窗口（`SetWindowPos` 带 `SWP_NOACTIVATE`，不调 `Activate`）。只有用户点击栏内（WebView2 拿到鼠标）它才取得焦点；用户点回别的窗口即失焦。
+- 判据：切前台程序或在流式输出时，`GetForegroundWindow()` 仍是用户最后点的那个窗口。
+
+## 3. WebView2 宿主
+
+- `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
+- 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
+- 界面 v1：对话流、输入框、工具确认卡、停止按钮、错误条。
+- 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
+
+## 4. .NET agent
+
+- 循环：`messages`（system + user + assistant + tool 结果）→ 模型 SSE 流 → 增量送界面 → 汇聚 tool_calls → 执行工具 → 追加结果 → 继续；无 tool_calls 或用户停止则结束。
+- 模型客户端：OpenAI 形 `{baseURL}{chatPath ?? "/chat/completions"}` 的 SSE；`HttpClient` 设 `Timeout = Timeout.InfiniteTimeSpan`、`HttpCompletionOption.ResponseHeadersRead`、逐行读 `data:` 到 `[DONE]`（.NET Framework 4.8 的约 60 秒断流坑）。
+- 工具（v1 三件）：读文件、写文件、执行命令（`powershell.exe`，工作目录 = 选定工作目录）；写与执行先出确认卡，用户允许才做。
+- 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
+- 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。
+- 停止：用户点停止 ⇒ 取消 `CancellationTokenSource`，流停止并在该条消息末尾提示「已停止」。
+
+## 5. 配置读取（只读子集）
+
+- 源：用户主目录下 `.thincoder` 的 `config.json`（与 CLI / VS Code 扩展 / Desktop 同一份）。
+- 读的键：`providers[]`（`name`、`baseURL`、`apiKey`、`format`、`chatPath`、`headers`、`proxy`）、`defaultModel`（`provider:model`）、`modelParams`、`modelContext`。
+- 归一：去掉 baseURL 尾斜杠；`${env:VAR}` 解析；`~` 展开；`model` 与 `context` 键已退役不读。
+- `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
+- `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
+- 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
+- 不写 `config.json`：侧栏自己的少量状态（工作目录、栏宽）另存 `.thincoder` 下的 `sidebar-state.json`。
+- 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
+
+## 6. 发行
+
+- `thincoder-sidebar/`：SDK-style `net48` + `UseWPF` 的 csproj；NuGet 只有 `Microsoft.Web.WebView2`。
+- 产物：`ThinCoderSidebar.exe` 加 WebView2 控件 dll 与 `WebView2Loader.dll`（x64）——几 MB；不携带 .NET 运行时。
+- 构建：`dotnet build`（缺 .NET Framework 引用程序集时加 `Microsoft.NETFramework.ReferenceAssemblies`）。
+- Win10 没有 WebView2 运行时 ⇒ 提示并给 Evergreen bootstrapper。
+
+## 7. 验证
+
+- 真机走查（用户入口）：打开侧栏→看右缘停靠→最大化别的窗口→切前台→跑一句对话→读文件→写文件（确认）→跑命令（确认）→停止/报错→退出后看工作区恢复。
+- 可注入纯函数做单元测试：配置子集解析（含 `${env:VAR}`、尾斜杠、不支持 format 的报错）、SSE 分帧解析、工具参数校验。

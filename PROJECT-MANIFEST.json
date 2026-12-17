@@ -9,6 +9,7 @@
       "docs/desktop/requirements",
       "docs/render-core/requirements",
       "docs/server/requirements",
+      "docs/sidebar/requirements",
       "docs/RELEASE.md"
     ],
     "specs": null,
@@ -19,11 +20,13 @@
       "docs/desktop/design",
       "docs/render-core/design",
       "docs/server/design",
+      "docs/sidebar/design",
       "docs/TEST-ENV-ECS.md"
     ],
     "modules": "docs/core/design/modules",
     "batches": "docs/batches",
-    "standards": "docs/core/standards"
+    "standards": "docs/core/standards",
+    "manuals": "docs/manuals"
   },
   "codePaths": [
     "src"

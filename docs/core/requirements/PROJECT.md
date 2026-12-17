@@ -1,11 +1,11 @@
 # 产品定性（PROJECT）· 需求
 
 > 本档定义 ThinCoder 的定位与产品组成、跨端共享契约、产品边界和工作模式。
-> VSC 专有需求 = `docs/vsc/requirements/PROJECT.md`；Desktop 专有需求 = `docs/desktop/requirements/PROJECT.md`；团队服务端 = `docs/server/requirements/PROJECT.md`。
+> VSC 专有需求 = `docs/vsc/requirements/PROJECT.md`；Desktop 专有需求 = `docs/desktop/requirements/PROJECT.md`；团队服务端 = `docs/server/requirements/PROJECT.md`；Sidebar = `docs/sidebar/requirements/PROJECT.md`。
 
 ## 1. 总体定位
 
-ThinCoder 是面向复杂项目开发与交付的 AI 工程系统：CLI、VS Code 扩展和 Desktop 是同级独立客户端，Server 提供团队网关与协同服务。
+ThinCoder 是面向复杂项目开发与交付的 AI 工程系统：CLI、VS Code 扩展、Desktop 与 Sidebar 是同级独立客户端，Server 提供团队网关与协同服务。
 
 客户端可以独立安装和使用。多个客户端同时使用时，共享配置、会话和适用的核心能力，不因切换入口丢失工作状态。
 
@@ -13,7 +13,7 @@ ThinCoder 是面向复杂项目开发与交付的 AI 工程系统：CLI、VS Cod
 
 | 项 | 决策 |
 |---|---|
-| 语言 | 以原生 JavaScript ESM 为主，不使用 TypeScript 或通用源码转译 |
+| 语言 | 以原生 JavaScript ESM 为主，不使用 TypeScript 或通用源码转译；Sidebar 是 .NET Framework 4.8 的例外（见 `docs/sidebar/requirements/PROJECT.md`） |
 | 依赖 | 优先使用 Node 标准库、宿主 API 和第一方包，避免第三方运行期依赖 |
 | 产品关系 | 客户端同级独立；共享能力归 core 或 render-core |
 | 服务端关系 | 团队能力由 Server 显式承担，不把客户端变成托管平台 |
@@ -41,6 +41,7 @@ ThinCoder 是面向复杂项目开发与交付的 AI 工程系统：CLI、VS Cod
 | VS Code 扩展 | Webview 面板 | VSIX |
 | Desktop | 原生桌面窗口 | 桌面安装包 |
 | Server | Web 控制台与团队 API | 服务端包与部署产物 |
+| Sidebar | Windows 右侧常驻栏（appbar） | 便携 exe 与 dll |
 
 ## 5. 产品定性
 
