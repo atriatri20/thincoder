@@ -22,6 +22,7 @@ namespace ThinCoder.Sidebar
             TestConfigMissingDefaultModel();
             TestModelOverride();
             TestMaxTurnsFromConfig();
+            TestReasoningDelta();
             TestCatalogCount();
             TestArgs();
             TestWidthClamp();
@@ -120,6 +121,24 @@ namespace ThinCoder.Sidebar
             var bad = ConfigReader.Load(WriteTempConfig("{" +
                 "\"defaultModel\":\"p1:m\",\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\"}],\"agent\":{\"maxTurns\":\"abc\"}}"));
             Check("config.maxTurns.bad", bad.Error == null && bad.MaxTurns == 200 && !string.IsNullOrEmpty(bad.Warning));
+        }
+
+        private static void TestReasoningDelta()
+        {
+            var result = new ChatResult();
+            var toolMap = new Dictionary<int, ToolCall>();
+            var content = new StringBuilder();
+            var reasoning = new StringBuilder();
+            OpenAiClient.Accumulate(
+                Json.ParseObject("{\"choices\":[{\"delta\":{\"reasoning_content\":\"先想\",\"content\":\"\"}}]}"),
+                result, toolMap, t => content.Append(t), t => reasoning.Append(t));
+            OpenAiClient.Accumulate(
+                Json.ParseObject("{\"choices\":[{\"delta\":{\"reasoning\":\"再想\",\"content\":\"答\"}}]}"),
+                result, toolMap, t => content.Append(t), t => reasoning.Append(t));
+            Check("sse.reasoning.content", result.Content == "答");
+            Check("sse.reasoning.acc", result.Reasoning == "先想再想");
+            Check("sse.reasoning.delta", reasoning.ToString() == "先想再想");
+            Check("sse.reasoning.content-delta", content.ToString() == "答");
         }
 
         private static void TestCatalogCount()

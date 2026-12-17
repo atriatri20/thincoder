@@ -20,6 +20,7 @@ namespace ThinCoder.Sidebar.Agent
     internal sealed class ChatResult
     {
         public string Content = "";
+        public string Reasoning = "";
         public List<ToolCall> ToolCalls = new List<ToolCall>();
         public string Error;
         public bool Cancelled;
@@ -51,7 +52,8 @@ namespace ThinCoder.Sidebar.Agent
             List<Dictionary<string, object>> messages,
             object tools,
             Action<string> onDelta,
-            CancellationToken ct)
+            CancellationToken ct,
+            Action<string> onReasoningDelta = null)
         {
             var result = new ChatResult();
             var path = string.IsNullOrEmpty(settings.Provider.ChatPath) ? "/chat/completions" : settings.Provider.ChatPath;
@@ -123,7 +125,7 @@ namespace ThinCoder.Sidebar.Agent
                                 try { chunk = Json.ParseObject(payload); }
                                 catch { continue; }
                                 if (chunk == null) continue;
-                                Accumulate(chunk, result, toolMap, onDelta);
+                                Accumulate(chunk, result, toolMap, onDelta, onReasoningDelta);
                             }
                         }
                     }
@@ -154,11 +156,12 @@ namespace ThinCoder.Sidebar.Agent
             return result;
         }
 
-        private static void Accumulate(
+        internal static void Accumulate(
             Dictionary<string, object> chunk,
             ChatResult result,
             Dictionary<int, ToolCall> toolMap,
-            Action<string> onDelta)
+            Action<string> onDelta,
+            Action<string> onReasoningDelta = null)
         {
             var choices = chunk.ContainsKey("choices") ? chunk["choices"] as object[] : null;
             if (choices == null || choices.Length == 0) return;
@@ -175,6 +178,16 @@ namespace ThinCoder.Sidebar.Agent
                     result.Content += text;
                     if (onDelta != null) onDelta(text);
                 }
+            }
+
+            // 思考流：DeepSeek/Qwen/Kimi 给 reasoning_content，OpenRouter 等给 reasoning——都当思考文字收并转给界面。
+            var reasoningText = "";
+            if (delta.ContainsKey("reasoning_content") && delta["reasoning_content"] != null) reasoningText += delta["reasoning_content"].ToString();
+            if (delta.ContainsKey("reasoning") && delta["reasoning"] != null) reasoningText += delta["reasoning"].ToString();
+            if (reasoningText.Length > 0)
+            {
+                result.Reasoning += reasoningText;
+                if (onReasoningDelta != null) onReasoningDelta(reasoningText);
             }
 
             var calls = delta.ContainsKey("tool_calls") ? delta["tool_calls"] as object[] : null;

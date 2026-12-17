@@ -34,8 +34,17 @@
   .assistant { align-self: flex-start; background: #1e2128; border: 1px solid #262b35; white-space: normal; }
   .tool { align-self: stretch; background: #171a20; border: 1px dashed #2a3140; color: #aeb6c5; font-family: Consolas, monospace; font-size: .92em; white-space: pre-wrap; }
   .assistant h1, .assistant h2, .assistant h3, .assistant h4 { margin: .4em 0 .2em; }
-  .assistant ul { margin: .2em 0 .2em 1.1em; padding: 0; }
+  .assistant ul, .assistant ol { margin: .2em 0 .2em 1.1em; padding: 0; }
   .assistant .line { margin: .15em 0; }
+  .assistant .think { margin: 0 0 .4em; border-left: 2px solid #33405a; padding-left: 8px; color: #98a4b8; }
+  .assistant .think summary { cursor: pointer; color: #8b96aa; font-size: .92em; }
+  .assistant .thinkbody { white-space: pre-wrap; font-size: .93em; }
+  .assistant .tablewrap { overflow-x: auto; max-width: 100%; }
+  .assistant table { border-collapse: collapse; margin: .4em 0; }
+  .assistant th, .assistant td { border: 1px solid #2a3140; padding: 3px 6px; text-align: left; vertical-align: top; }
+  .assistant th { background: #1a1e26; }
+  .assistant blockquote { margin: .3em 0; padding-left: 8px; border-left: 3px solid #333c4d; color: #b7c0d0; }
+  .assistant hr { border: none; border-top: 1px solid #2a3140; margin: .5em 0; }
   .assistant code { background: #0f1115; padding: 0 4px; border-radius: 4px; }
   pre.code { background: #0f1115; border: 1px solid #262b35; border-radius: 6px; padding: 0; overflow: auto; margin: .4em 0; position: relative; }
   pre.code .codebar { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px; background: #141821; border-bottom: 1px solid #262b35; font-size: .85em; color: #97a0b2; }
@@ -196,48 +205,121 @@
     busy = v; sendEl.disabled = v; stopEl.disabled = !v; inputEl.disabled = false;
   }
 
-  // ── Markdown 渲染（最小集：标题 / 列表 / 粗体 / 行内码 / 围栏代码块）──
+  // ── Markdown 渲染（标题 / 列表（无序·有序）/ 表格 / 粗体·斜体·删除线 / 行内码 / 引用 / 分隔线 / 围栏代码块）──
   function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function inlineMd(raw) {
-    var s = esc(raw);
-    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    return s;
+    var parts = raw.split(/(`[^`]+`)/);
+    var out = '';
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      if (p.length >= 2 && p.charAt(0) === '`' && p.charAt(p.length - 1) === '`') {
+        out += '<code>' + esc(p.slice(1, -1)) + '</code>';
+        continue;
+      }
+      var s = esc(p);
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/~~([^~]+)~~/g, '<s>$1</s>');
+      s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+      out += s;
+    }
+    return out;
+  }
+  function splitTableRow(line) {
+    var s = line.trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').map(function (c) { return c.trim(); });
+  }
+  function isTableSep(line) {
+    var s = line.trim();
+    if (s.indexOf('|') < 0) return false;
+    return /^\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?$/.test(s);
+  }
+  function tableHtml(lines, j) {
+    var head = splitTableRow(lines[j]);
+    var sep = splitTableRow(lines[j + 1]);
+    var aligns = sep.map(function (c) {
+      var l = c.charAt(0) === ':', r = c.charAt(c.length - 1) === ':';
+      return l && r ? 'center' : (r ? 'right' : (l ? 'left' : ''));
+    });
+    var t = '<div class="tablewrap"><table><thead><tr>';
+    for (var c = 0; c < head.length; c++) {
+      t += '<th' + (aligns[c] ? ' style="text-align:' + aligns[c] + '"' : '') + '>' + inlineMd(head[c]) + '</th>';
+    }
+    t += '</tr></thead><tbody>';
+    var k = j + 2;
+    while (k < lines.length && lines[k].trim() !== '' && lines[k].indexOf('|') >= 0) {
+      var cells = splitTableRow(lines[k]);
+      t += '<tr>';
+      for (var m = 0; m < head.length; m++) {
+        t += '<td' + (aligns[m] ? ' style="text-align:' + aligns[m] + '"' : '') + '>' + inlineMd(cells[m] || '') + '</td>';
+      }
+      t += '</tr>';
+      k++;
+    }
+    t += '</tbody></table></div>';
+    return { html: t, next: k };
   }
   function mdToHtml(src) {
     var parts = src.split('```');
     var out = '';
+    var inList = false, listTag = '';
+    function closeList() { if (inList) { out += '</' + listTag + '>'; inList = false; listTag = ''; } }
     for (var i = 0; i < parts.length; i++) {
       if (i % 2 === 1) {
+        closeList();
         var body = parts[i];
         var nl = body.indexOf('\n');
         var lang = nl >= 0 ? body.slice(0, nl).trim() : '';
         var code = nl >= 0 ? body.slice(nl + 1) : body;
         out += '<pre class="code"><div class="codebar"><span>' + esc(lang || 'code') +
           '</span><button class="copy" data-code="' + encodeURIComponent(code) + '">复制</button></div><code>' + esc(code) + '</code></pre>';
-      } else {
-        var lines = parts[i].split('\n');
-        var inList = false;
-        for (var j = 0; j < lines.length; j++) {
-          var line = lines[j];
-          var hm = /^(#{1,4})\s+(.*)$/.exec(line);
-          if (hm) {
-            if (inList) { out += '</ul>'; inList = false; }
-            out += '<h' + hm[1].length + '>' + inlineMd(hm[2]) + '</h' + hm[1].length + '>';
-            continue;
-          }
-          if (/^\s*[-*]\s+/.test(line)) {
-            if (!inList) { out += '<ul>'; inList = true; }
-            out += '<li>' + inlineMd(line.replace(/^\s*[-*]\s+/, '')) + '</li>';
-            continue;
-          }
-          if (inList) { out += '</ul>'; inList = false; }
-          if (line.trim() === '') continue;
-          out += '<div class="line">' + inlineMd(line) + '</div>';
+        continue;
+      }
+      var lines = parts[i].split('\n');
+      for (var j = 0; j < lines.length; j++) {
+        var line = lines[j];
+        // 表格：本行含 | 且下一行是 |---|---| 分隔行
+        if (line.indexOf('|') >= 0 && j + 1 < lines.length && isTableSep(lines[j + 1])) {
+          closeList();
+          var tb = tableHtml(lines, j);
+          out += tb.html;
+          j = tb.next - 1;
+          continue;
         }
-        if (inList) out += '</ul>';
+        var hm = /^(#{1,4})\s+(.*)$/.exec(line);
+        if (hm) {
+          closeList();
+          out += '<h' + hm[1].length + '>' + inlineMd(hm[2]) + '</h' + hm[1].length + '>';
+          continue;
+        }
+        if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+          closeList();
+          out += '<hr />';
+          continue;
+        }
+        var qm = /^\s*>\s?(.*)$/.exec(line);
+        if (qm) {
+          closeList();
+          out += '<blockquote>' + inlineMd(qm[1]) + '</blockquote>';
+          continue;
+        }
+        if (/^\s*[-*]\s+/.test(line)) {
+          if (!inList || listTag !== 'ul') { closeList(); out += '<ul>'; inList = true; listTag = 'ul'; }
+          out += '<li>' + inlineMd(line.replace(/^\s*[-*]\s+/, '')) + '</li>';
+          continue;
+        }
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          if (!inList || listTag !== 'ol') { closeList(); out += '<ol>'; inList = true; listTag = 'ol'; }
+          out += '<li>' + inlineMd(line.replace(/^\s*\d+[.)]\s+/, '')) + '</li>';
+          continue;
+        }
+        closeList();
+        if (line.trim() === '') continue;
+        out += '<div class="line">' + inlineMd(line) + '</div>';
       }
     }
+    closeList();
     return out;
   }
 
@@ -266,7 +348,15 @@
   }
 
   function renderAssistant(el) {
-    el.innerHTML = mdToHtml(el.dataset.raw || '');
+    var raw = el.dataset.raw || '';
+    var think = el.dataset.thinking || '';
+    var open = el.dataset.thinkOpen !== undefined ? el.dataset.thinkOpen === '1' : !raw;
+    var html = '';
+    if (think) {
+      html += '<details class="think"' + (open ? ' open' : '') + '><summary>思考</summary><div class="thinkbody">' + esc(think) + '</div></details>';
+    }
+    html += mdToHtml(raw);
+    el.innerHTML = html;
     scrollDown();
   }
   var renderTimer = null, renderTarget = null;
@@ -459,6 +549,14 @@
       return;
     }
 
+    if (t === 'thinking') {
+      if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) return;
+      if (!current) { current = addMessage('assistant', ''); }
+      current.dataset.thinking = (current.dataset.thinking || '') + (p.text || '');
+      scheduleRender(current);
+      return;
+    }
+
     if (t === 'delta') {
       if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) return;
       if (!current) { current = addMessage('assistant', ''); }
@@ -507,6 +605,7 @@
     if (t === 'error') {
       if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) { setBusy(false); return; }
       showError(p.message || '出错了', 'runtime');
+      flushRender();
       current = null;
       setBusy(false);
       return;
@@ -518,6 +617,7 @@
     }
 
     if (t === 'tool_result') {
+      flushRender();
       current = null;
       var box = addMessage('tool', '[' + (p.name || 'tool') + '] ' + (p.text || ''));
       if (p.image) appendImage(box, p.image);
@@ -525,6 +625,7 @@
     }
 
     if (t === 'confirm') {
+      flushRender();
       var card = document.createElement('div');
       card.className = 'msg confirm';
       card.textContent = '要执行：' + (p.summary || p.tool || '');
@@ -575,6 +676,13 @@
   window.chrome.webview.addEventListener('message', function (ev) {
     try { handleMessage(ev.data || {}); } catch (e) { showError(String(e), 'ui'); }
   });
+
+  messagesEl.addEventListener('toggle', function (ev) {
+    var d = ev.target;
+    if (!d || !d.classList || !d.classList.contains('think')) return;
+    var msg = d.closest ? d.closest('.msg') : null;
+    if (msg) msg.dataset.thinkOpen = d.open ? '1' : '0';
+  }, true);
 
   // 复制代码块
   messagesEl.addEventListener('click', function (ev) {

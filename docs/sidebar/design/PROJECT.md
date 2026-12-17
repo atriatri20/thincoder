@@ -33,13 +33,14 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题/列表/粗体/行内码/围栏代码块 + 复制代码）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/字号；回合上限只读显示）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、回合到限询问卡（继续 / 不用了）、首启工作目录引导弹层。
+- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题 / 无序·有序列表 / 表格（横向滚动）/ 粗体·斜体·删除线 / 行内码 / 引用 / 分隔线 / 围栏代码块 + 复制代码；回答气泡顶部的可折叠「思考」块）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/字号；回合上限只读显示）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、回合到限询问卡（继续 / 不用了）、首启工作目录引导弹层。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
 
 - 循环：`messages`（system + user + assistant + tool 结果）→ 模型 SSE 流 → 增量送界面 → 汇聚 tool_calls → 执行工具 → 追加结果 → 继续；无 tool_calls 或用户停止则结束。
 - 模型客户端：OpenAI 形 `{baseURL}{chatPath ?? "/chat/completions"}` 的 SSE；`HttpClient` 设 `Timeout = Timeout.InfiniteTimeSpan`、`HttpCompletionOption.ResponseHeadersRead`、逐行读 `data:` 到 `[DONE]`（.NET Framework 4.8 的约 60 秒断流坑）。
+- 思考流：SSE `delta.reasoning_content`（DeepSeek/Qwen/Kimi）或 `delta.reasoning` 累计成 `ChatResult.Reasoning` 并送界面（桥消息 `thinking`，带 `sessionId`），渲染成回答气泡顶部的 `<details>`「思考」块（正文开始后折叠）；不写进会话 `messages`（不回发，免思考回声键 400）。
 - 工具（v1 六件）：
   - 文件：`read_file`（`path`，可选 `offset`/`limit`）、`write_file`（`path`、`content`）——写先出确认卡。
   - 命令：`run_command`（`command`；`powershell.exe`，工作目录 = 选定工作目录）——先出确认卡。

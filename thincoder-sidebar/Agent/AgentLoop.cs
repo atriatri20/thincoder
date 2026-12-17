@@ -558,7 +558,8 @@ namespace ThinCoder.Sidebar.Agent
                 var result = await client.StreamAsync(
                     settings, wire, ToolCatalog.Definitions(),
                     delta => _bridge.Send("delta", new Dictionary<string, object> { { "text", delta }, { "sessionId", session.Id } }),
-                    ct).ConfigureAwait(false);
+                    ct,
+                    reasoning => _bridge.Send("thinking", new Dictionary<string, object> { { "text", reasoning }, { "sessionId", session.Id } })).ConfigureAwait(false);
 
                 if (result.Cancelled)
                 {
