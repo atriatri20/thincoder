@@ -48,10 +48,12 @@ namespace ThinCoder.Sidebar.Agent
 
             Player.Play(score, midi);
             var title = score.Title.Length > 0 ? "《" + score.Title + "》" : "";
+            var warn = (score.Warnings.Count > 0 ? "；注意：谱里有未支持的行内字段已忽略：" + string.Join("、", score.Warnings) : "")
+                + (score.HasTempoChange ? "；谱里有变速（这里列的是开头速度）" : "");
             return new ToolOutput
             {
                 Text = "开始演奏" + title + "：" + score.Notes.Count + " 个音，" + Math.Round(score.TotalMs / 1000.0, 1)
-                    + " 秒，速度 " + score.TempoBpm + "（MIDI 后端：" + midi.Name + "）"
+                    + " 秒，速度 " + score.TempoBpm + "（MIDI 后端：" + midi.Name + "）" + warn
             };
         }
     }

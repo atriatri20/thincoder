@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace ThinCoder.Sidebar.Agent
@@ -20,12 +21,16 @@ namespace ThinCoder.Sidebar.Agent
         public int TempoBpm = 120;
         public int Program = 0;
         public List<MusicNote> Notes = new List<MusicNote>();
+        public List<string> Warnings = new List<string>();   // 被忽略的行内字段（回执里说明）
+        public bool HasTempoChange;                          // 谱里有行内/整行 Q: 变速
         public double TotalMs;
     }
 
     /// <summary>
-    /// ABC 子集解析（#309）：头 T/M/L/Q/K/%%MIDI program；音名 A–G a–g + ^_= + ' ,；
-    /// 时值数字与 /；休止 z x；和弦 [CEG]；小节线。多声部 V: 与反复记号忽略（不展开）。
+    /// ABC 子集解析（#309/#310）：头 T/M/L/Q/K/%%MIDI program；音名 A–G a–g + ^_= + ' ,；
+    /// 时值数字与 /；休止 z x；和弦 [CEG]；小节线；多声部 `V:` 行 ∥ 行内 `[V:id]` 分轨并行
+    /// （各声部独立时间线从 0 起算、独立临时升降号状态）；行内 `[K:]` 换调、`[Q:]` 换速生效。
+    /// 反复记号与 V 行的属性（name= 等）忽略；其余未支持的行内字段记进 Warnings。
     /// </summary>
     internal static class AbcNotation
     {
@@ -45,6 +50,21 @@ namespace ThinCoder.Sidebar.Agent
             { "D", -1 }, { "G", -2 }, { "C", -3 }, { "F", -4 }, { "Bb", -5 }, { "Eb", -6 }, { "Ab", -7 }
         };
 
+        private sealed class TempoState
+        {
+            public double MsPerWhole;       // 当前速度折算（行内 `[Q:]` / 整行 Q: 改；全局共享）
+            public bool Changed;
+        }
+
+        private sealed class VoiceState
+        {
+            public int[] Keysig;            // 当前调号（行内 `[K:]` 可改）
+            public int[] Acc;               // 小节内临时升降号状态（小节线回落 Keysig）
+            public double Now;              // 该声部当前时间（ms）
+            public TempoState Tempo;        // 全局速度（各声部共享；Q 是全局的）
+            public List<MusicNote> Notes = new List<MusicNote>();
+        }
+
         public static MusicScore Parse(string abc)
         {
             var score = new MusicScore();
@@ -57,7 +77,9 @@ namespace ThinCoder.Sidebar.Agent
             string key = "C";
             int program = 0;
 
-            var body = new StringBuilder();
+            // 体文本：字段行不拼进来；`V:` 统一转成 `[V:id]` 标记（行尾的音符保留），供 ParseMusic 切声部
+            var music = new StringBuilder();
+            string headerVoice = null;
             bool inBody = false;
 
             foreach (var raw in abc.Replace("\r\n", "\n").Split('\n'))
@@ -75,7 +97,7 @@ namespace ThinCoder.Sidebar.Agent
                         }
                         continue;
                     }
-                    if (line.Length >= 2 && line[1] == ':')
+                    if (line.Length >= 2 && char.IsLetter(line[0]) && line[1] == ':')
                     {
                         var tag = char.ToUpperInvariant(line[0]);
                         var val = line.Substring(2).Trim();
@@ -84,6 +106,7 @@ namespace ThinCoder.Sidebar.Agent
                         else if (tag == 'L') unit = ParseFraction(val);
                         else if (tag == 'Q') bpm = ParseTempo(val);
                         else if (tag == 'K') { key = val; inBody = true; }
+                        else if (tag == 'V') { string hv, ha; SplitVoiceLine(val, out hv, out ha); headerVoice = hv; }
                         continue;
                     }
                     if (line.Length == 0) continue;
@@ -92,9 +115,26 @@ namespace ThinCoder.Sidebar.Agent
 
                 // body
                 if (line.StartsWith("X:", StringComparison.Ordinal)) break;     // 下一条曲子
+                if (line.Length >= 2 && char.IsLetter(line[0]) && line[1] == ':')
+                {
+                    var btag = char.ToUpperInvariant(line[0]);
+                    if (btag == 'V')
+                    {
+                        string vid, after;
+                        SplitVoiceLine(line.Substring(2), out vid, out after);
+                        music.Append("\n[V:").Append(vid).Append("]");
+                        if (after.Length > 0) music.Append(' ').Append(after);   // V:1 C D → 行尾的乐谱保留
+                        music.Append('\n');
+                    }
+                    else if (btag == 'K' || btag == 'Q' || btag == 'M' || btag == 'L' || btag == 'T' || btag == 'P')
+                    {
+                        // 整行的转调/变速等字段：转成行内标记交给 ApplyInlineField（K/Q 生效，其余进 Warnings）
+                        music.Append("\n[").Append(line).Append("]\n");
+                    }
+                    continue;   // 其余字段行（w:/W: 歌词等）：跳过
+                }
                 if (line.StartsWith("%", StringComparison.Ordinal)) continue;   // 注释 / MIDI 指令
-                if (line.Length >= 2 && (line[0] == 'w' || line[0] == 'W') && line[1] == ':') continue;   // 歌词
-                body.Append(line).Append('\n');
+                music.Append(line).Append('\n');
             }
 
             if (unit < 0) unit = meter < 0.75 ? 1.0 / 16 : 1.0 / 8;
@@ -104,10 +144,36 @@ namespace ThinCoder.Sidebar.Agent
             var ks = KeySharps(key);
             if (ks > 0) for (int i = 0; i < ks && i < 7; i++) keysig[LetterIndex(SharpOrder[i])] = 1;
             else for (int i = 0; i < -ks && i < 7; i++) keysig[LetterIndex(FlatOrder[i])] = -1;
-            var accState = (int[])keysig.Clone();   // 小节内的临时升降号状态（遇小节线回落调号）
 
-            var s = body.ToString();
-            double now = 0;
+            if (headerVoice != null) music.Insert(0, "\n[V:" + headerVoice + "]\n");
+            var warnings = new List<string>();
+            var tempo = new TempoState { MsPerWhole = msPerWhole };
+            var states = ParseMusic(music.ToString(), keysig, unit, tempo, warnings);
+
+            double totalMs = 0;
+            var all = new List<MusicNote>();
+            foreach (var st in states.Values)
+            {
+                if (st.Now > totalMs) totalMs = st.Now;
+                all.AddRange(st.Notes);
+            }
+            // 稳定排序：相等 StartMs（和弦/多声部同拍）保持原顺序
+            score.Notes = all.OrderBy(n => n.StartMs).ToList();
+
+            score.Title = title;
+            score.TempoBpm = bpm;
+            score.Program = program;
+            score.Warnings = warnings;
+            score.HasTempoChange = tempo.Changed;
+            score.TotalMs = totalMs;
+            return score;
+        }
+
+        /// <summary>扫乐谱文本：按 `[V:id]` 切声部（每声部独立时间线从 0 起 + 独立调号/升降号状态），返回各声部状态。</summary>
+        private static Dictionary<string, VoiceState> ParseMusic(string s, int[] keysig, double unit, TempoState tempo, List<string> warnings)
+        {
+            var states = new Dictionary<string, VoiceState>(StringComparer.Ordinal);
+            var state = StateFor(states, "", keysig, tempo);
             int p = 0;
             while (p < s.Length)
             {
@@ -119,8 +185,8 @@ namespace ThinCoder.Sidebar.Agent
                 }
                 if (c == '|' || c == ':')
                 {
-                    // 小节线：小节内的临时升降号作废，回落调号
-                    Array.Copy(keysig, accState, 7);
+                    // 小节线：小节内的临时升降号作废，回落当前调号
+                    Array.Copy(state.Keysig, state.Acc, 7);
                     p++;
                     continue;
                 }
@@ -135,69 +201,167 @@ namespace ThinCoder.Sidebar.Agent
                 if (c == '{') { var e = s.IndexOf('}', p + 1); p = e < 0 ? s.Length : e + 1; continue; }
                 if (c == '[')
                 {
-                    if (p + 2 < s.Length && char.IsLetter(s[p + 1]) && s[p + 2] == ':')
+                    string vid;
+                    int after;
+                    if (TryReadVoiceField(s, p, out vid, out after))
                     {
-                        // inline 字段（[K:G] / [V:1] 等）：整段跳过，不算音也不推进时间
-                        var e = s.IndexOf(']', p + 1);
-                        p = e < 0 ? s.Length : e + 1;
+                        state = StateFor(states, vid, keysig, tempo);   // 行内 [V:id]：切声部
+                        p = after;
                         continue;
                     }
-                    if (p + 1 < s.Length && (s[p + 1] == '|' || char.IsDigit(s[p + 1])))
+                    if (p + 2 < s.Length && char.IsLetter(s[p + 1]) && s[p + 2] == ':')
                     {
-                        var e = s.IndexOf(']', p + 1);   // [| 或 |1 之类的小节记号
-                        p = e < 0 ? s.Length : e + 1;
+                        // inline 字段：K: 换调、Q: 换速生效；其余记 warning
+                        var close = s.IndexOf(']', p + 1);
+                        var field = close < 0 ? s.Substring(p + 1) : s.Substring(p + 1, close - p - 1);
+                        ApplyInlineField(field, state, warnings);
+                        p = close < 0 ? s.Length : close + 1;
+                        continue;
+                    }
+                    if (p + 1 < s.Length && s[p + 1] == '|') { p += 2; continue; }   // [| 双小节线
+                    if (p + 1 < s.Length && char.IsDigit(s[p + 1]))
+                    {
+                        p++;                                                       // [1 / [2 房子记号：只跳 '[' 和数字
+                        while (p < s.Length && char.IsDigit(s[p])) p++;
                         continue;
                     }
                     p++;
-                    var notes = new List<int>();
+                    var pitches = new List<int>();
                     while (p < s.Length && s[p] != ']')
                     {
                         char ch = s[p];
                         if (char.IsWhiteSpace(ch)) { p++; continue; }
-                        int midi;
-                        if (ReadPitch(s, ref p, accState, out midi)) { notes.Add(midi); continue; }
+                        int midi2;
+                        if (ReadPitch(s, ref p, state.Acc, out midi2)) { pitches.Add(midi2); continue; }
                         p++;
                     }
                     if (p < s.Length && s[p] == ']') p++;
-                    double mult;
-                    p = ReadLength(s, p, out mult);
-                    var durMs = mult * unit * msPerWhole;
-                    foreach (var m in notes)
+                    double multChord;
+                    p = ReadLength(s, p, out multChord);
+                    var durChord = multChord * unit * state.Tempo.MsPerWhole;
+                    foreach (var m in pitches)
                     {
                         if (m < 0 || m > 127) continue;
-                        score.Notes.Add(new MusicNote { StartMs = now, DurMs = durMs, Note = m, Velocity = 80 });
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durChord, Note = m, Velocity = 80 });
                     }
-                    now += durMs;
+                    state.Now += durChord;
                     continue;
                 }
                 if (c == 'z' || c == 'x')
                 {
                     p++;
-                    double mult;
-                    p = ReadLength(s, p, out mult);
-                    now += mult * unit * msPerWhole;
+                    double multRest;
+                    p = ReadLength(s, p, out multRest);
+                    state.Now += multRest * unit * state.Tempo.MsPerWhole;
                     continue;
                 }
                 if (c == '^' || c == '_' || c == '=' || LetterIndex(c) >= 0)
                 {
                     int midi;
-                    bool ok = ReadPitch(s, ref p, accState, out midi);
+                    if (!ReadPitch(s, ref p, state.Acc, out midi))
+                    {
+                        p++;   // 不认识的记号：跳过一个字符，不推进时间
+                        continue;
+                    }
                     double mult;
                     p = ReadLength(s, p, out mult);
-                    var durMs = mult * unit * msPerWhole;
-                    if (ok && midi >= 0 && midi <= 127)
-                        score.Notes.Add(new MusicNote { StartMs = now, DurMs = durMs, Note = midi, Velocity = 80 });
-                    now += durMs;
+                    var durMs = mult * unit * state.Tempo.MsPerWhole;
+                    if (midi >= 0 && midi <= 127)
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durMs, Note = midi, Velocity = 80 });
+                    state.Now += durMs;
                     continue;
                 }
                 p++;
             }
+            return states;
+        }
 
-            score.Title = title;
-            score.TempoBpm = bpm;
-            score.Program = program;
-            score.TotalMs = now;
-            return score;
+        /// <summary>行内字段：`[K:...]` 换调（当前声部调号更新）、`[Q:...]` 换速；其余未支持的记进 warnings。</summary>
+        private static void ApplyInlineField(string field, VoiceState state, List<string> warnings)
+        {
+            if (field.Length >= 2 && field[1] == ':')
+            {
+                var tag = char.ToUpperInvariant(field[0]);
+                var val = field.Substring(2).Trim();
+                if (tag == 'K')
+                {
+                    var ns = new int[7];
+                    var kk = KeySharps(val);
+                    if (kk > 0) for (int i = 0; i < kk && i < 7; i++) ns[LetterIndex(SharpOrder[i])] = 1;
+                    else for (int i = 0; i < -kk && i < 7; i++) ns[LetterIndex(FlatOrder[i])] = -1;
+                    state.Keysig = ns;
+                    state.Acc = (int[])ns.Clone();
+                    return;
+                }
+                if (tag == 'Q')
+                {
+                    state.Tempo.MsPerWhole = 240000.0 / Math.Max(1, ParseTempo(val));   // Q 是全局的：各声部共用这个速度
+                    state.Tempo.Changed = true;
+                    return;
+                }
+            }
+            warnings.Add(field);
+        }
+
+        private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo)
+        {
+            VoiceState st;
+            if (!states.TryGetValue(id, out st))
+            {
+                st = new VoiceState { Keysig = (int[])keysig.Clone(), Acc = (int[])keysig.Clone(), Tempo = tempo };
+                states[id] = st;
+            }
+            return st;
+        }
+
+        /// <summary>识别行内声部标记 `[V:id]` / `[V:2 name="x"]`：返回 id 与 ']' 之后的位置。</summary>
+        private static bool TryReadVoiceField(string s, int p, out string id, out int after)
+        {
+            id = null;
+            after = p;
+            if (p + 2 >= s.Length || s[p] != '[' || (s[p + 1] != 'V' && s[p + 1] != 'v') || s[p + 2] != ':') return false;
+            var close = s.IndexOf(']', p + 3);
+            if (close < 0) return false;
+            string rest;
+            SplitVoiceLine(s.Substring(p + 3, close - p - 3), out id, out rest);
+            after = close + 1;
+            return true;
+        }
+
+        /// <summary>
+        /// `V:` 行的内容拆开：首个 token 是声部 id（按空白切）；其余把属性 token（`name="Bass"`、`clef=bass` 等带 '=' 的）去掉，
+        /// 剩下的当该声部的乐谱文本返回。
+        /// </summary>
+        private static void SplitVoiceLine(string rest, out string id, out string musicAfter)
+        {
+            var s = (rest ?? "").Trim();
+            id = "_";
+            musicAfter = "";
+            int i = 0;
+            while (i < s.Length && !char.IsWhiteSpace(s[i])) i++;
+            if (i > 0) id = s.Substring(0, i);
+            // 余下：跳过属性（name="Bass Guitar" / clef=bass / "quoted"），剩下的就是乐谱
+            while (i < s.Length)
+            {
+                while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+                if (i >= s.Length) break;
+                int start = i;
+                bool inQuote = false;
+                bool isAttr = s[start] == '"';
+                while (i < s.Length)
+                {
+                    var ch = s[i];
+                    if (ch == '"') { inQuote = !inQuote; i++; continue; }
+                    if (!inQuote && char.IsWhiteSpace(ch)) break;
+                    if (!inQuote && ch == '=' && i > start) isAttr = true;
+                    i++;
+                }
+                if (!isAttr)
+                {
+                    musicAfter = s.Substring(start).Trim();
+                    break;
+                }
+            }
         }
 
         private static int LetterIndex(char ch)

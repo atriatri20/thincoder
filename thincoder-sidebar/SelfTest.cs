@@ -270,6 +270,59 @@ namespace ThinCoder.Sidebar
 
             var q8 = AbcNotation.Parse("M:4/4\nL:1/8\nQ:1/8=200\nK:C\nC");
             Check("abc.tempo.unit", q8.TempoBpm == 100 && q8.Notes.Count == 1 && Math.Abs(q8.Notes[0].DurMs - 300) < 0.01);
+
+            var poly = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC D E F |\nV:2 name=\"Bass\"\nC,2 C,2 |");
+            Check("abc.poly.count", poly.Notes.Count == 6);
+            Check("abc.poly.start-zero", poly.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 60)
+                && poly.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 48));
+            Check("abc.poly.v2-second", poly.Notes.Exists(n => Math.Abs(n.StartMs - 1000) < 0.01 && n.Note == 48));
+            Check("abc.poly.total", Math.Abs(poly.TotalMs - 2000) < 0.01);
+
+            var polyUneven = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC D\nV:2\nC,2 C,2 C,2 |");
+            Check("abc.poly.uneven-count", polyUneven.Notes.Count == 5);
+            Check("abc.poly.uneven-total", Math.Abs(polyUneven.TotalMs - 3000) < 0.01);
+
+            var reentry = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC D |\nV:2\nC, |\nV:1\nE F |");
+            Check("abc.poly.reentry", reentry.Notes.Count == 5 && reentry.Notes.Exists(n => Math.Abs(n.StartMs - 1000) < 0.01 && n.Note == 64));
+
+            var inline = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC [V:2] C, |");
+            Check("abc.poly.inline", inline.Notes.Count == 2 && inline.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 60)
+                && inline.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 48));
+
+            var fieldSkip = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC\nK:C\nQ:1/4=120\nD");
+            Check("abc.field.skip", fieldSkip.Notes.Count == 2 && Math.Abs(fieldSkip.Notes[0].StartMs) < 0.01
+                && Math.Abs(fieldSkip.Notes[1].StartMs - 500) < 0.01 && Math.Abs(fieldSkip.TotalMs - 1000) < 0.01);
+
+            var inlineKey = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC [K:G] F");
+            Check("abc.inline-key", inlineKey.Notes.Count == 2 && inlineKey.Notes[1].Note == 66);
+
+            var inlineQ = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC [Q:1/4=60] D");
+            Check("abc.inline-q", inlineQ.Notes.Count == 2 && Math.Abs(inlineQ.Notes[0].DurMs - 500) < 0.01
+                && Math.Abs(inlineQ.Notes[1].DurMs - 1000) < 0.01 && Math.Abs(inlineQ.Notes[1].StartMs - 500) < 0.01);
+
+            var inlineWarn = AbcNotation.Parse("K:C\nC [M:3/4] D");
+            Check("abc.inline-warning", inlineWarn.Warnings.Count == 1 && inlineWarn.Warnings[0] == "M:3/4");
+
+            var voiceMusic = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1 C D\nV:2 C, C,");
+            Check("abc.voice-line-music", voiceMusic.Notes.Count == 4
+                && voiceMusic.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 60)
+                && voiceMusic.Notes.Exists(n => Math.Abs(n.StartMs) < 0.01 && n.Note == 48));
+
+            var voiceTab = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC\nV:2\tname=\"Bass\"\nC,\nV:2\nC,");
+            Check("abc.voice-tab-id", voiceTab.Notes.Exists(n => Math.Abs(n.StartMs - 500) < 0.01 && n.Note == 48));
+
+            var house = AbcNotation.Parse("K:C\nC [1 D [2 E");
+            Check("abc.house", house.Notes.Count == 3 && Math.Abs(house.Notes[2].StartMs - 500) < 0.01 && Math.Abs(house.TotalMs - 750) < 0.01);
+
+            var quotedAttr = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1\nC\nV:2 name=\"Bass Guitar\"\nC,");
+            Check("abc.voice-quoted-attr", quotedAttr.Notes.Count == 2 && quotedAttr.Notes.Exists(n => n.Note == 60) && quotedAttr.Notes.Exists(n => n.Note == 48));
+
+            var bodyKq = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\nK:G\nF\nQ:1/4=60\nD");
+            Check("abc.body-kq", bodyKq.Notes.Count == 3 && bodyKq.Notes.Exists(n => n.Note == 66 && Math.Abs(n.StartMs - 500) < 0.01)
+                && bodyKq.Notes.Exists(n => n.Note == 62 && Math.Abs(n.DurMs - 1000) < 0.01) && bodyKq.HasTempoChange);
+
+            var headerV = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nV:1\nK:C\nC D");
+            Check("abc.header-v", headerV.Notes.Count == 2 && Math.Abs(headerV.TotalMs - 1000) < 0.01);
         }
 
         private static void TestArgs()
