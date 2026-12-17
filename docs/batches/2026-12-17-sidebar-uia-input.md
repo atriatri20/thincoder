@@ -97,3 +97,20 @@ VERDICT: changes-required
 **评审**：advisor 1 轮 changes-required（🔴0 🟡7 🔵4）→ 11 条全修，build/selftest/doc_check 重跑全过。
 **未实测**：真机 UIA 五动作（对真实窗口）、drag 在 Win11 画图、焦点重附——未跑。
 **收口**：台账 #304 结清。
+
+**真机实测追加（sidebar 侧 · 2026-12-17）** — 补 §6「未实测」的前三项，实测环境 = 本机 Win11（2560x1440 缩放后 1920x1080 逻辑屏），被测窗 = 画图 mspaint `little_duck.png`、Windows Terminal、Chrome、微信、设置。
+
+| 项 | 动作 | 结果 | 读数 |
+|---|---|---|---|
+| `tree` | 侧栏 / 画图 / Terminal / 设置，depth 2-4 | ✅ | 画图 depth3 出 TitleBar+MenuBar+Button×3；Terminal depth4 出 TabView/TabItem×5/ScrollBar/TitleBar/Button×3；侧栏（WebView）仅 `[Pane] #Web` 一层（正常） |
+| `find` | name=`保存` / `直线` / `文字` / `文本` | ✅ | `保存`→1 个 `[Button] (178,42 32x32)`；`直线`→2 个（ListItem+Button）；`文字`→「UIA 失败：没找到控件：文字」（如实报错）；`文本`→1 个 |
+| `find` 参数校验 | 只给 controlType=Button | ✅ 按设计拒 | 「UIA 失败：find 需要 name 或 automationId」 |
+| `invoke` | 画图 `直线`（index=1）/ `文本` | ✅ | 回执「已切换（Toggle）：[Button] ...」——四 pattern 链落到 Toggle；index 能精确挑中 2 个同名匹配里的 Button |
+| `drag`（本批重点） | Win11 画图，直线工具，拖 (150,230)→(650,230)，steps=30 | ✅ **修好了** | 画布上真画出蓝色直线、两端控制点可见；Ctrl+Z 撤销后画布恢复，标题无星号，文件未被改写 |
+| 键名别名 | `left` / `pgup` | ✅ | 旧版报「未知按键：Left」，现均正常接受并执行 |
+| 焦点链 | 画图文本框点选后 `type` "hello" | ✅ | 回执带「（**焦点已重附到上次的目标窗口**）」；文字确实进到画图文本框；Ctrl+Z 撤销，文件未被改写 |
+| `focus` | 切 Chrome ×3 / 管理员 PowerShell / ThinCoder Sidebar / 微信 / 画图 | ⚠️ **偶发** | 首次连 3 失败：「找到窗口但没能提到前台：Google Chrome」等（含侧栏自身）；此时 chrome iconic=False、WindowsTerminal iconic=False（**不是最小化导致**）。稍后重试 Chrome ✅、微信 ✅、画图（已在前台）✅。疑点：`ForceForeground` 的前台锁 + AttachThreadInput 那条路时灵时不灵 |
+| `set_value` / `toggle`（独立 action） | 找 Edit 控件 | ⏭ 未测 | 「设置」UIA 只返回一个空 Pane；Terminal 输入区是 Custom/Text 非 Edit；全程未拿到可写 Edit 控件，两项未覆盖 |
+| 最小化窗口的等价物 | Edge（iconic=True） | ⏭ 未测 | 未对最小化窗口跑 focus/tree 验证 |
+
+**结论**：A（UIA 五动作）中 tree/find/invoke 实机通过，set_value/toggle 未覆盖；B（drag 绝对坐标 / 键名别名 / 焦点链）三项全部实机通过，`drag` 在 Win11 画图可画线确认旧 bug 已消。遗留 1 条：`focus` 偶发「找到窗口但没能提到前台」，非最小化所致，建议复查 `DesktopInput.ForceForeground` 对前台锁（AllowSetForegroundWindow / 前景进程输入队列）的处理。
