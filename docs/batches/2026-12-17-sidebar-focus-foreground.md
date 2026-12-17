@@ -80,3 +80,20 @@ VERDICT: pass
   - 画图（SW_MAXIMIZE 后 zoomed=True，chrome 在前台）→ `True`，zoomed-after=True（仍最大化），`fg==paint True`（测后用 SW_RESTORE 还原）。
 **评审**：advisor 1 轮 pass（🔴0 🟡2 🔵3）→ 4 条修完。
 **收口**：台账 #305 结清。
+
+**真机复测追加（sidebar 侧 · 2026-12-17）** — 经 `desktop_control` 侧栏工具链复测 #305 修复（上一批 #304 实测时 focus 连 3 次失败「找到窗口但没能提到前台」）。环境 = 本机 Win11，1920x1080 逻辑屏，前台起点 = ThinCoder Sidebar。每次均用 `GetForegroundWindow()` + `GetWindowTextW` 独立核对实际前台，不只看工具回执。
+
+| # | 场景 | 目标窗 | 结果 | 读数 |
+|---|---|---|---|---|
+| 1 | 普通切换（前台=侧栏） | Chrome「塞尔维亚 炸药厂 爆炸 2026年12月 - Google 搜索」 | ✅ | 回执「已把窗口提到前台」 |
+| 2 | 普通切换 | 管理员: Windows PowerShell | ✅ | 连续 6 次 `GetForegroundWindow` 均为 Terminal |
+| 3 | 普通切换 | Chrome | ✅ | — |
+| 4 | 普通切换 | 管理员: Windows PowerShell | ✅ | — |
+| 5 | 普通切换 | Chrome | ✅ | — |
+| 6 | 普通切换 | 微信 | ✅ | — |
+| 7 | 普通切换 | 画图 little_duck.png | ✅ | fg = little_duck.png - 画图 |
+| 8 | **最小化窗口** | Edge「微博 – 随时随地发现新鲜事」（SW_MINIMIZE 后 iconic=True） | ✅ | focus 后 iconic-after=False（已恢复）、fg==edge True |
+| 9 | **最大化窗口不还原** | Chrome（SW_MAXIMIZE 后 zoomed=True，先切走再 focus 回） | ✅ | zoomed-after=True（仍最大化）、fg==chrome True |
+
+**汇总**：10 次 focus 调用 0 失败（#304 实测时同批窗口连 3 次失败）。最小化恢复（IsIconic→SW_RESTORE）与最大化保持（非 IsIconic 不 SW_RESTORE）两条边界均正确。
+**仍未覆盖**：`set_value` / `toggle` 独立 action（未取得可写 Edit 控件）——不在 #305 范围。
