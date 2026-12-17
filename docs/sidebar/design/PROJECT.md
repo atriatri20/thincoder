@@ -31,14 +31,20 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：对话流、输入框、工具确认卡、停止按钮、错误条。
+- 界面 v1：对话流、输入框、工具确认卡（含「本会话允许操作桌面」勾）、停止按钮、错误条、设置面板（「本模型支持图像输入」勾，默认关）、图像显示（工具回执里的图显示为缩略图，可点开原图）。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
 
 - 循环：`messages`（system + user + assistant + tool 结果）→ 模型 SSE 流 → 增量送界面 → 汇聚 tool_calls → 执行工具 → 追加结果 → 继续；无 tool_calls 或用户停止则结束。
 - 模型客户端：OpenAI 形 `{baseURL}{chatPath ?? "/chat/completions"}` 的 SSE；`HttpClient` 设 `Timeout = Timeout.InfiniteTimeSpan`、`HttpCompletionOption.ResponseHeadersRead`、逐行读 `data:` 到 `[DONE]`（.NET Framework 4.8 的约 60 秒断流坑）。
-- 工具（v1 三件）：读文件、写文件、执行命令（`powershell.exe`，工作目录 = 选定工作目录）；写与执行先出确认卡，用户允许才做。
+- 工具（v1 六件）：
+  - 文件：`read_file`（`path`，可选 `offset`/`limit`）、`write_file`（`path`、`content`）——写先出确认卡。
+  - 命令：`run_command`（`command`；`powershell.exe`，工作目录 = 选定工作目录）——先出确认卡。
+  - 图像：`read_image`（`path`；png/jpg/gif/webp，>15MB 或 bmp 拒；svg 按文本返回）、`screen_capture`（可选 `region`，形 `x,y,width,height`）——只读取，不询问。
+  - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
+  - 视觉门：三件图像相关工具都要求模型能看图；非视觉模型时本地显式拒绝、不发带图请求（界面明说这个模型看不了图）；设置里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
+  - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
 - 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。
 - 停止：用户点停止 ⇒ 取消 `CancellationTokenSource`，流停止并在该条消息末尾提示「已停止」。
@@ -51,7 +57,7 @@ WPF 主线程（STA）
 - `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
 - `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
 - 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
-- 不写 `config.json`：侧栏自己的少量状态（工作目录、栏宽）另存 `.thincoder` 下的 `sidebar-state.json`。
+- 不写 `config.json`：侧栏自己的少量状态（工作目录、栏宽、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
 - 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
 
 ## 6. 发行
@@ -63,5 +69,5 @@ WPF 主线程（STA）
 
 ## 7. 验证
 
-- 真机走查（用户入口）：打开侧栏→看右缘停靠→最大化别的窗口→切前台→跑一句对话→读文件→写文件（确认）→跑命令（确认）→停止/报错→退出后看工作区恢复。
+- 真机走查（用户入口）：打开侧栏→看右缘停靠→最大化别的窗口→切前台→跑一句对话→读文件→写文件（确认）→跑命令（确认）→读一张图→拍屏幕→操作桌面（确认）→停止/报错→退出后看工作区恢复。
 - 可注入纯函数做单元测试：配置子集解析（含 `${env:VAR}`、尾斜杠、不支持 format 的报错）、SSE 分帧解析、工具参数校验。
