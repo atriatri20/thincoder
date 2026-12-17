@@ -734,16 +734,18 @@ namespace ThinCoder.Sidebar.Agent
                 output = new ToolOutput { Text = "工具执行出错：" + ex.Message };
             }
 
-            session.Messages.Add(ToolMessage(tc, output));
+            var imageId = output.ImageDataUrl != null ? ImageStore.Save(output.ImageDataUrl) : null;
+            session.Messages.Add(ToolMessage(tc, output, imageId));
             _bridge.Send("tool_result", new Dictionary<string, object>
             {
                 { "name", tc.Name },
                 { "text", output.Text },
-                { "image", output.ImageDataUrl }
+                { "image", output.ImageDataUrl },
+                { "imageId", imageId }
             });
         }
 
-        private static Dictionary<string, object> ToolMessage(ToolCall tc, ToolOutput output)
+        private static Dictionary<string, object> ToolMessage(ToolCall tc, ToolOutput output, string id)
         {
             if (output.ImageDataUrl == null)
             {
@@ -755,8 +757,7 @@ namespace ThinCoder.Sidebar.Agent
                 };
             }
 
-            // 图落盘成文件，messages 里存引用（会话 JSON 不内嵌 base64）。
-            var id = ImageStore.Save(output.ImageDataUrl);
+            // 图在调用方落盘成文件（id 也是桥消息 imageId），messages 里存引用（会话 JSON 不内嵌 base64）。
             if (id == null)
             {
                 // 落盘失败：不把 base64 塞进会话记录（S-17）；保留文字并注明。

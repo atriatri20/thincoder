@@ -59,8 +59,6 @@
   .confirm button.primary { background: #2b5a36; border-color: #3e7a4c; color: #e4ffee; }
 
   .img-thumb { max-width: 96px; max-height: 72px; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; cursor: zoom-in; }
-  #imgviewer { cursor: zoom-out; }
-  #imgviewer img { max-width: 94vw; max-height: 90vh; border-radius: 6px; box-shadow: 0 4px 24px rgba(0, 0, 0, .6); background: #0f1115; }
 
   #footer { border-top: 1px solid #262a33; padding: 5px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #9aa3b2; }
   #footer button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 2px 7px; cursor: pointer; }
@@ -167,11 +165,6 @@
         <button id="setsave" class="primary">保存</button>
       </div>
     </div>
-  </div>
-
-  <!-- 图片原图弹层 -->
-  <div class="overlay" id="imgviewer" hidden>
-    <img id="imgviewerimg" alt="" />
   </div>
 
 <script>
@@ -329,36 +322,30 @@
     return out;
   }
 
-  function addMessage(role, text, image) {
+  function addMessage(role, text, image, imageId) {
     var el = document.createElement('div');
     el.className = 'msg ' + role;
     el.dataset.raw = text || '';
     if (role === 'assistant') el.innerHTML = mdToHtml(text || '');
     else el.textContent = text || '';
-    if (image) appendImage(el, image);
+    if (image) appendImage(el, image, imageId);
     messagesEl.appendChild(el);
     scrollDown();
     return el;
   }
 
-  // ── 原图弹层（缩略图点开看原图）───────────────────────────
-  var imgviewerEl = $('imgviewer'), imgviewerImgEl = $('imgviewerimg');
-  function openImageViewer(src) {
-    imgviewerImgEl.src = src;
-    imgviewerEl.hidden = false;
-  }
-  function closeImageViewer() {
-    imgviewerEl.hidden = true;
-    imgviewerImgEl.removeAttribute('src');
-  }
-  imgviewerEl.onclick = function (ev) { if (ev.target === imgviewerEl) closeImageViewer(); };
-
-  function appendImage(el, dataUrl) {
+  // 图片查看：点缩略图 → 桥消息 image_open（C# 开独立查看窗，可缩放 / 平移）。
+  function appendImage(el, dataUrl, imageId) {
     var img = document.createElement('img');
     img.className = 'img-thumb';
     img.src = dataUrl;
-    img.title = '点击看原图';
-    img.onclick = function () { openImageViewer(dataUrl); };
+    if (imageId) {
+      img.title = '点击弹窗看原图';
+      img.onclick = function () { post('image_open', { id: imageId }); };
+    } else {
+      img.title = '这张图没有落盘，点不开原图';
+      img.style.cursor = 'default';
+    }
     el.appendChild(img);
   }
 
@@ -533,7 +520,7 @@
       current = null;
       renderTarget = null;
       (p.items || []).forEach(function (it) {
-        addMessage(it.role === 'tool' ? 'tool' : it.role, it.text || '', it.image || null);
+        addMessage(it.role === 'tool' ? 'tool' : it.role, it.text || '', it.image || null, it.imageId || '');
       });
       if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
       return;
@@ -635,7 +622,7 @@
       flushRender();
       current = null;
       var box = addMessage('tool', '[' + (p.name || 'tool') + '] ' + (p.text || ''));
-      if (p.image) appendImage(box, p.image);
+      if (p.image) appendImage(box, p.image, p.imageId);
       return;
     }
 
@@ -829,11 +816,7 @@
   // 快捷键：Ctrl+N 新会话 / Esc 停止
   document.addEventListener('keydown', function (ev) {
     if (ev.ctrlKey && (ev.key === 'n' || ev.key === 'N')) { ev.preventDefault(); post('session_new', {}); return; }
-    if (ev.key === 'Escape') {
-      if (!imgviewerEl.hidden) { closeImageViewer(); return; }
-      if (busy) post('stop', {});
-      else if (!$('settings').hidden) $('settings').hidden = true;
-    }
+    if (ev.key === 'Escape') { if (busy) post('stop', {}); else if (!$('settings').hidden) $('settings').hidden = true; }
   });
 
   errtextEl.parentNode.querySelector('#errdismiss').onclick = clearError;

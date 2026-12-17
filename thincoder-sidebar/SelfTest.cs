@@ -26,6 +26,8 @@ namespace ThinCoder.Sidebar
             TestCatalogCount();
             TestArgs();
             TestWidthClamp();
+            TestZoomMath();
+            TestImagePaths();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -155,6 +157,23 @@ namespace ThinCoder.Sidebar
             var v2 = WidthMath.Step(300, 40);           // 往右拖 40：300 → 260，被夹到 280
             Check("width.clamp.min", WidthMath.Clamp(v2) == 280);
             Check("width.clamp.in-range", WidthMath.Clamp(400) == 400);
+        }
+
+        private static void TestZoomMath()
+        {
+            Check("zoom.clamp.max", ZoomMath.Clamp(20) == 8.0);
+            Check("zoom.clamp.min", ZoomMath.Clamp(0.01) == 0.1);
+            Check("zoom.fit.half", Math.Abs(ZoomMath.Fit(800, 600, 1600, 1200) - 0.5) < 1e-9);
+            Check("zoom.fit.no-upscale", ZoomMath.Fit(800, 600, 400, 300) == 1.0);
+            Check("zoom.fit.huge", Math.Abs(ZoomMath.Fit(1100, 800, 12000, 9000) - 800.0 / 9000) < 1e-9);
+            Check("zoom.fit.degenerate", ZoomMath.Fit(0, 600, 400, 300) == 1.0);
+        }
+
+        private static void TestImagePaths()
+        {
+            Check("image.path.traversal", ImageStore.PathOf("../x.png") == null);
+            Check("image.path.bad-ext", ImageStore.PathOf(new string('a', 32) + ".bmp") == null);
+            Check("image.path.missing", ImageStore.PathOf(new string('a', 32) + ".png") == null);
         }
 
         private static void TestArgs()

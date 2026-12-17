@@ -54,6 +54,14 @@ namespace ThinCoder.Sidebar.Agent
             catch { return null; }
         }
 
+        /// <summary>已落盘图的路径（校验 id）；非法 id 或文件不在盘上 ⇒ null。</summary>
+        public static string PathOf(string id)
+        {
+            if (!ValidId(id)) return null;
+            var path = Path.Combine(Dir, id);
+            return File.Exists(path) ? path : null;
+        }
+
         /// <summary>深拷贝 messages，把其中的 sidebarimg:// 引用替换成 data URL（给模型请求用）。</summary>
         public static List<Dictionary<string, object>> Materialize(List<Dictionary<string, object>> messages)
         {

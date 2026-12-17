@@ -286,6 +286,17 @@ namespace ThinCoder.Sidebar
                 Close();
                 return;
             }
+            if (type == "image_open" && payload != null)
+            {
+                var id = payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null;
+                var caption = payload.ContainsKey("caption") && payload["caption"] != null ? payload["caption"].ToString() : null;
+                ImageViewerWindow.Open(this, id, caption, message =>
+                {
+                    if (_bridge != null)
+                        _bridge.Send("notice", new Dictionary<string, object> { { "message", message } });
+                });
+                return;
+            }
 
             if (_agent == null) return;
 

@@ -44,7 +44,7 @@ namespace ThinCoder.Sidebar.Agent
                     if (imgRef != null)
                     {
                         var data = ImageStore.LoadDataUrl(imgRef);
-                        if (data != null) item["image"] = data;
+                        if (data != null) { item["image"] = data; item["imageId"] = imgRef; }
                     }
                     items.Add(item);
                 }
