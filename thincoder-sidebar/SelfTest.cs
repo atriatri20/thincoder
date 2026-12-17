@@ -34,6 +34,7 @@ namespace ThinCoder.Sidebar
             TestMidiText();
             TestScanner();
             TestCamera();
+            TestAgentLoopRepair();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -434,6 +435,42 @@ namespace ThinCoder.Sidebar
             int w, h;
             CameraTool.FrameSizeOf(((ulong)1280 << 32) | 720, out w, out h);
             Check("camera.size.split", w == 1280 && h == 720);
+        }
+
+        private static void TestAgentLoopRepair()
+        {
+            var msgs = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object> { { "role", "user" }, { "content", "hi" } },
+                new Dictionary<string, object>
+                {
+                    { "role", "assistant" },
+                    { "content", "我先看看" },
+                    { "tool_calls", new List<object>
+                        {
+                            new Dictionary<string, object> { { "id", "call_a" }, { "type", "function" }, { "function", new Dictionary<string, object> { { "name", "run_command" }, { "arguments", "{}" } } } },
+                            new Dictionary<string, object> { { "id", "call_b" }, { "type", "function" }, { "function", new Dictionary<string, object> { { "name", "run_command" }, { "arguments", "{}" } } } }
+                        }
+                    }
+                },
+                new Dictionary<string, object> { { "role", "tool" }, { "tool_call_id", "call_a" }, { "content", "ok" } },
+                new Dictionary<string, object> { { "role", "user" }, { "content", "继续" } }
+            };
+            var changed = AgentLoop.RepairToolCallMessages(msgs);
+            Check("toolcall.repair.add", changed && msgs.Count == 5 && Convert.ToString(msgs[3]["role"]) == "tool"
+                && Convert.ToString(msgs[3]["tool_call_id"]) == "call_b" && Convert.ToString(msgs[4]["role"]) == "user");
+            Check("toolcall.repair.idempotent", !AgentLoop.RepairToolCallMessages(msgs) && msgs.Count == 5);
+
+            var arr = new List<Dictionary<string, object>>
+            {
+                new Dictionary<string, object>
+                {
+                    { "role", "assistant" },
+                    { "tool_calls", new object[] { new Dictionary<string, object> { { "id", "call_x" } } } }
+                }
+            };
+            Check("toolcall.repair.array", AgentLoop.RepairToolCallMessages(arr) && arr.Count == 2
+                && Convert.ToString(arr[1]["role"]) == "tool" && Convert.ToString(arr[1]["tool_call_id"]) == "call_x");
         }
 
         private static void TestArgs()

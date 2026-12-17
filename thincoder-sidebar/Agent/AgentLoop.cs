@@ -564,6 +564,8 @@ namespace ThinCoder.Sidebar.Agent
             for (int turn = 0; turn < _maxTurns; turn++)
             {
                 ct.ThrowIfCancellationRequested();
+                // #318：停止/中断可能留下孤立的 tool_calls（没有对应 tool 消息）——请求前补齐，否则下一次请求被 API 400 拒。
+                if (RepairToolCallMessages(session.Messages)) SaveSession(session);
                 var wire = ImageStore.Materialize(session.Messages);
                 var result = await client.StreamAsync(
                     settings, wire, ToolCatalog.Definitions(),
@@ -598,9 +600,33 @@ namespace ThinCoder.Sidebar.Agent
                 }
 
                 session.Messages.Add(AssistantWithToolCalls(result));
-                foreach (var tc in result.ToolCalls)
+                for (int i = 0; i < result.ToolCalls.Count; i++)
                 {
-                    await HandleToolCallAsync(session, tc, ct).ConfigureAwait(false);
+                    var tc = result.ToolCalls[i];
+                    try
+                    {
+                        await HandleToolCallAsync(session, tc, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // 被停止：给这条和后面没跑的 tool_call 各补一条 tool 消息（#318：否则留下孤立 tool_calls，下一次请求被 API 400 拒）
+                        for (int j = i; j < result.ToolCalls.Count; j++)
+                            AddStoppedToolMessage(session, result.ToolCalls[j], "（已停止：这条工具调用没有执行，没有结果）", "已停止");
+                        SaveSession(session);
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        for (int j = i; j < result.ToolCalls.Count; j++)
+                        {
+                            var text = j == i
+                                ? "（这个工具调用出错，没有结果：" + ex.Message + "）"
+                                : "（未执行：同一批的工具调用出错）";
+                            AddStoppedToolMessage(session, result.ToolCalls[j], text, j == i ? "出错：" + ex.Message : "未执行");
+                        }
+                        SaveSession(session);
+                        throw;
+                    }
                 }
                 SaveSession(session);
                 SendSessions();
@@ -653,6 +679,83 @@ namespace ThinCoder.Sidebar.Agent
                 }
             }
             return new Dictionary<string, object> { { "role", "user" }, { "content", parts } };
+        }
+
+        /// <summary>#318：给缺了 tool 结果的 tool_call 补一条 tool 消息（停止/中断留下的孤立 tool_calls 会让下一次请求被 API 400 拒）。返回是否改过。</summary>
+        internal static bool RepairToolCallMessages(List<Dictionary<string, object>> messages)
+        {
+            if (messages == null) return false;
+            var changed = false;
+            for (int i = 0; i < messages.Count; i++)
+            {
+                var m = messages[i];
+                if (RoleOf(m) != "assistant") continue;
+                var ids = new List<string>();
+                foreach (var tc in ToolCallsOf(m))
+                {
+                    object idObj;
+                    if (tc.TryGetValue("id", out idObj) && idObj != null && idObj.ToString().Length > 0)
+                    {
+                        var id = idObj.ToString();
+                        if (!ids.Contains(id)) ids.Add(id);
+                    }
+                }
+                if (ids.Count == 0) continue;
+
+                // 已答 id：从 assistant 之后扫到下一个 assistant 为止（不限于紧邻连续块）
+                var answered = new HashSet<string>();
+                int insertAt = i + 1;
+                for (int j = i + 1; j < messages.Count && RoleOf(messages[j]) != "assistant"; j++)
+                {
+                    if (RoleOf(messages[j]) != "tool") continue;
+                    object tid;
+                    if (messages[j].TryGetValue("tool_call_id", out tid) && tid != null) answered.Add(tid.ToString());
+                    insertAt = j + 1;
+                }
+                foreach (var id in ids)
+                {
+                    if (answered.Contains(id)) continue;
+                    messages.Insert(insertAt++, new Dictionary<string, object>
+                    {
+                        { "role", "tool" },
+                        { "tool_call_id", id },
+                        { "content", "（这条工具调用中断了，没有结果——当时点了停止或出了错）" }
+                    });
+                    answered.Add(id);
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        private static string RoleOf(Dictionary<string, object> message)
+        {
+            object r;
+            return message != null && message.TryGetValue("role", out r) && r != null ? r.ToString() : "";
+        }
+
+        private static IEnumerable<Dictionary<string, object>> ToolCallsOf(Dictionary<string, object> message)
+        {
+            object raw;
+            if (message == null || !message.TryGetValue("tool_calls", out raw) || raw == null) yield break;
+            var items = raw as System.Collections.IEnumerable;
+            if (items == null) yield break;
+            foreach (var item in items)
+            {
+                var d = item as Dictionary<string, object>;
+                if (d != null) yield return d;
+            }
+        }
+
+        private void AddStoppedToolMessage(SessionRecord session, ToolCall tc, string text, string uiText)
+        {
+            session.Messages.Add(new Dictionary<string, object>
+            {
+                { "role", "tool" },
+                { "tool_call_id", tc.Id },
+                { "content", text }
+            });
+            _bridge.Send("tool_result", new Dictionary<string, object> { { "name", tc.Name }, { "text", uiText } });
         }
 
         private static Dictionary<string, object> AssistantWithToolCalls(ChatResult result)

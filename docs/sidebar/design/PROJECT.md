@@ -59,6 +59,7 @@ WPF 主线程（STA）
   - 诚实约束（系统提示）：工具返回错误或没返回图像时，照实告诉用户并停下，绝不猜测/编造（如没拿到画面就不描述屏幕）。
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示小缩略图（≤96×72，点开独立查看窗看原图）；`tool_result` 带 data URL + `imageId`，`history` 的缩略图用虚拟主机 URL `https://sidebarimg.local/<id>`（映射 images 目录，只读）+ `imageId`（落盘 id，供查看窗取图），桥消息不内嵌 base64 图；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
+- 孤立 tool_calls 修复（#318）：停止/出错可能留下「assistant 带 tool_calls 但没有对应 tool 消息」的历史（`RunLoopAsync` 先写 assistant 再逐条 `HandleToolCallAsync`，中途取消就断在中间），下一次请求会被 API 400 拒——每轮请求前 `AgentLoop.RepairToolCallMessages` 给缺 `tool_call_id` 的调用补一条 tool 消息并落盘；工具循环取消/异常时给当前与剩余未执行的调用各补一条「已停止」tool 消息再抛出。
 - 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动（回答中切换/新建先取消当前回答，见下）；启动时载入最近更新的一份。
 - 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；界面里显示的组合就是当前选择（换渠道后默认选中的模型项也提交）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
 - 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。异常链展开（外层的「发送请求时出错」不够，带上 `InnerException` 真因与目标 URL）；用户点停止引起的取消不报错（走「已停止」）。
