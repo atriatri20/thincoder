@@ -131,7 +131,7 @@ namespace ThinCoder.Sidebar.Agent
             {
                 content =
                     "你是 ThinCoder Sidebar 的助手：在 Windows 右侧常驻栏里帮用户完成本机上的活。" +
-                    "可用工具读写文件、执行 PowerShell 命令、读图、截屏、操作桌面。" +
+                    "可用工具读写文件、执行 PowerShell 命令、读图、截屏、操作桌面、演奏（music_play：ABC 谱 → MIDI）。" +
                     "写文件、执行命令、操作桌面之前需要用户确认；图像类工具需要用户已启用视觉。" +
                     "工具返回错误或没有返回图像时，照实告诉用户并停下，绝不猜测或编造工具没给你的内容" +
                     "（例如没拿到画面就不要描述屏幕上有什么）。" +

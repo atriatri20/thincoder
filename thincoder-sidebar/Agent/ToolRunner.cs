@@ -21,7 +21,7 @@ namespace ThinCoder.Sidebar.Agent
         public string ImageDataUrl;
     }
 
-    /// <summary>六件工具的确认判据、摘要与分发。</summary>
+    /// <summary>七件工具的确认判据、摘要与分发。</summary>
     internal static class ToolRunner
     {
         private const int CommandTimeoutSeconds = 120;
@@ -91,6 +91,13 @@ namespace ThinCoder.Sidebar.Agent
                 }
                 return "操作桌面：" + action + extra + (x.HasValue ? " (" + x.Value + ", " + y.GetValueOrDefault() + ")" : "");
             }
+            if (name == "music_play")
+            {
+                var action = Args.Str(args, "action") ?? "play";
+                if (action == "stop") return "演奏：停止";
+                var src = Args.Str(args, "abc") ?? Args.Str(args, "path") ?? "";
+                return "演奏谱子（" + src.Length + " 字符）";
+            }
             return name;
         }
 
@@ -117,6 +124,7 @@ namespace ThinCoder.Sidebar.Agent
                 case "read_image": return ImageTools.ReadImage(args, ctx);
                 case "screen_capture": return ImageTools.ScreenCapture(args, ctx);
                 case "desktop_control": return DesktopControlTool.Run(args, ctx);
+                case "music_play": return MusicTool.Run(args, ctx);
                 default: return Error("未知工具：" + name);
             }
         }

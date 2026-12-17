@@ -8,7 +8,7 @@ using ThinCoder.Sidebar.Interop;
 
 namespace ThinCoder.Sidebar
 {
-    /// <summary>`--selftest` 的纯逻辑自检：配置只读子集、Json、工具目录、参数取值。</summary>
+    /// <summary>`--selftest` 的纯逻辑自检：配置只读子集、Json、工具目录、参数取值、ABC 谱解析。</summary>
     internal static class SelfTest
     {
         private static int _failed;
@@ -30,6 +30,7 @@ namespace ThinCoder.Sidebar
             TestZoomMath();
             TestImagePaths();
             TestDesktopInput();
+            TestAbcNotation();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -147,7 +148,7 @@ namespace ThinCoder.Sidebar
 
         private static void TestCatalogCount()
         {
-            Check("catalog.six", ToolCatalog.Definitions().Count == 6);
+            Check("catalog.seven", ToolCatalog.Definitions().Count == 7);
         }
 
         private static void TestWidthClamp()
@@ -212,6 +213,63 @@ namespace ThinCoder.Sidebar
             Check("desktop.path.cap", far.Length == 60 && far[59][0] == 100000 && far[59][1] == 0);
             var still = DesktopInput.PathPoints(7, 7, 7, 7);
             Check("desktop.path.zero", still.Length == 1 && still[0][0] == 7 && still[0][1] == 7);
+        }
+
+        private static void TestAbcNotation()
+        {
+            var s = AbcNotation.Parse("X:1\nT:Scale\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nC D E F |");
+            Check("abc.notes", s.Notes.Count == 4);
+            Check("abc.pitch", s.Notes.Count == 4 && s.Notes[0].Note == 60 && s.Notes[1].Note == 62 && s.Notes[2].Note == 64 && s.Notes[3].Note == 65);
+            Check("abc.title", s.Title == "Scale");
+            Check("abc.tempo", s.TempoBpm == 120);
+            Check("abc.dur", s.Notes.Count == 4 && Math.Abs(s.Notes[0].DurMs - 500) < 0.01);
+            Check("abc.start", s.Notes.Count == 4 && Math.Abs(s.Notes[1].StartMs - 500) < 0.01);
+            Check("abc.total", Math.Abs(s.TotalMs - 2000) < 0.01);
+
+            var oct = AbcNotation.Parse("K:C\nc C");
+            Check("abc.octave", oct.Notes.Count == 2 && oct.Notes[0].Note == 72 && oct.Notes[1].Note == 60);
+            var marks = AbcNotation.Parse("K:C\nC, C'");
+            Check("abc.octave-marks", marks.Notes.Count == 2 && marks.Notes[0].Note == 48 && marks.Notes[1].Note == 72);
+
+            var acc = AbcNotation.Parse("K:C\n^F _B =F");
+            Check("abc.accidentals", acc.Notes.Count == 3 && acc.Notes[0].Note == 66 && acc.Notes[1].Note == 70 && acc.Notes[2].Note == 65);
+
+            var ks = AbcNotation.Parse("K:G\nF G");
+            Check("abc.keysig", ks.Notes.Count == 2 && ks.Notes[0].Note == 66 && ks.Notes[1].Note == 67);
+
+            var dur = AbcNotation.Parse("M:4/4\nL:1/8\nQ:1/4=120\nK:C\nC2 D/ E/2");
+            Check("abc.dur.variants", dur.Notes.Count == 3
+                && Math.Abs(dur.Notes[0].DurMs - 500) < 0.01
+                && Math.Abs(dur.Notes[1].DurMs - 125) < 0.01
+                && Math.Abs(dur.Notes[2].DurMs - 125) < 0.01
+                && Math.Abs(dur.Notes[2].StartMs - 625) < 0.01);
+
+            var slow = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=60\nK:C\nC");
+            Check("abc.tempo.60", slow.TempoBpm == 60 && slow.Notes.Count == 1 && Math.Abs(slow.Notes[0].DurMs - 1000) < 0.01);
+
+            var chord = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\n[CEG]2");
+            Check("abc.chord", chord.Notes.Count == 3 && chord.Notes[0].Note == 60 && chord.Notes[1].Note == 64 && chord.Notes[2].Note == 67
+                && Math.Abs(chord.Notes[0].StartMs) < 0.01 && Math.Abs(chord.Notes[0].DurMs - 1000) < 0.01);
+
+            var rest = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nz2 C");
+            Check("abc.rest", rest.Notes.Count == 1 && Math.Abs(rest.Notes[0].StartMs - 1000) < 0.01 && Math.Abs(rest.TotalMs - 1500) < 0.01);
+
+            var prog = AbcNotation.Parse("%%MIDI program 40\nK:C\nC");
+            Check("abc.program", prog.Program == 40);
+
+            var empty = AbcNotation.Parse("K:C\nz z z");
+            Check("abc.empty", empty.Notes.Count == 0);
+
+            var acc2 = AbcNotation.Parse("K:C\n^F F");
+            Check("abc.accidental.measure", acc2.Notes.Count == 2 && acc2.Notes[0].Note == 66 && acc2.Notes[1].Note == 66);
+            var acc3 = AbcNotation.Parse("K:C\n^F | F");
+            Check("abc.accidental.reset", acc3.Notes.Count == 2 && acc3.Notes[0].Note == 66 && acc3.Notes[1].Note == 65);
+
+            var inlineField = AbcNotation.Parse("K:C\nC [K:G] D");
+            Check("abc.inline-field", inlineField.Notes.Count == 2 && inlineField.Notes[1].Note == 62 && Math.Abs(inlineField.TotalMs - 500) < 0.01);
+
+            var q8 = AbcNotation.Parse("M:4/4\nL:1/8\nQ:1/8=200\nK:C\nC");
+            Check("abc.tempo.unit", q8.TempoBpm == 100 && q8.Notes.Count == 1 && Math.Abs(q8.Notes[0].DurMs - 300) < 0.01);
         }
 
         private static void TestArgs()

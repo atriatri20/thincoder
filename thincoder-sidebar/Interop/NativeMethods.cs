@@ -256,5 +256,23 @@ namespace ThinCoder.Sidebar.Interop
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, int diFlags);
+
+        // ── #309 MIDI 输出（winmm 老栈；新栈以后按 IMidiOut 另接） ──
+        public const uint MIDI_MAPPER = 0xFFFFFFFF;
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutGetNumDevs();
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutOpen(out IntPtr hmo, uint uDeviceID, IntPtr dwCallback, IntPtr dwInstance, uint fdwOpen);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutShortMsg(IntPtr hmo, uint dwMsg);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutReset(IntPtr hmo);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutClose(IntPtr hmo);
     }
 }
