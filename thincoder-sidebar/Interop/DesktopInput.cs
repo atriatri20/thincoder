@@ -171,25 +171,72 @@ namespace ThinCoder.Sidebar.Interop
 
         public static bool BringToFront(IntPtr hwnd)
         {
-            NativeMethods.ShowWindow(hwnd, 9); // SW_RESTORE
+            // SW_RESTORE 只对最小化窗口用：对已最大化的窗口用 SW_RESTORE 会把它还原成普通态（不是提到前台）。
+            if (NativeMethods.IsIconic(hwnd)) NativeMethods.ShowWindow(hwnd, 9); // SW_RESTORE
             var ok = ForceForeground(hwnd);
-            if (ok) _lastTarget = hwnd;
+            if (ok) _lastTarget = hwnd;   // 成功才记目标窗（成功判据是 GetForegroundWindow，不是 SetForegroundWindow 的返回值）
             return ok;
         }
 
-        /// <summary>把窗口提到前台（含 AttachThreadInput 一步，否则非前台进程的 SetForegroundWindow 常被系统拒）。</summary>
+        /// <summary>
+        /// 把窗口提到前台。判成败看 GetForegroundWindow() == hwnd（SetForegroundWindow 的返回值不可靠）。
+        /// 前台锁挡路时：AttachThreadInput → SetForegroundWindow（attach 后稍等再释放）；
+        /// 仍不行就模拟一次 ALT 键唤醒（放行后续 SetForegroundWindow）重试一次。
+        /// </summary>
         private static bool ForceForeground(IntPtr hwnd)
         {
-            if (NativeMethods.GetForegroundWindow() == hwnd) return true;
+            if (WaitForeground(hwnd, 0)) return true;
+            if (TryForegroundOnce(hwnd, false)) return true;
+            return TryForegroundOnce(hwnd, true);
+        }
+
+        private static bool TryForegroundOnce(IntPtr hwnd, bool altNudge)
+        {
             var fg = NativeMethods.GetForegroundWindow();
+            if (fg == hwnd) return true;
+
+            if (altNudge)
+            {
+                // 前台锁（前景进程输入队列）会拒 SetForegroundWindow；发一次 ALT down/up 后系统会放行。
+                // 已知副作用：单独一下 ALT 可能让当前前台应用进入菜单激活态（只在首次置前台失败后才发）。
+                KeyDown(0x12); // VK_MENU
+                KeyUp(0x12);
+                Thread.Sleep(20);
+            }
+
             uint fgThread = fg == IntPtr.Zero ? 0 : NativeMethods.GetWindowThreadProcessId(fg, IntPtr.Zero);
+            uint targetThread = NativeMethods.GetWindowThreadProcessId(hwnd, IntPtr.Zero);
             uint curThread = NativeMethods.GetCurrentThreadId();
-            bool attached = false;
-            if (fgThread != 0 && fgThread != curThread)
-                attached = NativeMethods.AttachThreadInput(curThread, fgThread, true);
-            var ok = NativeMethods.SetForegroundWindow(hwnd);
-            if (attached) NativeMethods.AttachThreadInput(curThread, fgThread, false);
-            return ok;
+            bool attachedFg = false, attachedTarget = false;
+            try
+            {
+                if (fgThread != 0 && fgThread != curThread)
+                    attachedFg = NativeMethods.AttachThreadInput(curThread, fgThread, true);
+                if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
+                    attachedTarget = NativeMethods.AttachThreadInput(curThread, targetThread, true);
+
+                NativeMethods.SetForegroundWindow(hwnd);
+                Thread.Sleep(30);   // 立刻 detach 会把刚设好的前台退回去（社区实测）
+            }
+            finally
+            {
+                if (attachedTarget) NativeMethods.AttachThreadInput(curThread, targetThread, false);
+                if (attachedFg) NativeMethods.AttachThreadInput(curThread, fgThread, false);
+            }
+
+            return WaitForeground(hwnd, 120);
+        }
+
+        /// <summary>轮询等 hwnd 成为前台窗口（上限 ms 毫秒；ms=0 只查一次）。</summary>
+        private static bool WaitForeground(IntPtr hwnd, int ms)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                if (NativeMethods.GetForegroundWindow() == hwnd) return true;
+                if (sw.ElapsedMilliseconds >= ms) return false;
+                Thread.Sleep(20);
+            }
         }
 
         public static byte ModifierOf(string name)
