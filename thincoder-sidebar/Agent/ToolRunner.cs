@@ -124,7 +124,7 @@ namespace ThinCoder.Sidebar.Agent
                 case "read_image": return ImageTools.ReadImage(args, ctx);
                 case "screen_capture": return ImageTools.ScreenCapture(args, ctx);
                 case "desktop_control": return DesktopControlTool.Run(args, ctx);
-                case "music_play": return MusicTool.Run(args, ctx);
+                case "music_play": return MusicTool.Run(args, ctx, ct);
                 default: return Error("未知工具：" + name);
             }
         }

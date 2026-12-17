@@ -228,6 +228,14 @@ Ctrl+N 新会话、Esc 停止。
 
 通过条件：`music_play` 工具按 `abc`（文本）或 `path`（`.abc` 文件）把谱子解析成音符事件并发出 MIDI 声音（调号、时值、速度、和弦、休止、八度与升降号按谱面走）；多声部（`V:` 分段）按声部并行发声、不首尾相接；`V:` 行的 `channel=`/`program=` 与 `%%MIDI channel N` 把声部送到指定 MIDI 通道（1–16，10=GM 鼓通道）与音色；`stop` 立刻停；谱里没有音符或解析失败时给可读错误、不静默失败；只发声、不写文件，不需要确认卡。
 
+### S-37 WinMM 的 MIDI 能力都用到
+
+我想让侧栏把 WinMM 给的 MIDI 能力都用上：列出机器上的 MIDI 输出/输入设备并选一个，发任意 MIDI 消息（音符、CC、音色、弯音、触后、System Exclusive），读/调设备音量，看播放到哪了，复位跑飞的音符，或者开 MIDI 输入听一会儿收到的消息。
+
+通过条件：`music_play` 的 `devices` 列出输出设备（名字、类型、音色数、音符数、通道掩码、是否支持音量）与输入设备；`device` 能选设备；`send` 发 1–3 字节任意短消息；`sysex` 发长消息（midiOutLongMsg）；`volume` 读/写设备音量（midiOutGetVolume/SetVolume）；`position` 报当前播放位置（midiOutGetPosition）；`reset` 走 midiOutReset；`listen` 开 MIDI 输入收 N 秒消息；失败时回执带 WinMM 的错误文本。
+
+范围：WinMM 的 MIDI 能力面（输出/输入设备、短/长消息、音量、位置、复位、定时精度）。未接入（不在本需求内）：`midiStream*` 流排程、`midiConnect`/`midiDisconnect`、`midiOutMessage`/`midiInMessage`、`midiOutCachePatches`/`midiOutCacheDrumPatches`、`midiOutGetID`/`midiInGetID`、`CALLBACK_*` 通知、`timeSetEvent`、WinMM 的非 MIDI 部分（waveOut/waveIn/mixer/MCI/joystick）。
+
 ## 3. 首版约定
 
 - 工作目录：第一次打开侧栏时选一个工作目录，之后记住。
@@ -244,7 +252,7 @@ Ctrl+N 新会话、Esc 停止。
 - 本会话允许：写文件 / 命令各一个会话级勾（默认关，会话结束失效）。
 - 设置：温度、系统提示、字号存 `sidebar-state.json`。
 - 回合上限：跟 `config.json` 的 `agent.maxTurns`（未设则 200）；到限弹「继续？」询问卡，不报错。
-- 演奏：`music_play` 工具（ABC 谱 → MIDI；当前 WinMM 后端，Windows MIDI Services 新栈以后按同一 `IMidiOut` 抽象接入），不需要确认。
+- 演奏：`music_play` 工具（ABC 谱 → MIDI + WinMM MIDI 全能力动作：`devices`/`send`/`sysex`/`volume`/`position`/`reset`/`listen`；当前 WinMM 后端，Windows MIDI Services 新栈以后按同一 `IMidiOut` 抽象接入），不需要确认。
 - 思考显示：模型的 `reasoning_content` / `reasoning` 流实时显示在回答气泡顶部的「思考」块里（正文开始后折叠）；不落盘、不回发。
 - 图片显示：对话里的图片是小缩略图（≤96×72）；点开独立弹窗看原图（可滚轮／按钮缩放 10%–800%、拖动平移、适应／100%），Esc 关。
 - 日志：`~/.thincoder/sidebar-logs/`（不含密钥）。

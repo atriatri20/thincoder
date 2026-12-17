@@ -31,6 +31,7 @@ namespace ThinCoder.Sidebar
             TestImagePaths();
             TestDesktopInput();
             TestAbcNotation();
+            TestMidiText();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -363,6 +364,30 @@ namespace ThinCoder.Sidebar
 
             var chBad = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1 channel=0\nC");
             Check("abc.channel.bad", chBad.Warnings.Count == 1 && chBad.Warnings[0] == "channel=0" && chBad.Notes.Count == 1 && chBad.Notes[0].Channel == 0);
+        }
+
+        private static void TestMidiText()
+        {
+            byte[] bytes;
+            string err;
+            Check("midi.hex.parse", MidiText.TryParseHex("90 3C 7F", out bytes, out err) && bytes.Length == 3 && bytes[0] == 0x90 && bytes[1] == 0x3C && bytes[2] == 0x7F);
+            Check("midi.hex.compact", MidiText.TryParseHex("903C7F", out bytes, out err) && bytes.Length == 3 && bytes[1] == 0x3C);
+            Check("midi.hex.0x", MidiText.TryParseHex("0x90,0x3C", out bytes, out err) && bytes.Length == 2 && bytes[0] == 0x90);
+            Check("midi.hex.bad", !MidiText.TryParseHex("ZZ", out bytes, out err));
+            Check("midi.hex.empty", !MidiText.TryParseHex("", out bytes, out err));
+            Check("midi.note-name", MidiText.NoteName(60) == "C4" && MidiText.NoteName(36) == "C2" && MidiText.NoteName(61) == "C#4");
+            Check("midi.desc.noteon", MidiText.DescribeShort(new byte[] { 0x90, 0x3C, 0x7F }).IndexOf("Note On", StringComparison.Ordinal) >= 0);
+            Check("midi.desc.cc", MidiText.DescribeShort(new byte[] { 0xB0, 0x07, 0x64 }).IndexOf("CC", StringComparison.Ordinal) >= 0);
+            Check("midi.desc.program", MidiText.DescribeShort(new byte[] { 0xC0, 0x19 }).IndexOf("Program", StringComparison.Ordinal) >= 0);
+            Check("midi.desc.bend", MidiText.DescribeShort(new byte[] { 0xE0, 0x00, 0x40 }).IndexOf("Pitch Bend", StringComparison.Ordinal) >= 0);
+            Check("midi.desc.realtime", MidiText.DescribeShort(new byte[] { 0xF8 }).IndexOf("时钟", StringComparison.Ordinal) >= 0);
+            var stream = new byte[] { 0x90, 0x3C, 0x7F, 0x80, 0x3C, 0x00, 0xC0, 0x05, 0xF8, 0xF0, 0x7E, 0x7F, 0xF7 };
+            var msgs = MidiText.SplitMessages(stream);
+            Check("midi.split.count", msgs.Count == 5 && msgs[0].Length == 3 && msgs[2].Length == 2 && msgs[3].Length == 1 && msgs[4].Length == 4);
+            var rs = MidiText.SplitMessages(new byte[] { 0x90, 0x3C, 0x7F, 0x3E, 0x7F });
+            Check("midi.split.running-status", rs.Count == 2 && rs[1][0] == 0x90 && rs[1][1] == 0x3E && rs[1][2] == 0x7F);
+            var rt = MidiText.SplitMessages(new byte[] { 0x90, 0xF8, 0x3C, 0x7F });
+            Check("midi.split.realtime-mid", rt.Count == 2 && rt[0][0] == 0xF8 && rt[1].Length == 3 && rt[1][0] == 0x90 && rt[1][2] == 0x7F);
         }
 
         private static void TestArgs()

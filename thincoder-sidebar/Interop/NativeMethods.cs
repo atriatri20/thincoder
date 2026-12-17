@@ -274,5 +274,104 @@ namespace ThinCoder.Sidebar.Interop
 
         [DllImport("winmm.dll")]
         public static extern uint midiOutClose(IntPtr hmo);
+
+        // ── #313 WinMM MIDI 全能力：设备枚举/能力、SysEx、音量、位置、错误文本、MIDI 输入、定时精度 ──
+        public const uint TIME_MS = 0x0001;
+        public const uint TIME_BYTES = 0x0004;
+        public const uint TIME_TICKS = 0x0020;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+        public struct MIDIOUTCAPS
+        {
+            public ushort wMid;
+            public ushort wPid;
+            public uint vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szPname;
+            public ushort wTechnology;
+            public ushort wVoices;
+            public ushort wNotes;
+            public ushort wChannelMask;
+            public uint dwSupport;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
+        public struct MIDIINCAPS
+        {
+            public ushort wMid;
+            public ushort wPid;
+            public uint vDriverVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szPname;
+            public uint dwSupport;
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        public struct MMTIME
+        {
+            public uint wType;
+            public uint v1;
+            public uint v2;
+        }
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        public static extern uint midiOutGetDevCaps(UIntPtr uDeviceID, out MIDIOUTCAPS lpCaps, uint cbCaps);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutGetVolume(IntPtr hmo, out uint lpdwVolume);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutSetVolume(IntPtr hmo, uint dwVolume);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutGetPosition(IntPtr hmo, ref MMTIME lpmmt, uint cbmmt);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutPrepareHeader(IntPtr hmo, IntPtr lpMidiOutHdr, uint cbMidiOutHdr);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutUnprepareHeader(IntPtr hmo, IntPtr lpMidiOutHdr, uint cbMidiOutHdr);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiOutLongMsg(IntPtr hmo, IntPtr lpMidiOutHdr, uint cbMidiOutHdr);
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        public static extern uint midiOutGetErrorText(uint mmrError, StringBuilder pszText, uint cchText);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInGetNumDevs();
+
+        [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
+        public static extern uint midiInGetDevCaps(UIntPtr uDeviceID, out MIDIINCAPS lpCaps, uint cbCaps);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInOpen(out IntPtr hmi, uint uDeviceID, IntPtr dwCallback, IntPtr dwInstance, uint fdwOpen);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInClose(IntPtr hmi);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInStart(IntPtr hmi);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInStop(IntPtr hmi);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInReset(IntPtr hmi);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInPrepareHeader(IntPtr hmi, IntPtr lpMidiInHdr, uint cbMidiInHdr);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInUnprepareHeader(IntPtr hmi, IntPtr lpMidiInHdr, uint cbMidiInHdr);
+
+        [DllImport("winmm.dll")]
+        public static extern uint midiInAddBuffer(IntPtr hmi, IntPtr lpMidiInHdr, uint cbMidiInHdr);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        public static extern uint timeEndPeriod(uint uPeriod);
     }
 }

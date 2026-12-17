@@ -79,11 +79,15 @@ namespace ThinCoder.Sidebar.Agent
 
             list.Add(Function(
                 "music_play",
-                "Play music from ABC notation: parse the score and send the notes to MIDI. Give `abc` text or a `path` to an .abc file; use action 'stop' to stop playback. Multi-voice scores: `V:1` / `V:2` lines or inline `[V:1]` switches — voices play in parallel. MIDI channels: `V:n channel=10` (1–16; 10 = GM drums) or `%%MIDI channel 10`; `V:n program=N` (0–127) picks an instrument for that voice.",
+                "Play ABC notation through MIDI and control MIDI devices (WinMM). Actions: 'play' (default; `abc` text or `path` .abc file; multi-voice `V:`/`[V:id]` play in parallel; `V:n channel=10` (1–16, 10 = GM drums), `V:n program=N` (0–127), `%%MIDI channel N`), 'stop', 'devices' (list MIDI output/input devices with caps), 'send' (raw 1–3 byte message in hex via `msg`, e.g. \"90 3C 7F\", \"B0 07 64\", \"E0 00 40\", \"C0 19\", \"F8\"), 'sysex' (long message in hex via `msg`, e.g. \"F0 7E 7F 09 01 F7\"), 'volume' (read, or set with `value` 0–65535), 'position' (current playback position), 'reset' (midiOutReset — all notes off), 'listen' (capture MIDI input for `seconds`, default 3). Optional `device`: MIDI output device index from 'devices' (default = MIDI mapper); for 'listen' = input device index (default 0).",
                 Props(
-                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "play | stop (default play)" } },
+                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "play | stop | devices | send | sysex | volume | position | reset | listen (default play)" } },
                     "abc", new Dictionary<string, object> { { "type", "string" }, { "description", "ABC notation text, e.g. \"X:1\\nT:Scale\\nM:4/4\\nL:1/4\\nQ:1/4=120\\nK:C\\nC D E F |\"" } },
-                    "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Path to an .abc file (used when abc is not given)" } }),
+                    "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Path to an .abc file (used when abc is not given)" } },
+                    "msg", new Dictionary<string, object> { { "type", "string" }, { "description", "Hex bytes for send/sysex, e.g. \"90 3C 7F\" or \"F0 7E 7F 09 01 F7\"" } },
+                    "device", new Dictionary<string, object> { { "type", "integer" }, { "description", "MIDI device index from 'devices' (output: default MIDI mapper; listen: input device, default 0)" } },
+                    "value", new Dictionary<string, object> { { "type", "integer" }, { "description", "Volume for 'volume' (0–65535: low 16 bits left, high 16 bits right); omit to read" } },
+                    "seconds", new Dictionary<string, object> { { "type", "integer" }, { "description", "Listen duration in seconds (listen; default 3, 1–30)" } }),
                 new string[0]));
 
             return list;

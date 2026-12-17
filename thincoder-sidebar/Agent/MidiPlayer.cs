@@ -15,6 +15,17 @@ namespace ThinCoder.Sidebar.Agent
         {
             public volatile bool Stop;
             public Thread Thread;
+            public IMidiOut Midi;       // #313：活着的后端（position 用）
+            public Stopwatch Sw;        // #313：播放进度
+            public double TotalMs;
+        }
+
+        /// <summary>#313：正在播放时的进度（给 music_play 的 position 动作）。</summary>
+        public sealed class PlaybackInfo
+        {
+            public IMidiOut Midi;
+            public double ElapsedMs;
+            public double TotalMs;
         }
 
         private readonly object _sync = new object();
@@ -28,7 +39,7 @@ namespace ThinCoder.Sidebar.Agent
         public void Play(MusicScore score, IMidiOut midi)
         {
             Stop();
-            var pb = new Playback();
+            var pb = new Playback { Midi = midi, Sw = Stopwatch.StartNew(), TotalMs = score.TotalMs };
             var thread = new Thread(() => Run(score, midi, pb)) { IsBackground = true, Name = "sidebar-midi" };
             pb.Thread = thread;
             lock (_sync) _current = pb;
@@ -50,10 +61,27 @@ namespace ThinCoder.Sidebar.Agent
             if (pb.Thread != null && pb.Thread.IsAlive && pb.Thread != Thread.CurrentThread) pb.Thread.Join(500);
         }
 
+        /// <summary>#313：正在播放时的进度信息；没在播 ⇒ null。</summary>
+        public PlaybackInfo GetPlaybackInfo()
+        {
+            lock (_sync)
+            {
+                var pb = _current;
+                if (pb == null || pb.Thread == null || !pb.Thread.IsAlive) return null;
+                return new PlaybackInfo
+                {
+                    Midi = pb.Midi,
+                    ElapsedMs = pb.Sw != null ? pb.Sw.Elapsed.TotalMilliseconds : 0,
+                    TotalMs = pb.TotalMs
+                };
+            }
+        }
+
         private void Run(MusicScore score, IMidiOut midi, Playback pb)
         {
             try
             {
+                WinMmMidi.BeginFineTimer();   // timeBeginPeriod(1)：1ms 定时精度（#313）
                 midi.ProgramChange(0, score.Program);
                 foreach (var pc in score.Programs) midi.ProgramChange(pc.Channel, pc.Program);
                 var notes = new List<MusicNote>(score.Notes);
@@ -78,7 +106,7 @@ namespace ThinCoder.Sidebar.Agent
                         dueOffs.Add(new NoteOffEntry { DueMs = notes[next].StartMs + notes[next].DurMs, Note = notes[next].Note, Channel = notes[next].Channel });
                         next++;
                     }
-                    Thread.Sleep(6);
+                    Thread.Sleep(1);
                 }
                 if (pb.Stop) midi.AllNotesOff();
             }
@@ -89,6 +117,7 @@ namespace ThinCoder.Sidebar.Agent
             }
             finally
             {
+                WinMmMidi.EndFineTimer();
                 try { midi.Close(); } catch { }
             }
         }
