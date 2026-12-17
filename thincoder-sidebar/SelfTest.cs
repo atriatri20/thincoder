@@ -33,6 +33,7 @@ namespace ThinCoder.Sidebar
             TestAbcNotation();
             TestMidiText();
             TestScanner();
+            TestCamera();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -150,7 +151,7 @@ namespace ThinCoder.Sidebar
 
         private static void TestCatalogCount()
         {
-            Check("catalog.eight", ToolCatalog.Definitions().Count == 8);
+            Check("catalog.nine", ToolCatalog.Definitions().Count == 9);
         }
 
         private static void TestWidthClamp()
@@ -421,6 +422,18 @@ namespace ThinCoder.Sidebar
             Check("scanner.format.jpg", ScannerTool.TryFormat("jpeg", out fname, out guid, out mime) && mime == "image/jpeg" && fname == "jpg" && guid == ScannerTool.JpegGuid);
             Check("scanner.format.bad", !ScannerTool.TryFormat("gif", out fname, out guid, out mime));
             Check("scanner.format.default", ScannerTool.TryFormat(null, out fname, out guid, out mime) && mime == "image/png");
+        }
+
+        private static void TestCamera()
+        {
+            string name, mime;
+            Check("camera.format.png", CameraTool.TryFormat("png", out name, out mime) && mime == "image/png");
+            Check("camera.format.jpg", CameraTool.TryFormat("jpeg", out name, out mime) && name == "jpg" && mime == "image/jpeg");
+            Check("camera.format.bad", !CameraTool.TryFormat("bmp", out name, out mime));
+            Check("camera.format.default", CameraTool.TryFormat(null, out name, out mime) && mime == "image/png");
+            int w, h;
+            CameraTool.FrameSizeOf(((ulong)1280 << 32) | 720, out w, out h);
+            Check("camera.size.split", w == 1280 && h == 720);
         }
 
         private static void TestArgs()

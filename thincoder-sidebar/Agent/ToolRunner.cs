@@ -21,7 +21,7 @@ namespace ThinCoder.Sidebar.Agent
         public string ImageDataUrl;
     }
 
-    /// <summary>八件工具的确认判据、摘要与分发。</summary>
+    /// <summary>九件工具的确认判据、摘要与分发。</summary>
     internal static class ToolRunner
     {
         private const int CommandTimeoutSeconds = 120;
@@ -105,6 +105,12 @@ namespace ThinCoder.Sidebar.Agent
                 return "扫描：device " + (Args.Int(args, "device") ?? 0) + "，dpi " + (Args.Int(args, "dpi") ?? 200)
                     + "，" + (Args.Str(args, "color") ?? "color") + "，" + (Args.Str(args, "format") ?? "png");
             }
+            if (name == "camera_capture")
+            {
+                var action = Args.Str(args, "action") ?? "capture";
+                if (action == "devices") return "摄像头：列摄像头";
+                return "摄像头：device " + (Args.Int(args, "device") ?? 0) + "，timeout " + (Args.Int(args, "timeout") ?? 5) + " 秒，" + (Args.Str(args, "format") ?? "png");
+            }
             return name;
         }
 
@@ -116,7 +122,7 @@ namespace ThinCoder.Sidebar.Agent
 
         public static async Task<ToolOutput> ExecuteAsync(string name, Dictionary<string, object> args, ToolContext ctx, CancellationToken ct)
         {
-            // 视觉门：图像相关工具（read_image / screen_capture / desktop_control / scanner_scan 的 scan；它在 ScannerTool 内部判）在默认（未勾「本模型支持图像输入」）时本地显式拒、不发带图请求。
+            // 视觉门：图像相关工具（read_image / screen_capture / desktop_control / scanner_scan 的 scan / camera_capture 的 capture；后两者在各自工具内部判）在默认（未勾「本模型支持图像输入」）时本地显式拒、不发带图请求。
             if (!ctx.VisionEnabled && IsVisionGated(name))
             {
                 return Error("未启用视觉：没有拿到任何画面、也没有发出带图请求（先在侧栏底部勾「本模型支持图像输入」）。" +
@@ -133,6 +139,7 @@ namespace ThinCoder.Sidebar.Agent
                 case "desktop_control": return DesktopControlTool.Run(args, ctx);
                 case "music_play": return MusicTool.Run(args, ctx, ct);
                 case "scanner_scan": return ScannerTool.Run(args, ctx, ct);
+                case "camera_capture": return CameraTool.Run(args, ctx, ct);
                 default: return Error("未知工具：" + name);
             }
         }

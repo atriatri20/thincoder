@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace ThinCoder.Sidebar.Agent
 {
-    /// <summary>v1 八件工具的 OpenAI function 定义（JSON Schema）。</summary>
+    /// <summary>v1 九件工具的 OpenAI function 定义（JSON Schema）。</summary>
     internal static class ToolCatalog
     {
         public static List<object> Definitions()
@@ -98,6 +98,16 @@ namespace ThinCoder.Sidebar.Agent
                     "device", new Dictionary<string, object> { { "type", "integer" }, { "description", "Scanner index from 'devices' (default 0)" } },
                     "dpi", new Dictionary<string, object> { { "type", "integer" }, { "description", "Scan resolution in DPI (default 200, 50–1200)" } },
                     "color", new Dictionary<string, object> { { "type", "string" }, { "description", "color | gray | bw (default color)" } },
+                    "format", new Dictionary<string, object> { { "type", "string" }, { "description", "png | jpg (default png)" } }),
+                new string[0]));
+
+            list.Add(Function(
+                "camera_capture",
+                "Capture a photo from a webcam/camera via Media Foundation. Actions: 'devices' (list cameras: index, name), 'capture' (default; grab one frame from `device` and return the image). Optional `device` (camera index from 'devices', default 0), `timeout` seconds to wait for a frame (default 5, 1–30), `format` = png | jpg (default png). 'capture' returns an image and requires vision enabled. Needs a camera — if none, the reply says so.",
+                Props(
+                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "devices | capture (default capture)" } },
+                    "device", new Dictionary<string, object> { { "type", "integer" }, { "description", "Camera index from 'devices' (default 0)" } },
+                    "timeout", new Dictionary<string, object> { { "type", "integer" }, { "description", "Seconds to wait for a frame (default 5, 1–30)" } },
                     "format", new Dictionary<string, object> { { "type", "string" }, { "description", "png | jpg (default png)" } }),
                 new string[0]));
 
