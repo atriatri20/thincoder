@@ -22,6 +22,7 @@ namespace ThinCoder.Sidebar.Agent
         public ProviderEntry Provider;
         public string Model = "";
         public double? Temperature;
+        public int MaxTurns = 200;
     }
 
     /// <summary>
@@ -84,6 +85,7 @@ namespace ThinCoder.Sidebar.Agent
 
             if (!BuildProvider(providerObj, providerName, result)) return result;
             result.Temperature = ReadTemperature(root);
+            result.MaxTurns = ReadMaxTurns(root, result);
             return result;
         }
 
@@ -199,6 +201,32 @@ namespace ThinCoder.Sidebar.Agent
                 System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out value))
                 return value;
             return null;
+        }
+
+        private static int ReadMaxTurns(Dictionary<string, object> root, SidebarSettings result)
+        {
+            // 跟核心同一把尺：config.json 的 agent.maxTurns（CLI 未设时按 200）。
+            var agent = root.ContainsKey("agent") ? root["agent"] as Dictionary<string, object> : null;
+            if (agent == null || !agent.ContainsKey("maxTurns") || agent["maxTurns"] == null) return 200;
+
+            var raw = agent["maxTurns"].ToString();
+            int v;
+            if (!int.TryParse(raw, out v) || v <= 0)
+            {
+                AddWarning(result, "agent.maxTurns=" + raw + " 不可用（非正数），按 200 执行");
+                return 200;
+            }
+            if (v > 500)
+            {
+                AddWarning(result, "agent.maxTurns=" + raw + " 超出侧栏范围（1–500），按 500 执行");
+                return 500;
+            }
+            return v;
+        }
+
+        private static void AddWarning(SidebarSettings result, string text)
+        {
+            result.Warning = string.IsNullOrEmpty(result.Warning) ? text : result.Warning + "；" + text;
         }
 
         private static string GetString(Dictionary<string, object> obj, string key)

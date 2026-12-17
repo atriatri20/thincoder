@@ -316,6 +316,14 @@ namespace ThinCoder.Sidebar
             {
                 _agent.Retry();
             }
+            else if (type == "continue_loop")
+            {
+                _agent.Continue();
+            }
+            else if (type == "turn_limit_declined")
+            {
+                _agent.DiscardTurnLimit();
+            }
             else if (type == "confirm" && payload != null)
             {
                 var id = payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null;

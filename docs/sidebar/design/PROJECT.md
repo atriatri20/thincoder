@@ -33,7 +33,7 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题/列表/粗体/行内码/围栏代码块 + 复制代码）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/最大回合数/字号）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、首启工作目录引导弹层。
+- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题/列表/粗体/行内码/围栏代码块 + 复制代码）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/字号；回合上限只读显示）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、回合到限询问卡（继续 / 不用了）、首启工作目录引导弹层。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
@@ -61,21 +61,23 @@ WPF 主线程（STA）
 - 命令回执：含 exit code 与耗时；stderr 剥掉 PowerShell CLIXML（`#< CLIXML` 起段）与首用模块进度噪音。
 - 写文件：确认卡带行级 diff（新建则标「新建」）；写入前把旧内容备份到 `~/.thincoder/sidebar-backups/<时间戳>-<文件名>`。
 - 会话：可改名（`index.json` 同步）、可按关键字搜索；会话里图像落盘 `~/.thincoder/sidebar-sessions/images/<id>.png`，messages 里存 `sidebarimg://<id>`，发请求前物化为 data URL，回放时回读缩略图（JSON 不再内嵌 base64）。
-- 设置：温度、系统提示、最大回合数、字号存 `sidebar-state.json`（温度覆盖 `modelParams.temperature`；系统提示为空用默认；`MaxTurns` 默认 12）。
+- 设置：温度、系统提示、字号存 `sidebar-state.json`（温度覆盖 `modelParams.temperature`；系统提示为空用默认）；回合上限不落本端 state——读 `config.json` 的 `agent.maxTurns`（未设则 200，夹在 1–500）。
+- 回合上限：一轮 = 一次模型调用，上限读 config 的 `agent.maxTurns`（未设 200）；到上限不报错——发 `turn_limit`（带 turns）给界面弹「继续？」卡；点「继续」走 `Continue()`，消息一条不动接着跑（上限重新计）；点「不用了」就停在那里。
 - 用量：会话 token 估算（全部消息字符/4）送界面（不读 SSE usage 字段）。
 - 日志与版本：`~/.thincoder/sidebar-logs/sidebar.log`（只记 URL/状态/工具名/错误，不记密钥/请求体）；版本号在 Assemb lyVersion 与界面底栏。
 
 ## 5. 配置读取（只读子集）
 
 - 源：用户主目录下 `.thincoder` 的 `config.json`（与 CLI / VS Code 扩展 / Desktop 同一份）。
-- 读的键：`providers[]`（`name`、`baseURL`、`apiKey`、`format`、`chatPath`、`headers`）、`defaultModel`（`provider:model`）、`modelParams.temperature`。v1 **不读** `proxy` 与 `modelContext`（没有代理实现、没有压缩面）——provider 带 `proxy:true` 时界面明示「v1 不代理」（不静默略过）。
+- 读的键：`providers[]`（`name`、`baseURL`、`apiKey`、`format`、`chatPath`、`headers`）、`defaultModel`（`provider:model`）、`modelParams.temperature`、`agent.maxTurns`。v1 **不读** `proxy` 与 `modelContext`（没有代理实现、没有压缩面）——provider 带 `proxy:true` 时界面明示「v1 不代理」（不静默略过）。
 - 归一：去掉 baseURL 尾斜杠；`${env:VAR}` 解析（apiKey 与 headers 同法）；`~` 展开；`model` 与 `context` 键已退役不读。
 - `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
 - `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
 - 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
-- 不写 `config.json`：侧栏自己的少量状态写 `.thincoder` 下的 `sidebar-state.json`：`workdir`、`workdirChosen`、`currentModel`、`width`、`collapsed`、`visionModels[]`、`temperature`、`systemPrompt`、`maxTurns`、`fontSize`；「本会话允许…」是会话态、不落盘（会话结束失效）。
+- 不写 `config.json`：侧栏自己的少量状态写 `.thincoder` 下的 `sidebar-state.json`：`workdir`、`workdirChosen`、`currentModel`、`width`、`collapsed`、`visionModels[]`、`temperature`、`systemPrompt`、`fontSize`；「本会话允许…」是会话态、不落盘（会话结束失效）。
+- 复用优先（`METHODOLOGY.md` F4-5）：`config.json` 已有同语义的键就直接读（`defaultModel`、`modelParams.temperature`、`agent.maxTurns`），不在 `sidebar-state.json` 另造平行项；本端 state 只放 config 没有的东西（窗口宽度/收起、`visionModels[]`、`currentModel`、`temperature` 覆盖、`systemPrompt`、`fontSize`）。
 - 会话与附属文件：会话 `~/.thincoder/sidebar-sessions/<id>.json` + `index.json`；图像 `~/.thincoder/sidebar-sessions/images/<id>.png`；写文件备份 `~/.thincoder/sidebar-backups/`；日志 `~/.thincoder/sidebar-logs/sidebar.log`。
-- 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
+- 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。另：侧栏对 `agent.maxTurns` 夹 1–500（核无上界）——超 500 按 500 执行并在顶部 warning 说明。
 
 ## 6. 发行
 

@@ -17,7 +17,6 @@ namespace ThinCoder.Sidebar.Agent
         public List<string> VisionModels = new List<string>();  // "provider:model"
         public string Temperature = "";            // 空 = 用 config 的 modelParams
         public string SystemPrompt = "";           // 空 = 默认系统提示
-        public int MaxTurns = 12;
         public string FontSize = "中";
     }
 
@@ -77,11 +76,6 @@ namespace ThinCoder.Sidebar.Agent
                 }
                 if (obj.ContainsKey("temperature") && obj["temperature"] != null) state.Temperature = obj["temperature"].ToString();
                 if (obj.ContainsKey("systemPrompt") && obj["systemPrompt"] != null) state.SystemPrompt = obj["systemPrompt"].ToString();
-                if (obj.ContainsKey("maxTurns") && obj["maxTurns"] != null)
-                {
-                    int t;
-                    if (int.TryParse(obj["maxTurns"].ToString(), out t)) state.MaxTurns = Math.Max(1, Math.Min(40, t));
-                }
                 if (obj.ContainsKey("fontSize") && obj["fontSize"] != null) state.FontSize = obj["fontSize"].ToString();
             }
             catch
@@ -106,7 +100,6 @@ namespace ThinCoder.Sidebar.Agent
                     { "visionModels", state.VisionModels.ToArray() },
                     { "temperature", state.Temperature ?? "" },
                     { "systemPrompt", state.SystemPrompt ?? "" },
-                    { "maxTurns", state.MaxTurns },
                     { "fontSize", state.FontSize ?? "中" }
                 };
                 File.WriteAllText(StatePath, Json.Stringify(obj), new UTF8Encoding(false));

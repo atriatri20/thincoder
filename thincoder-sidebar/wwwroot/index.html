@@ -148,8 +148,8 @@
       <input id="setTemp" placeholder="如 0.7" />
       <label>系统提示（留空 = 默认）</label>
       <textarea id="setPrompt"></textarea>
-      <label>最大回合数</label>
-      <input id="setTurns" type="number" min="1" max="40" />
+      <label>回合上限</label>
+      <div id="setTurnsInfo" style="color:#9aa3b2"></div>
       <label>字号</label>
       <select id="setFont"><option>小</option><option>中</option><option>大</option></select>
       <div class="btns">
@@ -406,7 +406,7 @@
       if (p.settings) {
         $('setTemp').value = p.settings.temperature || '';
         $('setPrompt').value = p.settings.systemPrompt || '';
-        $('setTurns').value = p.settings.maxTurns || 12;
+        $('setTurnsInfo').textContent = '读 config.json 的 agent.maxTurns（未设则 200）：' + (p.settings.maxTurns || 200);
         $('setFont').value = p.settings.fontSize || '中';
         document.body.dataset.font = (p.settings.fontSize || '中');
       }
@@ -477,6 +477,30 @@
       if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
       current = null;
       setBusy(false);
+      return;
+    }
+
+    if (t === 'turn_limit') {
+      if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) { setBusy(false); return; }
+      flushRender();
+      setBusy(false);
+      current = null;
+      var tcard = document.createElement('div');
+      tcard.className = 'msg confirm turnlimit';
+      tcard.textContent = '已经连续跑了 ' + (p.turns || '') + ' 轮（回合上限），任务还没完 — 继续吗？';
+      if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
+      var tbtns = document.createElement('div');
+      tbtns.className = 'btns';
+      var tyes = document.createElement('button');
+      tyes.textContent = '继续'; tyes.className = 'primary';
+      var tno = document.createElement('button');
+      tno.textContent = '不用了';
+      tyes.onclick = function () { disable(tbtns); post('continue_loop', {}); setBusy(true); };
+      tno.onclick = function () { disable(tbtns); post('turn_limit_declined', {}); };
+      tbtns.appendChild(tyes); tbtns.appendChild(tno);
+      tcard.appendChild(tbtns);
+      messagesEl.appendChild(tcard);
+      scrollDown();
       return;
     }
 
@@ -566,6 +590,7 @@
   function submit() {
     var text = inputEl.value.trim();
     if (busy || (!text && attachments.length === 0)) return;
+    Array.prototype.forEach.call(messagesEl.querySelectorAll('.turnlimit .btns'), disable);
     var shown = text + (attachments.length ? '  ' + attachments.map(function (a) { return '[' + a.name + ']'; }).join(' ') : '');
     addMessage('user', shown);
     post('send', { text: text, attach: attachments });
@@ -632,7 +657,6 @@
     post('settings_set', {
       temperature: $('setTemp').value.trim(),
       systemPrompt: $('setPrompt').value,
-      maxTurns: $('setTurns').value,
       fontSize: $('setFont').value
     });
     document.body.dataset.font = $('setFont').value;

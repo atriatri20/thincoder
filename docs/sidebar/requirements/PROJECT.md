@@ -182,7 +182,7 @@ Ctrl+N 新会话、Esc 停止。
 
 ### S-29 设置面板
 
-有一个设置面板：温度、系统提示、最大回合数可改，存 `sidebar-state.json`。
+有一个设置面板：温度、系统提示、字号可改，存 `sidebar-state.json`；回合上限从 config 的 `agent.maxTurns` 读（只读显示）。
 
 通过条件：三项可改并生效（下一句请求带上）；重启保留。
 
@@ -204,6 +204,12 @@ Ctrl+N 新会话、Esc 停止。
 
 通过条件：首次启动（或关于）里有这句。
 
+### S-33 回合上限与到限询问
+
+单次连续执行的回合上限跟 `config.json` 的 `agent.maxTurns`（未设则 200）；跑到上限不是报错，而是问我要不要继续。
+
+通过条件：有效回合上限读自 `agent.maxTurns`（未配置时按 200）；连跑达到上限时界面弹「继续？ / 不用了」的询问卡，点「继续」接着跑（不重发问题）；不再显示「超过最大回合数」的错误条。
+
 ## 3. 首版约定
 
 - 工作目录：第一次打开侧栏时选一个工作目录，之后记住。
@@ -218,7 +224,8 @@ Ctrl+N 新会话、Esc 停止。
 - 视觉勾按「`provider:model`」记（不是全局一个 bool）。
 - 附件：用户可贴图或文本文件；图像附件走视觉门。
 - 本会话允许：写文件 / 命令各一个会话级勾（默认关，会话结束失效）。
-- 设置：温度、系统提示、最大回合数存 `sidebar-state.json`。
+- 设置：温度、系统提示、字号存 `sidebar-state.json`。
+- 回合上限：跟 `config.json` 的 `agent.maxTurns`（未设则 200）；到限弹「继续？」询问卡，不报错。
 - 日志：`~/.thincoder/sidebar-logs/`（不含密钥）。
 
 ## 4. 共享契约适用性
@@ -227,7 +234,7 @@ Ctrl+N 新会话、Esc 停止。
 
 | 契约 | 适用 | 说明 |
 |---|---|---|
-| C1 配置共享 | 适用（只读） | 读用户配置的子集：`providers[]`、`defaultModel`、`modelParams`；`modelContext` ∥ `proxy` v1 不读（无压缩面 ∥ 不代理）；敏感值支持 `${env:VAR}` 引用，路径支持 `~` 展开 |
+| C1 配置共享 | 适用（只读） | 读用户配置的子集：`providers[]`、`defaultModel`、`modelParams`、`agent.maxTurns`；`modelContext` ∥ `proxy` v1 不读（无压缩面 ∥ 不代理）；敏感值支持 `${env:VAR}` 引用，路径支持 `~` 展开 |
 | C4 自定义协议 | 部分适用 | v1 只支持 `openai` 形 SSE 渠道；`anthropic` / `google` / `responses` 形明确报不支持 |
 | C2 会话共享 | 不适用（v1） | 侧栏只存自己的会话文件，不共享 core 的会话 |
 | C3 Provider 预设、C6–C8 渠道与 key | 不适用（v1） | 端侧不自建预设表，也不改渠道与密钥（配置只读） |

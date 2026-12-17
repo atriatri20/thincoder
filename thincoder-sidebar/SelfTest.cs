@@ -21,6 +21,7 @@ namespace ThinCoder.Sidebar
             TestConfigUnsupportedFormat();
             TestConfigMissingDefaultModel();
             TestModelOverride();
+            TestMaxTurnsFromConfig();
             TestCatalogCount();
             TestArgs();
             TestWidthClamp();
@@ -100,6 +101,25 @@ namespace ThinCoder.Sidebar
             Check("config.override", s.Error == null && s.Model == "m-other" && s.Provider.Name == "p2");
             var bad = ConfigReader.Load(path, "nope:m");
             Check("config.override.missing-provider", bad.Error != null && bad.Error.IndexOf("nope", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void TestMaxTurnsFromConfig()
+        {
+            var none = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\",\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\"}]}"));
+            Check("config.maxTurns.default", none.Error == null && none.MaxTurns == 200);
+
+            var forty = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\",\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\"}],\"agent\":{\"maxTurns\":40}}"));
+            Check("config.maxTurns.read", forty.Error == null && forty.MaxTurns == 40);
+
+            var huge = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\",\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\"}],\"agent\":{\"maxTurns\":9999}}"));
+            Check("config.maxTurns.clamp", huge.Error == null && huge.MaxTurns == 500 && !string.IsNullOrEmpty(huge.Warning));
+
+            var bad = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\",\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\"}],\"agent\":{\"maxTurns\":\"abc\"}}"));
+            Check("config.maxTurns.bad", bad.Error == null && bad.MaxTurns == 200 && !string.IsNullOrEmpty(bad.Warning));
         }
 
         private static void TestCatalogCount()

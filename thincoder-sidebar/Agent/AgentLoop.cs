@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,7 +10,7 @@ namespace ThinCoder.Sidebar.Agent
     /// <summary>
     /// 侧栏的 agent：会话（落盘）+ 模型选择（渠道 → 模型）+ 单会话回答循环。
     /// </summary>
-    internal sealed class AgentLoop
+    internal sealed partial class AgentLoop
     {
         private const string DefaultTitle = "新会话";
 
@@ -24,11 +23,12 @@ namespace ThinCoder.Sidebar.Agent
         private SessionRecord _session;
         private CancellationTokenSource _cts;
         private volatile bool _busy;
+        private volatile bool _turnLimitPending;
         private volatile bool _desktopSessionAllowed;
         private volatile bool _writeSessionAllowed;
         private volatile bool _commandSessionAllowed;
         private bool _workDirChosen;
-        private int _maxTurns = 12;
+        private int _maxTurns = 200;
         private string _systemPrompt = "";
 
         public AgentLoop(Bridge bridge)
@@ -78,6 +78,7 @@ namespace ThinCoder.Sidebar.Agent
             _desktopSessionAllowed = false;
             _writeSessionAllowed = false;
             _commandSessionAllowed = false;
+            _turnLimitPending = false;
         }
 
         public void NewSession()
@@ -151,105 +152,6 @@ namespace ThinCoder.Sidebar.Agent
             {
                 { "message", "会话未能落盘（重启会丢）：" + SessionStore.Dir }
             });
-        }
-
-        private void SendSessions()
-        {
-            var items = new List<object>();
-            foreach (var s in SessionStore.List())
-            {
-                items.Add(new Dictionary<string, object>
-                {
-                    { "id", s.Id },
-                    { "title", string.IsNullOrEmpty(s.Title) ? DefaultTitle : s.Title },
-                    { "updatedAt", s.UpdatedAt }
-                });
-            }
-            _bridge.Send("sessions", new Dictionary<string, object>
-            {
-                { "items", items },
-                { "currentId", _session != null ? _session.Id : "" }
-            });
-        }
-
-        private void SendHistory()
-        {
-            var items = new List<object>();
-            if (_session != null)
-            {
-                foreach (var m in _session.Messages)
-                {
-                    var role = m.ContainsKey("role") && m["role"] != null ? m["role"].ToString() : "";
-                    if (role == "system") continue;
-                    var text = m.ContainsKey("content") ? ContentText(m["content"]) : "";
-                    if (role == "assistant" && m.ContainsKey("tool_calls") && string.IsNullOrEmpty(text)) text = "（调用工具）";
-                    var displayRole = role == "assistant" ? "assistant" : (role == "user" ? "user" : "tool");
-                    var item = new Dictionary<string, object> { { "role", displayRole }, { "text", text } };
-                    var imgRef = FirstImageRef(m);
-                    if (imgRef != null)
-                    {
-                        var data = ImageStore.LoadDataUrl(imgRef);
-                        if (data != null) item["image"] = data;
-                    }
-                    items.Add(item);
-                }
-            }
-            _bridge.Send("history", new Dictionary<string, object>
-            {
-                { "items", items },
-                { "usage", UsageEstimate() }
-            });
-        }
-
-        private static string FirstImageRef(Dictionary<string, object> m)
-        {
-            if (!m.ContainsKey("content")) return null;
-            var parts = m["content"] as System.Collections.IList;
-            if (parts == null) return null;
-            foreach (var p in parts)
-            {
-                var d = p as Dictionary<string, object>;
-                if (d == null || !d.ContainsKey("image_url")) continue;
-                var iu = d["image_url"] as Dictionary<string, object>;
-                if (iu == null || !iu.ContainsKey("url") || iu["url"] == null) continue;
-                var url = iu["url"].ToString();
-                if (url.StartsWith(ImageStore.Scheme, StringComparison.Ordinal)) return url.Substring(ImageStore.Scheme.Length);
-            }
-            return null;
-        }
-
-        private static string ContentText(object content)
-        {
-            if (content == null) return "";
-            var text = content as string;
-            if (text != null) return text;
-            var parts = content as System.Collections.IList;
-            if (parts == null) return content.ToString();
-            var sb = new StringBuilder();
-            foreach (var part in parts)
-            {
-                var d = part as Dictionary<string, object>;
-                if (d == null) continue;
-                if (d.ContainsKey("text") && d["text"] != null) sb.Append(d["text"]);
-                else if (d.ContainsKey("type") && d["type"] != null && d["type"].ToString() == "image_url") sb.Append("[图片]");
-            }
-            return sb.ToString();
-        }
-
-        private long UsageEstimate()
-        {
-            if (_session == null) return 0;
-            long chars = 0;
-            foreach (var m in _session.Messages)
-            {
-                if (m.ContainsKey("content")) chars += ContentText(m["content"]).Length;
-                if (m.ContainsKey("tool_calls") && m["tool_calls"] != null)
-                {
-                    try { chars += Json.Stringify(m["tool_calls"]).Length; }
-                    catch { }
-                }
-            }
-            return chars / 4;
         }
 
         // ── 模型选择 / 设置 ──────────────────────────────────────────
@@ -337,18 +239,13 @@ namespace ThinCoder.Sidebar.Agent
             SendConfig();
         }
 
-        /// <summary>设置面板：温度（空=跟 config）、系统提示（空=默认）、最大回合、字号。</summary>
+        /// <summary>设置面板：温度（空=跟 config）、系统提示（空=默认）、字号；回合上限只读显示（来自 config 的 agent.maxTurns）。</summary>
         public void SetSettings(Dictionary<string, object> payload)
         {
             if (payload == null) return;
             var state = StateStore.Load();
             if (payload.ContainsKey("temperature")) state.Temperature = (payload["temperature"] ?? "").ToString();
             if (payload.ContainsKey("systemPrompt")) state.SystemPrompt = (payload["systemPrompt"] ?? "").ToString();
-            if (payload.ContainsKey("maxTurns"))
-            {
-                int t;
-                if (int.TryParse((payload["maxTurns"] ?? "").ToString(), out t)) state.MaxTurns = Math.Max(1, Math.Min(40, t));
-            }
             if (payload.ContainsKey("fontSize")) state.FontSize = (payload["fontSize"] ?? "中").ToString();
             if (!StateStore.Save(state))
             {
@@ -408,7 +305,7 @@ namespace ThinCoder.Sidebar.Agent
                     {
                         { "temperature", state.Temperature ?? "" },
                         { "systemPrompt", state.SystemPrompt ?? "" },
-                        { "maxTurns", state.MaxTurns },
+                        { "maxTurns", settings.MaxTurns },
                         { "fontSize", string.IsNullOrEmpty(state.FontSize) ? "中" : state.FontSize }
                     }
                 }
@@ -429,6 +326,8 @@ namespace ThinCoder.Sidebar.Agent
                 _bridge.Send("error", new Dictionary<string, object> { { "message", "上一条还在跑，先等它完或点停止" } });
                 return;
             }
+
+            _turnLimitPending = false;
 
             var state = StateStore.Load();
             _ctx.WorkDir = state.WorkDir;
@@ -479,12 +378,13 @@ namespace ThinCoder.Sidebar.Agent
             {
                 settings.Temperature = t;
             }
-            _maxTurns = Math.Max(1, Math.Min(40, state.MaxTurns));
+            _maxTurns = Math.Max(1, Math.Min(500, settings.MaxTurns));
             _systemPrompt = state.SystemPrompt ?? "";
         }
 
         public void Stop()
         {
+            _turnLimitPending = false;
             if (_cts != null) _cts.Cancel();
         }
 
@@ -535,6 +435,54 @@ namespace ThinCoder.Sidebar.Agent
             var ct = _cts.Token;
             var session = _session;
             Task.Run(() => LoopWithHandling(session, settings, ct));
+        }
+
+        /// <summary>回合到顶后用户点「继续」：消息一条不动，接着跑下一段（上限重新计）。</summary>
+        public void Continue()
+        {
+            if (_busy)
+            {
+                _bridge.Send("error", new Dictionary<string, object> { { "message", "上一条还在跑，先等它完或点停止" } });
+                return;
+            }
+            if (!_turnLimitPending)
+            {
+                _bridge.Send("error", new Dictionary<string, object> { { "message", "没有待继续的回合（可能已换会话或已重发）" } });
+                return;
+            }
+            if (_session == null)
+            {
+                _bridge.Send("error", new Dictionary<string, object> { { "message", "没有会话可继续" } });
+                return;
+            }
+
+            var state = StateStore.Load();
+            _ctx.WorkDir = state.WorkDir;
+            _workDirChosen = state.WorkDirChosen;
+            var settings = ConfigReader.Load(ConfigReader.ConfigPath, string.IsNullOrEmpty(state.CurrentModel) ? null : state.CurrentModel);
+            if (!string.IsNullOrEmpty(settings.Error))
+            {
+                _bridge.Send("error", new Dictionary<string, object> { { "message", settings.Error } });
+                return;
+            }
+            // 全部校验通过、真要起跑前才消耗掉待续标志（否则配置暂时不可用时会丢报错后的重试机会）。
+            _turnLimitPending = false;
+            _ctx.VisionEnabled = IsVisionModel(state, settings.Provider.Name + ":" + settings.Model);
+            ApplySettings(state, settings);
+            EnsureSystemMessage(_session);
+            _session.Model = settings.Provider.Name + ":" + settings.Model;
+
+            _cts = new CancellationTokenSource();
+            _busy = true;
+            var ct = _cts.Token;
+            var session = _session;
+            Task.Run(() => LoopWithHandling(session, settings, ct));
+        }
+
+        /// <summary>到限询问卡点「不用了」：只清掉待续标志，不跑。</summary>
+        public void DiscardTurnLimit()
+        {
+            _turnLimitPending = false;
         }
 
         public void ResolveConfirm(string id, bool allow, bool allowDesktopSession, bool allowWriteSession, bool allowCommandSession)
@@ -647,7 +595,15 @@ namespace ThinCoder.Sidebar.Agent
                 SendSessions();
             }
 
-            _bridge.Send("error", new Dictionary<string, object> { { "message", "超过最大回合数：" + _maxTurns }, { "sessionId", session.Id } });
+            // 到上限不是错：问用户要不要接着跑（「继续」走 Continue()，消息一条不动）。
+            SaveSession(session);
+            _turnLimitPending = true;
+            _bridge.Send("turn_limit", new Dictionary<string, object>
+            {
+                { "turns", _maxTurns },
+                { "usage", UsageEstimate() },
+                { "sessionId", session.Id }
+            });
         }
 
         private static Dictionary<string, object> BuildUserMessage(string text, List<Dictionary<string, object>> attachments)
@@ -828,41 +784,5 @@ namespace ThinCoder.Sidebar.Agent
             };
         }
 
-        private void EnsureSystemMessage(SessionRecord session)
-        {
-            var fresh = SystemMessage();
-            if (session.Messages.Count > 0
-                && session.Messages[0].ContainsKey("role")
-                && session.Messages[0]["role"] != null
-                && session.Messages[0]["role"].ToString() == "system")
-            {
-                // 提示词会改版：老会话里存的是旧版系统提示，每次跑前刷成当前版本。
-                session.Messages[0] = fresh;
-            }
-            else
-            {
-                session.Messages.Insert(0, fresh);
-            }
-        }
-
-        private Dictionary<string, object> SystemMessage()
-        {
-            var content = _systemPrompt;
-            if (string.IsNullOrEmpty(content))
-            {
-                content =
-                    "你是 ThinCoder Sidebar 的助手：在 Windows 右侧常驻栏里帮用户完成本机上的活。" +
-                    "可用工具读写文件、执行 PowerShell 命令、读图、截屏、操作桌面。" +
-                    "写文件、执行命令、操作桌面之前需要用户确认；图像类工具需要用户已启用视觉。" +
-                    "工具返回错误或没有返回图像时，照实告诉用户并停下，绝不猜测或编造工具没给你的内容" +
-                    "（例如没拿到画面就不要描述屏幕上有什么）。" +
-                    "回答用用户的语言。";
-            }
-            return new Dictionary<string, object>
-            {
-                { "role", "system" },
-                { "content", content }
-            };
-        }
     }
 }
