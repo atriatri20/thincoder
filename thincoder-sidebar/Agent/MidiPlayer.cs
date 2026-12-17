@@ -31,6 +31,9 @@ namespace ThinCoder.Sidebar.Agent
         private readonly object _sync = new object();
         private Playback _current;
 
+        /// <summary>#314：句柄「借出 / 关闭」互斥用的锁（MusicTool 借播放句柄做 send/sysex/volume 时持有它）。</summary>
+        public object SyncRoot { get { return _sync; } }
+
         public bool IsPlaying
         {
             get { var pb = _current; return pb != null && pb.Thread != null && pb.Thread.IsAlive; }
@@ -118,7 +121,7 @@ namespace ThinCoder.Sidebar.Agent
             finally
             {
                 WinMmMidi.EndFineTimer();
-                try { midi.Close(); } catch { }
+                lock (_sync) { try { midi.Close(); } catch { } }   // 与 OpenMidi 借句柄互斥（#314）
             }
         }
 

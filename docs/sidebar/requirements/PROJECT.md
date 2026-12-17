@@ -232,7 +232,7 @@ Ctrl+N 新会话、Esc 停止。
 
 我想让侧栏把 WinMM 给的 MIDI 能力都用上：列出机器上的 MIDI 输出/输入设备并选一个，发任意 MIDI 消息（音符、CC、音色、弯音、触后、System Exclusive），读/调设备音量，看播放到哪了，复位跑飞的音符，或者开 MIDI 输入听一会儿收到的消息。
 
-通过条件：`music_play` 的 `devices` 列出输出设备（名字、类型、音色数、音符数、通道掩码、是否支持音量）与输入设备；`device` 能选设备；`send` 发 1–3 字节任意短消息；`sysex` 发长消息（midiOutLongMsg）；`volume` 读/写设备音量（midiOutGetVolume/SetVolume）；`position` 报当前播放位置（midiOutGetPosition）；`reset` 走 midiOutReset；`listen` 开 MIDI 输入收 N 秒消息；失败时回执带 WinMM 的错误文本。
+通过条件：`music_play` 的 `devices` 列出输出设备（名字、类型、音色数、音符数、通道掩码、是否支持音量）与输入设备；`device` 能选设备；`send` 发 1–3 字节任意短消息；`sysex` 发长消息（midiOutLongMsg）；`volume` 读/写设备音量（midiOutGetVolume/SetVolume；设备不支持时回执提示改用 `send` 的 CC7/CC11）；`position` 报当前播放进度（播放线程 Stopwatch 的 elapsed/total 秒）；播放中 `send`/`sysex`/`volume` 复用正在用的输出句柄（不另开端口，不会撞 WinMM 4）；`play` 先停旧曲再开端口；`reset` 走 midiOutReset；`listen` 开 MIDI 输入收 N 秒消息；`%%MIDI velocity N` 可调力度；失败时回执带 WinMM 的错误文本。
 
 范围：WinMM 的 MIDI 能力面（输出/输入设备、短/长消息、音量、位置、复位、定时精度）。未接入（不在本需求内）：`midiStream*` 流排程、`midiConnect`/`midiDisconnect`、`midiOutMessage`/`midiInMessage`、`midiOutCachePatches`/`midiOutCacheDrumPatches`、`midiOutGetID`/`midiInGetID`、`CALLBACK_*` 通知、`timeSetEvent`、WinMM 的非 MIDI 部分（waveOut/waveIn/mixer/MCI/joystick）。
 

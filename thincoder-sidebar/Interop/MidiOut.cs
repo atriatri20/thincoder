@@ -1,6 +1,5 @@
 // 设计 = docs/sidebar/design/PROJECT.md §4
 using System;
-using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace ThinCoder.Sidebar.Interop
@@ -8,7 +7,8 @@ namespace ThinCoder.Sidebar.Interop
     /// <summary>
     /// MIDI 输出后端抽象（#309/#313）：WinMM 老栈与 Windows MIDI Services 新栈共用这一层。
     /// 播放事件（NoteOn / NoteOff / ProgramChange / AllNotesOff）与 WinMM 能力（任意短消息、长消息(SysEx)、
-    /// 音量、位置、复位）解耦——返回 uint 的方法返回 WinMM 的 MMRESULT（0 = MMSYSERR_NOERROR）。
+    /// 音量、复位）解耦——返回 uint 的方法返回 WinMM 的 MMRESULT（0 = MMSYSERR_NOERROR）。
+    /// 位置不在接口上：WinMM 没有 MIDI 输出位置 API（midiOutGetPosition 不存在），进度由 `MidiPlayer.GetPlaybackInfo` 的 Stopwatch 提供（#314）。
     /// </summary>
     internal interface IMidiOut : IDisposable
     {
@@ -22,7 +22,6 @@ namespace ThinCoder.Sidebar.Interop
         void SendLong(byte[] data, CancellationToken ct);   // SysEx / 长消息（midiOutLongMsg；#313）
         uint GetVolume(out uint volume);    // midiOutGetVolume（#313）
         uint SetVolume(uint volume);        // midiOutSetVolume（#313）
-        uint GetPosition(out uint wType, out uint v1, out uint v2);   // midiOutGetPosition（#313）
         uint Reset();                       // midiOutReset（#313）
         void Close();
     }
@@ -93,17 +92,6 @@ namespace ThinCoder.Sidebar.Interop
         {
             if (_hmo == IntPtr.Zero) throw new InvalidOperationException("MIDI 输出未打开");
             return NativeMethods.midiOutSetVolume(_hmo, volume);
-        }
-
-        public uint GetPosition(out uint wType, out uint v1, out uint v2)
-        {
-            if (_hmo == IntPtr.Zero) throw new InvalidOperationException("MIDI 输出未打开");
-            var mmt = new NativeMethods.MMTIME { wType = NativeMethods.TIME_TICKS };
-            var rc = NativeMethods.midiOutGetPosition(_hmo, ref mmt, (uint)Marshal.SizeOf(typeof(NativeMethods.MMTIME)));
-            wType = mmt.wType;
-            v1 = mmt.v1;
-            v2 = mmt.v2;
-            return rc;
         }
 
         public uint Reset()

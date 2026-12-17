@@ -71,6 +71,7 @@ namespace ThinCoder.Sidebar.Agent
             public double Now;              // 该声部当前时间（ms）
             public TempoState Tempo;        // 全局速度（各声部共享；Q 是全局的）
             public int Channel;             // 该声部 MIDI 通道 0..15（V: channel= / %%MIDI channel；#312）
+            public int Velocity = 80;       // 音符力度（%%MIDI velocity；#314）
             public List<MusicNote> Notes = new List<MusicNote>();
         }
 
@@ -86,6 +87,7 @@ namespace ThinCoder.Sidebar.Agent
             string key = "C";
             int program = 0;
             int defaultChannel = 0;   // 0-based；`%%MIDI channel N`（1–16）改它
+            int velocity = 80;        // `%%MIDI velocity N`（1–127）改它；#314
             var voiceChannel = new Dictionary<string, int>(StringComparer.Ordinal);   // 声部 id → 0-based 通道（V: channel=）
             var voiceProgram = new Dictionary<string, int>(StringComparer.Ordinal);   // 声部 id → program（V: program=）
             var warnings = new List<string>();
@@ -102,19 +104,7 @@ namespace ThinCoder.Sidebar.Agent
                 {
                     if (line.StartsWith("%%MIDI", StringComparison.OrdinalIgnoreCase))
                     {
-                        var idx = line.IndexOf("program", StringComparison.OrdinalIgnoreCase);
-                        if (idx >= 0)
-                        {
-                            var num = ReadFirstInt(line.Substring(idx + 7));
-                            if (num >= 0 && num <= 127) program = num;
-                        }
-                        var cidx = line.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
-                        if (cidx >= 0)
-                        {
-                            var cn = ReadFirstInt(line.Substring(cidx + 7));
-                            if (cn >= 1 && cn <= 16) defaultChannel = cn - 1;
-                            else warnings.Add(line);
-                        }
+                        ApplyMidiDirective(line, warnings, ref program, ref defaultChannel, ref velocity);
                         continue;
                     }
                     if (line.Length >= 2 && char.IsLetter(line[0]) && line[1] == ':')
@@ -174,7 +164,7 @@ namespace ThinCoder.Sidebar.Agent
 
             if (headerVoice != null) music.Insert(0, "\n[V:" + headerVoice + "]\n");
             var tempo = new TempoState { MsPerWhole = msPerWhole };
-            var states = ParseMusic(music.ToString(), keysig, unit, tempo, warnings, voiceChannel, voiceProgram, defaultChannel);
+            var states = ParseMusic(music.ToString(), keysig, unit, tempo, warnings, voiceChannel, voiceProgram, defaultChannel, velocity);
 
             var programs = new List<ProgramChange>();
             foreach (var kv in voiceProgram)
@@ -206,10 +196,10 @@ namespace ThinCoder.Sidebar.Agent
 
         /// <summary>扫乐谱文本：按 `[V:id]` 切声部（每声部独立时间线从 0 起 + 独立调号/升降号状态），返回各声部状态。</summary>
         private static Dictionary<string, VoiceState> ParseMusic(string s, int[] keysig, double unit, TempoState tempo, List<string> warnings,
-            Dictionary<string, int> voiceChannel, Dictionary<string, int> voiceProgram, int defaultChannel)
+            Dictionary<string, int> voiceChannel, Dictionary<string, int> voiceProgram, int defaultChannel, int defaultVelocity)
         {
             var states = new Dictionary<string, VoiceState>(StringComparer.Ordinal);
-            var state = StateFor(states, "", keysig, tempo, defaultChannel);
+            var state = StateFor(states, "", keysig, tempo, defaultChannel, defaultVelocity);
             int p = 0;
             while (p < s.Length)
             {
@@ -221,13 +211,10 @@ namespace ThinCoder.Sidebar.Agent
                     var comment = s.Substring(p, end - p).Trim();
                     if (comment.StartsWith("%%MIDI", StringComparison.OrdinalIgnoreCase))
                     {
-                        var ci = comment.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
-                        if (ci >= 0)
-                        {
-                            var cn = ReadFirstInt(comment.Substring(ci + 7));
-                            if (cn >= 1 && cn <= 16) state.Channel = cn - 1;   // %%MIDI channel N：当前声部换通道
-                            else warnings.Add(comment);
-                        }
+                        int p0 = -1, c0 = state.Channel, v0 = state.Velocity;
+                        ApplyMidiDirective(comment, warnings, ref p0, ref c0, ref v0);
+                        state.Channel = c0;      // %%MIDI channel N：当前声部换通道
+                        state.Velocity = v0;     // %%MIDI velocity N：当前声部换力度
                     }
                     p = e < 0 ? s.Length : e + 1;
                     continue;
@@ -265,12 +252,12 @@ namespace ThinCoder.Sidebar.Agent
                         int vch;
                         if (voiceChannel.TryGetValue(vid, out vch))
                         {
-                            state = StateFor(states, vid, keysig, tempo, vch);
+                            state = StateFor(states, vid, keysig, tempo, vch, defaultVelocity);
                             state.Channel = vch;   // V: 行带 channel=：重入声部也生效
                         }
                         else
                         {
-                            state = StateFor(states, vid, keysig, tempo, defaultChannel);
+                            state = StateFor(states, vid, keysig, tempo, defaultChannel, defaultVelocity);
                         }
                         p = after;
                         continue;
@@ -308,7 +295,7 @@ namespace ThinCoder.Sidebar.Agent
                     foreach (var m in pitches)
                     {
                         if (m < 0 || m > 127) continue;
-                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durChord, Note = m, Velocity = 80, Channel = state.Channel });
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durChord, Note = m, Velocity = state.Velocity, Channel = state.Channel });
                     }
                     state.Now += durChord;
                     continue;
@@ -333,7 +320,7 @@ namespace ThinCoder.Sidebar.Agent
                     p = ReadLength(s, p, out mult);
                     var durMs = mult * unit * state.Tempo.MsPerWhole;
                     if (midi >= 0 && midi <= 127)
-                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durMs, Note = midi, Velocity = 80, Channel = state.Channel });
+                        state.Notes.Add(new MusicNote { StartMs = state.Now, DurMs = durMs, Note = midi, Velocity = state.Velocity, Channel = state.Channel });
                     state.Now += durMs;
                     continue;
                 }
@@ -369,12 +356,35 @@ namespace ThinCoder.Sidebar.Agent
             warnings.Add(field);
         }
 
-        private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo, int channel)
+        /// <summary>解析一行 `%%MIDI ...` 指令（#314 抽出共用）：program（0–127）/ channel（1–16→0-based）/ velocity（1–127）；越界记进 warnings。</summary>
+        private static void ApplyMidiDirective(string line, List<string> warnings, ref int program, ref int channel0, ref int velocity)
+        {
+            var idx = line.IndexOf("program", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                var num = ReadFirstInt(line.Substring(idx + 7));
+                if (num >= 0 && num <= 127) program = num; else warnings.Add(line);
+            }
+            var cidx = line.IndexOf("channel", StringComparison.OrdinalIgnoreCase);
+            if (cidx >= 0)
+            {
+                var cn = ReadFirstInt(line.Substring(cidx + 7));
+                if (cn >= 1 && cn <= 16) channel0 = cn - 1; else warnings.Add(line);
+            }
+            var vidx = line.IndexOf("velocity", StringComparison.OrdinalIgnoreCase);
+            if (vidx >= 0)
+            {
+                var vn = ReadFirstInt(line.Substring(vidx + 8));
+                if (vn >= 1 && vn <= 127) velocity = vn; else warnings.Add(line);   // 0 会变 NoteOff，不收
+            }
+        }
+
+        private static VoiceState StateFor(Dictionary<string, VoiceState> states, string id, int[] keysig, TempoState tempo, int channel, int velocity)
         {
             VoiceState st;
             if (!states.TryGetValue(id, out st))
             {
-                st = new VoiceState { Keysig = (int[])keysig.Clone(), Acc = (int[])keysig.Clone(), Tempo = tempo, Channel = channel };
+                st = new VoiceState { Keysig = (int[])keysig.Clone(), Acc = (int[])keysig.Clone(), Tempo = tempo, Channel = channel, Velocity = velocity };
                 states[id] = st;
             }
             return st;

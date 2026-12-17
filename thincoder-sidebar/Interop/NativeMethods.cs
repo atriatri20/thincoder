@@ -275,10 +275,7 @@ namespace ThinCoder.Sidebar.Interop
         [DllImport("winmm.dll")]
         public static extern uint midiOutClose(IntPtr hmo);
 
-        // ── #313 WinMM MIDI 全能力：设备枚举/能力、SysEx、音量、位置、错误文本、MIDI 输入、定时精度 ──
-        public const uint TIME_MS = 0x0001;
-        public const uint TIME_BYTES = 0x0004;
-        public const uint TIME_TICKS = 0x0020;
+        // ── #313 WinMM MIDI 全能力：设备枚举/能力、SysEx、音量、错误文本、MIDI 输入、定时精度（#314 删了不存在的 midiOutGetPosition）──
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
         public struct MIDIOUTCAPS
@@ -306,14 +303,6 @@ namespace ThinCoder.Sidebar.Interop
             public uint dwSupport;
         }
 
-        [StructLayout(LayoutKind.Sequential, Pack = 1)]
-        public struct MMTIME
-        {
-            public uint wType;
-            public uint v1;
-            public uint v2;
-        }
-
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
         public static extern uint midiOutGetDevCaps(UIntPtr uDeviceID, out MIDIOUTCAPS lpCaps, uint cbCaps);
 
@@ -322,9 +311,6 @@ namespace ThinCoder.Sidebar.Interop
 
         [DllImport("winmm.dll")]
         public static extern uint midiOutSetVolume(IntPtr hmo, uint dwVolume);
-
-        [DllImport("winmm.dll")]
-        public static extern uint midiOutGetPosition(IntPtr hmo, ref MMTIME lpmmt, uint cbmmt);
 
         [DllImport("winmm.dll")]
         public static extern uint midiOutPrepareHeader(IntPtr hmo, IntPtr lpMidiOutHdr, uint cbMidiOutHdr);

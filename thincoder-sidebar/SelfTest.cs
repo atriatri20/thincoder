@@ -364,6 +364,15 @@ namespace ThinCoder.Sidebar
 
             var chBad = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nV:1 channel=0\nC");
             Check("abc.channel.bad", chBad.Warnings.Count == 1 && chBad.Warnings[0] == "channel=0" && chBad.Notes.Count == 1 && chBad.Notes[0].Channel == 0);
+
+            var velHead = AbcNotation.Parse("%%MIDI velocity 100\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\nC");
+            Check("abc.velocity.header", velHead.Notes.Count == 1 && velHead.Notes[0].Velocity == 100);
+
+            var velBody = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\n%%MIDI velocity 40\nD");
+            Check("abc.velocity.body", velBody.Notes.Count == 2 && velBody.Notes[0].Velocity == 80 && velBody.Notes[1].Velocity == 40);
+
+            var velZero = AbcNotation.Parse("M:4/4\nL:1/4\nQ:1/4=120\nK:C\nC\n%%MIDI velocity 0\nD");
+            Check("abc.velocity.zero", velZero.Notes.Count == 2 && velZero.Notes[1].Velocity == 80 && velZero.Warnings.Count == 1);
         }
 
         private static void TestMidiText()

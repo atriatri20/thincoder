@@ -51,6 +51,7 @@ namespace ThinCoder.Sidebar.Agent
             catch (Exception ex) { return ToolRunner.Error("ABC 解析失败：" + ex.Message); }
             if (score.Notes.Count == 0) return ToolRunner.Error("谱里没有可播的音符（ABC 文本为空或不是受支持的写法）");
 
+            Player.Stop();   // 先停旧曲、放掉旧句柄：不然 midiOutOpen 会报 WinMM 4（设备被占用）
             IMidiOut midi = MidiOut.Create();
             try { midi.Open(DeviceArg(args)); }
             catch (Exception ex)
@@ -119,14 +120,18 @@ namespace ThinCoder.Sidebar.Agent
             if (bytes.Length > 1) packed |= (uint)bytes[1] << 8;
             if (bytes.Length > 2) packed |= (uint)bytes[2] << 16;
 
-            IMidiOut midi = MidiOut.Create();
-            try
+            bool owned = false;
+            IMidiOut midi = null;
+            lock (Player.SyncRoot)   // 借播放句柄期间挡住播放线程的 Close（#314）
             {
-                midi.Open(DeviceArg(args));
-                midi.SendShort(packed);
+                try
+                {
+                    midi = OpenMidi(args, out owned);
+                    midi.SendShort(packed);
+                }
+                catch (Exception ex) { if (owned && midi != null) { try { midi.Dispose(); } catch { } } return ToolRunner.Error(ex.Message); }
+                if (owned) { try { midi.Dispose(); } catch { } }
             }
-            catch (Exception ex) { try { midi.Dispose(); } catch { } return ToolRunner.Error(ex.Message); }
-            try { midi.Dispose(); } catch { }
             return new ToolOutput { Text = "已发送 " + MidiText.HexOf(bytes) + "：" + MidiText.DescribeShort(bytes) };
         }
 
@@ -140,14 +145,18 @@ namespace ThinCoder.Sidebar.Agent
             for (int i = 1; i < bytes.Length - 1; i++)
                 if (bytes[i] > 0x7F) return ToolRunner.Error("SysEx 数据字节必须 ≤ 0x7F（第 " + (i + 1) + " 字节是 " + bytes[i].ToString("X2") + "）");
 
-            IMidiOut midi = MidiOut.Create();
-            try
+            bool owned = false;
+            IMidiOut midi = null;
+            lock (Player.SyncRoot)   // 借播放句柄期间挡住播放线程的 Close（#314）
             {
-                midi.Open(DeviceArg(args));
-                midi.SendLong(bytes, ct);
+                try
+                {
+                    midi = OpenMidi(args, out owned);
+                    midi.SendLong(bytes, ct);
+                }
+                catch (Exception ex) { if (owned && midi != null) { try { midi.Dispose(); } catch { } } return ToolRunner.Error(ex.Message); }
+                if (owned) { try { midi.Dispose(); } catch { } }
             }
-            catch (Exception ex) { try { midi.Dispose(); } catch { } return ToolRunner.Error(ex.Message); }
-            try { midi.Dispose(); } catch { }
             var hex = MidiText.HexOf(bytes);
             if (hex.Length > 96) hex = hex.Substring(0, 93) + "…";
             return new ToolOutput { Text = "已发送 SysEx（" + bytes.Length + " 字节）：" + hex };
@@ -158,54 +167,74 @@ namespace ThinCoder.Sidebar.Agent
             var v = Args.Int(args, "value");
             if (v.HasValue && (v.Value < 0 || v.Value > 0xFFFF))
                 return ToolRunner.Error("value 应在 0–65535（低 16 位是左声道、高 16 位是右声道）");
-            IMidiOut midi = MidiOut.Create();
-            try { midi.Open(DeviceArg(args)); }
-            catch (Exception ex) { try { midi.Dispose(); } catch { } return ToolRunner.Error(ex.Message); }
-            try
+            lock (Player.SyncRoot)   // 借播放句柄期间挡住播放线程的 Close（#314）
             {
-                if (v.HasValue)
+                bool owned = false;
+                IMidiOut midi = null;
+                try
                 {
-                    var rc = midi.SetVolume((uint)v.Value);
-                    if (rc != 0) return ToolRunner.Error("midiOutSetVolume 失败：" + WinMmMidi.ErrorText(rc));
-                    return new ToolOutput { Text = "MIDI 音量设为 " + v.Value + "（左 " + (v.Value & 0xFFFF) + "，右 " + (v.Value >> 16) + "）" };
+                    midi = OpenMidi(args, out owned);
+                    if (v.HasValue)
+                    {
+                        var rc = midi.SetVolume((uint)v.Value);
+                        if (rc != 0) return ToolRunner.Error("midiOutSetVolume 失败：" + WinMmMidi.ErrorText(rc) + VolumeHint);
+                        return new ToolOutput { Text = "MIDI 音量设为 " + v.Value + "（左 " + (v.Value & 0xFFFF) + "，右 " + (v.Value >> 16) + "）" };
+                    }
+                    uint vol;
+                    var rc2 = midi.GetVolume(out vol);
+                    if (rc2 != 0) return ToolRunner.Error("midiOutGetVolume 失败：" + WinMmMidi.ErrorText(rc2) + VolumeHint);
+                    return new ToolOutput { Text = "MIDI 音量 " + vol + "（左 " + (vol & 0xFFFF) + "，右 " + (vol >> 16) + "）" };
                 }
-                uint vol;
-                var rc2 = midi.GetVolume(out vol);
-                if (rc2 != 0) return ToolRunner.Error("midiOutGetVolume 失败：" + WinMmMidi.ErrorText(rc2));
-                return new ToolOutput { Text = "MIDI 音量 " + vol + "（左 " + (vol & 0xFFFF) + "，右 " + (vol >> 16) + "）" };
+                catch (Exception ex) { return ToolRunner.Error(ex.Message); }
+                finally { if (owned && midi != null) { try { midi.Dispose(); } catch { } } }
             }
-            finally { try { midi.Dispose(); } catch { } }
         }
 
         private static ToolOutput Position()
         {
             var info = Player.GetPlaybackInfo();
             if (info == null) return new ToolOutput { Text = "当前没在播放（没有打开的 MIDI 输出）" };
-            var sb = new StringBuilder();
-            sb.Append("播放中：").Append(Math.Round(info.ElapsedMs / 1000.0, 1)).Append(" / ").Append(Math.Round(info.TotalMs / 1000.0, 1)).Append(" 秒");
-            try
+            // WinMM 的 MIDI 输出没有位置查询 API（midiOutGetPosition 不存在，waveOutGetPosition 才有），
+            // 进度用播放线程的 Stopwatch（#314）。
+            return new ToolOutput
             {
-                uint wType, v1, v2;
-                var rc = info.Midi.GetPosition(out wType, out v1, out v2);
-                if (rc != 0) sb.Append("；midiOutGetPosition 失败：").Append(WinMmMidi.ErrorText(rc));
-                else if (wType == NativeMethods.TIME_TICKS) sb.Append("；midiOutGetPosition：").Append(v1).Append(" tick");
-                else if (wType == NativeMethods.TIME_MS) sb.Append("；midiOutGetPosition：").Append(v1).Append(" ms");
-                else if (wType == NativeMethods.TIME_BYTES) sb.Append("；midiOutGetPosition：").Append(v1).Append(" 字节");
-                else sb.Append("；midiOutGetPosition：wType=0x").Append(wType.ToString("X")).Append(" 值 ").Append(v1);
-            }
-            catch (Exception ex) { sb.Append("；midiOutGetPosition 出错：").Append(ex.Message); }
-            return new ToolOutput { Text = sb.ToString() };
+                Text = "播放中：" + Math.Round(info.ElapsedMs / 1000.0, 1) + " / " + Math.Round(info.TotalMs / 1000.0, 1)
+                    + " 秒（进度来自播放线程 Stopwatch）"
+            };
         }
 
         private static ToolOutput Reset(Dictionary<string, object> args)
         {
-            Player.Stop();   // 正在播就先停（AllNotesOff 含 CC123 + midiOutReset）
+            bool didPlaying = false;
+            lock (Player.SyncRoot)
+            {
+                var info = Player.GetPlaybackInfo();
+                if (info != null && info.Midi != null)
+                {
+                    try
+                    {
+                        var r0 = info.Midi.Reset();
+                        if (r0 != 0) return ToolRunner.Error("midiOutReset 失败：" + WinMmMidi.ErrorText(r0));
+                        didPlaying = true;
+                    }
+                    catch (Exception ex) { return ToolRunner.Error(ex.Message); }
+                }
+            }
+            if (didPlaying)
+            {
+                Player.Stop();   // 重新看：这里在锁外 join 播放线程（Stop 内还有 AllNotesOff）
+                return new ToolOutput { Text = "已复位 MIDI 输出（midiOutReset，播放中的那个设备）：所有音停" };
+            }
             IMidiOut midi = MidiOut.Create();
             try
             {
                 midi.Open(DeviceArg(args));
                 var rc = midi.Reset();
-                if (rc != 0) return ToolRunner.Error("midiOutReset 失败：" + WinMmMidi.ErrorText(rc));
+                if (rc != 0)
+                {
+                    try { midi.Dispose(); } catch { }
+                    return ToolRunner.Error("midiOutReset 失败：" + WinMmMidi.ErrorText(rc));
+                }
             }
             catch (Exception ex) { try { midi.Dispose(); } catch { } return ToolRunner.Error(ex.Message); }
             try { midi.Dispose(); } catch { }
@@ -231,6 +260,23 @@ namespace ThinCoder.Sidebar.Agent
                 sb.Append("\n  ").Append(MidiText.HexOf(msgs[i])).Append(" — ").Append(MidiText.DescribeShort(msgs[i]));
             if (msgs.Count > 50) sb.Append("\n  …另外 ").Append(msgs.Count - 50).Append(" 条");
             return new ToolOutput { Text = sb.ToString() };
+        }
+
+        private const string VolumeHint = "（该设备/驱动不支持 midiOut 音量：改用 send 发 CC——`B0 07 xx` 通道音量、`B0 0B xx` 表情）";
+
+        /// <summary>播放中复用 MidiPlayer 的句柄（不再开第二个端口，否则 WinMM 4 设备被占用）；借来的句柄不能 Dispose。</summary>
+        private static IMidiOut OpenMidi(Dictionary<string, object> args, out bool owned)
+        {
+            if (!Args.Int(args, "device").HasValue)
+            {
+                var info = Player.GetPlaybackInfo();
+                if (info != null && info.Midi != null) { owned = false; return info.Midi; }
+            }
+            var m = MidiOut.Create();
+            try { m.Open(DeviceArg(args)); }
+            catch { try { m.Dispose(); } catch { } throw; }
+            owned = true;
+            return m;
         }
 
         private static int DeviceArg(Dictionary<string, object> args)
