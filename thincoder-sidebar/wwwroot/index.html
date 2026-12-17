@@ -58,8 +58,9 @@
   .confirm button { border-radius: 6px; padding: 3px 12px; cursor: pointer; border: 1px solid #5a4a1c; background: #3b341c; color: #f4e9c8; }
   .confirm button.primary { background: #2b5a36; border-color: #3e7a4c; color: #e4ffee; }
 
-  .img-thumb { max-width: 100%; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; cursor: zoom-in; }
-  .img-thumb.full { cursor: zoom-out; }
+  .img-thumb { max-width: 96px; max-height: 72px; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; cursor: zoom-in; }
+  #imgviewer { cursor: zoom-out; }
+  #imgviewer img { max-width: 94vw; max-height: 90vh; border-radius: 6px; box-shadow: 0 4px 24px rgba(0, 0, 0, .6); background: #0f1115; }
 
   #footer { border-top: 1px solid #262a33; padding: 5px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #9aa3b2; }
   #footer button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 2px 7px; cursor: pointer; }
@@ -166,6 +167,11 @@
         <button id="setsave" class="primary">保存</button>
       </div>
     </div>
+  </div>
+
+  <!-- 图片原图弹层 -->
+  <div class="overlay" id="imgviewer" hidden>
+    <img id="imgviewerimg" alt="" />
   </div>
 
 <script>
@@ -335,15 +341,24 @@
     return el;
   }
 
+  // ── 原图弹层（缩略图点开看原图）───────────────────────────
+  var imgviewerEl = $('imgviewer'), imgviewerImgEl = $('imgviewerimg');
+  function openImageViewer(src) {
+    imgviewerImgEl.src = src;
+    imgviewerEl.hidden = false;
+  }
+  function closeImageViewer() {
+    imgviewerEl.hidden = true;
+    imgviewerImgEl.removeAttribute('src');
+  }
+  imgviewerEl.onclick = function (ev) { if (ev.target === imgviewerEl) closeImageViewer(); };
+
   function appendImage(el, dataUrl) {
     var img = document.createElement('img');
     img.className = 'img-thumb';
     img.src = dataUrl;
-    img.title = '点击切换缩略图/原图';
-    img.onclick = function () {
-      img.classList.toggle('full');
-      img.style.maxWidth = img.classList.contains('full') ? 'none' : '100%';
-    };
+    img.title = '点击看原图';
+    img.onclick = function () { openImageViewer(dataUrl); };
     el.appendChild(img);
   }
 
@@ -814,7 +829,11 @@
   // 快捷键：Ctrl+N 新会话 / Esc 停止
   document.addEventListener('keydown', function (ev) {
     if (ev.ctrlKey && (ev.key === 'n' || ev.key === 'N')) { ev.preventDefault(); post('session_new', {}); return; }
-    if (ev.key === 'Escape') { if (busy) post('stop', {}); else if (!$('settings').hidden) $('settings').hidden = true; }
+    if (ev.key === 'Escape') {
+      if (!imgviewerEl.hidden) { closeImageViewer(); return; }
+      if (busy) post('stop', {});
+      else if (!$('settings').hidden) $('settings').hidden = true;
+    }
   });
 
   errtextEl.parentNode.querySelector('#errdismiss').onclick = clearError;

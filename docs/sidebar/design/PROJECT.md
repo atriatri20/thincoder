@@ -33,7 +33,7 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题 / 无序·有序列表 / 表格（横向滚动）/ 粗体·斜体·删除线 / 行内码 / 引用 / 分隔线 / 围栏代码块 + 复制代码；回答气泡顶部的可折叠「思考」块）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/字号；回合上限只读显示）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、回合到限询问卡（继续 / 不用了）、首启工作目录引导弹层。
+- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题 / 无序·有序列表 / 表格（横向滚动）/ 粗体·斜体·删除线 / 行内码 / 引用 / 分隔线 / 围栏代码块 + 复制代码；回答气泡顶部的可折叠「思考」块）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/字号；回合上限只读显示）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（≤96×72 小缩略图；点开弹层看原图，点遮罩 / Esc 关）、回合到限询问卡（继续 / 不用了）、首启工作目录引导弹层。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
@@ -48,7 +48,7 @@ WPF 主线程（STA）
   - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
   - 视觉门：三件图像相关工具都要求模型能看图；未勾「本模型支持图像输入」时本地显式拒绝、不发带图请求，错误文本写明「没有画面、请如实说看不到，不要猜测」（不把锅甩给模型能力）；页脚里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
   - 诚实约束（系统提示）：工具返回错误或没返回图像时，照实告诉用户并停下，绝不猜测/编造（如没拿到画面就不描述屏幕）。
-  - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
+  - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示小缩略图（≤96×72，点开弹层看原图，点遮罩 / Esc 关）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
 - 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动（回答中切换/新建先取消当前回答，见下）；启动时载入最近更新的一份。
 - 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；界面里显示的组合就是当前选择（换渠道后默认选中的模型项也提交）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
