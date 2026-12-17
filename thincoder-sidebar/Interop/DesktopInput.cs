@@ -277,7 +277,7 @@ namespace ThinCoder.Sidebar.Interop
                 throw new InvalidOperationException("这个字符需要 Ctrl/Alt（AltGr）组合，当前不支持：" + keyName);
 
             var mods = ModifiersDown(modifiers);
-            var needShift = (scanState & 0x01) != 0;
+            var needShift = AutoShift(keyName, mods.Length > 0);
             try
             {
                 if (needShift) KeyDown(0x10);   // VK_SHIFT（单字符如 'A' '!' 需要）
@@ -479,12 +479,23 @@ namespace ThinCoder.Sidebar.Interop
             return 0;
         }
 
-        /// <summary>单字符键是否需要 Shift（VkKeyScan 高字节 bit0，如 'A' '!'）。</summary>
-        public static bool NeedsShift(string name)
+        /// <summary>
+        /// 单字符键是否要自动补 Shift：VkKeyScan 说需要（'A' '!'），但带 modifiers 的字母键不补——
+        /// Ctrl+A（大写 A）不该变成 Ctrl+Shift+A（字母大小写对虚拟键没有区别；Shift 要显式写进 modifiers）。
+        /// </summary>
+        public static bool AutoShift(string keyName, bool hasModifiers)
         {
-            if (string.IsNullOrEmpty(name) || name.Length != 1) return false;
-            var v = NativeMethods.VkKeyScan(name[0]);
-            return v != -1 && (v & 0x100) != 0;
+            var scanState = VkScanState(keyName);
+            if (scanState <= 0) return false;
+            if ((scanState & 0x06) != 0) return false;
+            if ((scanState & 0x01) == 0) return false;
+            if (hasModifiers && IsLetterKey(keyName)) return false;
+            return true;
+        }
+
+        private static bool IsLetterKey(string name)
+        {
+            return !string.IsNullOrEmpty(name) && name.Length == 1 && char.IsLetter(name[0]);
         }
 
         private static void KeyDown(byte vk)

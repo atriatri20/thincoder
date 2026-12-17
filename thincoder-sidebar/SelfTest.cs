@@ -194,8 +194,12 @@ namespace ThinCoder.Sidebar
             Check("desktop.abs.mid", Math.Abs(nx - 32768) < 60 && Math.Abs(ny - 32768) < 60);
             Check("desktop.vk.symbol-minus", DesktopInput.VkOf("-") == (byte)(NativeMethods.VkKeyScan('-') & 0xFF) && DesktopInput.VkOf("-") != 0x2D);
             Check("desktop.vk.symbol-dot", DesktopInput.VkOf(".") == (byte)(NativeMethods.VkKeyScan('.') & 0xFF) && DesktopInput.VkOf(".") != 0x2E);
-            Check("desktop.vk.no-shift-lower", !DesktopInput.NeedsShift("a"));
-            Check("desktop.vk.shift-upper", DesktopInput.NeedsShift("A"));
+            var vkStateA = DesktopInput.VkScanState("A");
+            Check("desktop.vk.autoshift-lower", !DesktopInput.AutoShift("a", false));
+            Check("desktop.vk.autoshift-upper", vkStateA <= 0 || DesktopInput.AutoShift("A", false) == ((vkStateA & 1) != 0));
+            Check("desktop.vk.autoshift-ctrl-a", !DesktopInput.AutoShift("A", true));
+            var vkStateBang = DesktopInput.VkScanState("!");
+            Check("desktop.vk.autoshift-symbol-mods", vkStateBang <= 0 || DesktopInput.AutoShift("!", true) == ((vkStateBang & 1) != 0 && (vkStateBang & 0x06) == 0));
             Check("desktop.clicks.lo", DesktopInput.ClampClicks(-5) == 1);
             Check("desktop.clicks.hi", DesktopInput.ClampClicks(100000) == 50);
             Check("desktop.scroll.clamp", DesktopInput.ClampScroll(-999) == -50);
