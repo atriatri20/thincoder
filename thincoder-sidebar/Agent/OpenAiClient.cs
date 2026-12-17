@@ -75,6 +75,7 @@ namespace ThinCoder.Sidebar.Agent
             try
             {
                 response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                Log.Info("POST " + url + " -> " + (int)response.StatusCode);
             }
             catch (OperationCanceledException)
             {
@@ -83,6 +84,7 @@ namespace ThinCoder.Sidebar.Agent
             catch (Exception ex)
             {
                 result.Error = "请求 " + url + " 失败：" + Describe(ex);
+                Log.Info("request error: " + result.Error);
                 return result;
             }
 
@@ -98,6 +100,7 @@ namespace ThinCoder.Sidebar.Agent
                         {
                             var errText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                             result.Error = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " " + Truncate(errText, 500);
+                            Log.Info("http " + (int)response.StatusCode + " " + Truncate(errText, 200));
                             return result;
                         }
 

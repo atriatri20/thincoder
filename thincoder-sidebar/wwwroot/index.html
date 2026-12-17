@@ -1,119 +1,301 @@
 <!doctype html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <title>ThinCoder Sidebar</title>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: dark; --fs: 13px; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #16181d; color: #e6e8ec; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
-  body { display: flex; flex-direction: column; }
-  #header { padding: 8px 12px; border-bottom: 1px solid #262a33; font-size: 12px; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #error { padding: 8px 12px; background: #3a1d1d; color: #ffb4b4; border-bottom: 1px solid #5a2a2a; white-space: pre-wrap; word-break: break-word; }
-  #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-  .msg { max-width: 100%; white-space: pre-wrap; word-break: break-word; }
-  .user { align-self: flex-end; background: #24406b; padding: 6px 10px; border-radius: 10px 10px 2px 10px; }
-  .assistant { align-self: flex-start; background: #1f232b; padding: 6px 10px; border-radius: 10px 10px 10px 2px; }
-  .tool { align-self: flex-start; background: #1a2530; border: 1px solid #26384a; padding: 6px 10px; border-radius: 6px; color: #a9c7e0; font-size: 12px; max-height: 220px; overflow: auto; }
-  .confirm { align-self: stretch; background: #2a2417; border: 1px solid #5a4a24; padding: 8px 10px; border-radius: 8px; }
-  .confirm button { margin-right: 8px; margin-top: 6px; }
-  button { background: #2b3442; color: #e6e8ec; border: 1px solid #3a4557; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
-  button:disabled { opacity: .45; cursor: default; }
-  button.primary { background: #2f5d9e; border-color: #3f74bd; }
-  #composer { padding: 10px 12px; border-top: 1px solid #262a33; display: flex; gap: 6px; align-items: flex-end; }
-  #input { flex: 1; resize: none; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 8px; padding: 6px 8px; font: inherit; }
-  #footer { padding: 0 12px 8px; font-size: 12px; color: #7d8798; display: flex; gap: 12px; align-items: center; }
-  #footer label { display: flex; gap: 4px; align-items: center; }
-  .img-thumb { max-width: 100%; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; }
-  #bar { display: flex; gap: 6px; padding: 6px 12px; border-bottom: 1px solid #262a33; align-items: center; }
-  #bar select { flex: 1; min-width: 0; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 6px; padding: 3px 6px; font: inherit; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: #16181d; color: #e6e8ec; font: var(--fs)/1.55 "Segoe UI", "Microsoft YaHei", sans-serif; }
+  body[data-font="大"] { --fs: 15px; }
+  body[data-font="小"] { --fs: 12px; }
+
+  #resizer { position: fixed; left: 0; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 50; }
+  #resizer:hover { background: #2c3a45; }
+
+  #header { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid #262a33; }
+  #status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9ced8; }
+  #header button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 2px 7px; cursor: pointer; }
+  #header button:hover { background: #2c3340; }
+
+  .bar { display: flex; gap: 6px; padding: 5px 10px; border-bottom: 1px solid #262a33; align-items: center; flex-wrap: wrap; }
+  .bar select, .bar input { flex: 1; min-width: 60px; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 6px; padding: 3px 6px; font: inherit; }
+  .bar button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+
+  #error { background: #3a1d22; color: #ffb4b4; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
+  #error[hidden] { display: none; }
+  #error span { flex: 1; white-space: pre-wrap; word-break: break-word; }
+  #error button { background: #5a2a31; color: #ffd9d9; border: 1px solid #7c3a44; border-radius: 6px; cursor: pointer; padding: 2px 8px; }
+
+  #messages { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { padding: 7px 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-word; max-width: 96%; }
+  .user { align-self: flex-end; background: #23324a; color: #e8eefc; }
+  .assistant { align-self: flex-start; background: #1e2128; border: 1px solid #262b35; white-space: normal; }
+  .tool { align-self: stretch; background: #171a20; border: 1px dashed #2a3140; color: #aeb6c5; font-family: Consolas, monospace; font-size: .92em; white-space: pre-wrap; }
+  .assistant h1, .assistant h2, .assistant h3, .assistant h4 { margin: .4em 0 .2em; }
+  .assistant ul { margin: .2em 0 .2em 1.1em; padding: 0; }
+  .assistant .line { margin: .15em 0; }
+  .assistant code { background: #0f1115; padding: 0 4px; border-radius: 4px; }
+  pre.code { background: #0f1115; border: 1px solid #262b35; border-radius: 6px; padding: 0; overflow: auto; margin: .4em 0; position: relative; }
+  pre.code .codebar { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px; background: #141821; border-bottom: 1px solid #262b35; font-size: .85em; color: #97a0b2; }
+  pre.code code { display: block; padding: 8px; white-space: pre; background: none; }
+  pre.code .copy { background: #23324a; color: #cfe0ff; border: 1px solid #2e4160; border-radius: 4px; cursor: pointer; font-size: .9em; }
+
+  .confirm { align-self: stretch; background: #2a2618; border: 1px solid #5a4a1c; border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
+  .confirm .opts { margin-top: 6px; }
+  .confirm label { display: block; margin-top: 4px; font-size: .95em; color: #e8dfc0; }
+  .confirm .btns { margin-top: 8px; display: flex; gap: 6px; }
+  .confirm button { border-radius: 6px; padding: 3px 12px; cursor: pointer; border: 1px solid #5a4a1c; background: #3b341c; color: #f4e9c8; }
+  .confirm button.primary { background: #2b5a36; border-color: #3e7a4c; color: #e4ffee; }
+
+  .img-thumb { max-width: 100%; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; cursor: zoom-in; }
+  .img-thumb.full { cursor: zoom-out; }
+
+  #footer { border-top: 1px solid #262a33; padding: 5px 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; color: #9aa3b2; }
+  #footer button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 2px 7px; cursor: pointer; }
+  #workdir { cursor: pointer; text-decoration: underline dotted; }
+  #usage { margin-left: auto; }
+  #version { color: #6c7484; }
+
+  #attachments { padding: 0 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  #attachments:empty { display: none; }
+  .chip { background: #1e2a3d; border: 1px solid #2c3d5a; border-radius: 12px; padding: 1px 8px; font-size: .9em; display: flex; gap: 6px; align-items: center; }
+  .chip button { background: none; border: none; color: #9fb2d0; cursor: pointer; }
+
+  #composer { display: flex; gap: 6px; padding: 8px 10px 10px; }
+  #input { flex: 1; resize: none; min-height: 48px; max-height: 180px; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 8px; padding: 6px 8px; font: inherit; }
+  #composer button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  #composer button:disabled { opacity: .45; cursor: default; }
+
+  .overlay { position: fixed; inset: 0; background: rgba(8,10,14,.72); display: flex; align-items: center; justify-content: center; z-index: 100; }
+  .overlay[hidden] { display: none; }
+  .panel { background: #1b1f27; border: 1px solid #2f3644; border-radius: 10px; padding: 14px; width: min(380px, 92vw); max-height: 88vh; overflow: auto; }
+  .panel h3 { margin: 0 0 8px; font-size: 1.05em; }
+  .panel label { display: block; margin: 8px 0 2px; color: #a9b2c2; }
+  .panel input, .panel textarea, .panel select { width: 100%; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 6px; padding: 4px 6px; font: inherit; }
+  .panel textarea { min-height: 90px; }
+  .panel .btns { margin-top: 12px; display: flex; gap: 8px; justify-content: flex-end; }
+  .panel button { background: #232833; color: #d6dae2; border: 1px solid #2f3644; border-radius: 6px; padding: 4px 12px; cursor: pointer; }
+  .panel button.primary { background: #2b5a36; border-color: #3e7a4c; }
+
+  body.collapsed > *:not(#expandbtn) { display: none !important; }
+  #expandbtn { display: none; position: fixed; inset: 0; width: 100%; background: #1e2128; color: #d6dae2; border: none; font-size: 16px; cursor: pointer; }
+  body.collapsed #expandbtn { display: block; }
 </style>
 </head>
 <body>
-  <div id="header"><span id="status">连接中…</span></div>
-  <div id="bar">
+  <div id="resizer"></div>
+  <button id="expandbtn" title="展开侧栏">«</button>
+
+  <div id="header">
+    <span id="status">连接中…</span>
+    <button id="settingsbtn" title="设置">⚙</button>
+    <button id="collapsebtn" title="收起">»</button>
+    <button id="quitbtn" title="退出">✕</button>
+  </div>
+
+  <div class="bar">
     <select id="sessions" title="会话"></select>
+    <input id="sessionsearch" placeholder="搜会话" />
     <button id="newsession">新会话</button>
+    <button id="renamesession">改名</button>
     <button id="delsession">删除</button>
   </div>
-  <div id="bar">
+  <div class="bar">
     <select id="provider" title="渠道"></select>
     <select id="model" title="模型"></select>
   </div>
-  <div id="error" hidden></div>
+
+  <div id="error" hidden><span id="errtext"></span><button id="errretry">重试</button><button id="errdismiss">知道了</button></div>
   <div id="messages"></div>
+
   <div id="footer">
     <label><input type="checkbox" id="vision" /> 本模型支持图像输入</label>
-    <span id="workdir"></span>
+    <span id="workdir" title="点这里换工作目录"></span>
     <button id="pickdir">选目录</button>
+    <span id="usage"></span>
+    <span id="version"></span>
   </div>
+
+  <div id="attachments"></div>
   <div id="composer">
+    <input type="file" id="fileinput" multiple hidden />
+    <button id="attachbtn" title="附件（图片/文本）">📎</button>
     <textarea id="input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
     <button id="stop" disabled>停止</button>
-    <button id="send" class="primary">发送</button>
+    <button id="send">发送</button>
   </div>
+
+  <!-- 首启工作目录引导 -->
+  <div class="overlay" id="guide" hidden>
+    <div class="panel">
+      <h3>先选一个工作目录</h3>
+      <div>侧栏里的文件读写与命令都在这个目录下跑；换目录点页脚的工作目录。</div>
+      <div><small>注：侧栏（AppBar）只挂主显示器（Windows 限制）；多屏时它只会在主屏右缘。</small></div>
+      <div class="btns">
+        <button id="guideskip">先跳过</button>
+        <button id="guidepick" class="primary">选目录…</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置面板 -->
+  <div class="overlay" id="settings" hidden>
+    <div class="panel">
+      <h3>设置</h3>
+      <label>温度（留空 = 跟 config 的 modelParams）</label>
+      <input id="setTemp" placeholder="如 0.7" />
+      <label>系统提示（留空 = 默认）</label>
+      <textarea id="setPrompt"></textarea>
+      <label>最大回合数</label>
+      <input id="setTurns" type="number" min="1" max="40" />
+      <label>字号</label>
+      <select id="setFont"><option>小</option><option>中</option><option>大</option></select>
+      <div class="btns">
+        <button id="setcancel">取消</button>
+        <button id="setsave" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
 <script>
 (function () {
-  var messagesEl = document.getElementById('messages');
-  var inputEl = document.getElementById('input');
-  var sendEl = document.getElementById('send');
-  var stopEl = document.getElementById('stop');
-  var errorEl = document.getElementById('error');
-  var statusEl = document.getElementById('status');
-  var workdirEl = document.getElementById('workdir');
-  var visionEl = document.getElementById('vision');
-  var pickDirEl = document.getElementById('pickdir');
-  var sessionsEl = document.getElementById('sessions');
-  var newSessionEl = document.getElementById('newsession');
-  var delSessionEl = document.getElementById('delsession');
-  var providerEl = document.getElementById('provider');
-  var modelEl = document.getElementById('model');
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var messagesEl = $('messages');
+  var statusEl = $('status');
+  var errorEl = $('error'), errtextEl = $('errtext');
+  var inputEl = $('input'), sendEl = $('send'), stopEl = $('stop');
+  var workdirEl = $('workdir'), visionEl = $('vision'), pickDirEl = $('pickdir');
+  var sessionsEl = $('sessions'), sessionSearchEl = $('sessionsearch');
+  var newSessionEl = $('newsession'), renameSessionEl = $('renamesession'), delSessionEl = $('delsession');
+  var providerEl = $('provider'), modelEl = $('model');
+  var usageEl = $('usage'), versionEl = $('version');
+  var attachmentsEl = $('attachments'), fileInputEl = $('fileinput'), attachBtn = $('attachbtn');
 
+  var current = null;          // 当前正在流式写入的 assistant 气泡
+  var busy = false;
+  var errorSource = '';
   var currentModelRef = '';
   var currentProvider = '';
-  var modelCache = {};   // provider -> [model]
+  var modelCache = {};
+  var sessionsItems = [];
+  var currentSessionId = '';
+  var attachments = [];        // [{kind:'image'|'text', name, data|text}]
+  var guideDismissed = false;
 
-  var current = null;   // 当前流式 assistant 气泡
-  var busy = false;
-
+  function post(type, payload) { window.chrome.webview.postMessage({ type: type, payload: payload || {} }); }
   function scrollDown() { messagesEl.scrollTop = messagesEl.scrollHeight; }
 
-  function add(cls, text) {
+  function showError(text, source) { errorEl.hidden = false; errtextEl.textContent = text; errorSource = source || ''; }
+  function clearError() { errorEl.hidden = true; errtextEl.textContent = ''; errorSource = ''; }
+  function clearErrorIf(source) { if (errorSource === source) clearError(); }
+
+  function setBusy(v) {
+    busy = v; sendEl.disabled = v; stopEl.disabled = !v; inputEl.disabled = false;
+  }
+
+  // ── Markdown 渲染（最小集：标题 / 列表 / 粗体 / 行内码 / 围栏代码块）──
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function inlineMd(raw) {
+    var s = esc(raw);
+    s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    return s;
+  }
+  function mdToHtml(src) {
+    var parts = src.split('```');
+    var out = '';
+    for (var i = 0; i < parts.length; i++) {
+      if (i % 2 === 1) {
+        var body = parts[i];
+        var nl = body.indexOf('\n');
+        var lang = nl >= 0 ? body.slice(0, nl).trim() : '';
+        var code = nl >= 0 ? body.slice(nl + 1) : body;
+        out += '<pre class="code"><div class="codebar"><span>' + esc(lang || 'code') +
+          '</span><button class="copy" data-code="' + encodeURIComponent(code) + '">复制</button></div><code>' + esc(code) + '</code></pre>';
+      } else {
+        var lines = parts[i].split('\n');
+        var inList = false;
+        for (var j = 0; j < lines.length; j++) {
+          var line = lines[j];
+          var hm = /^(#{1,4})\s+(.*)$/.exec(line);
+          if (hm) {
+            if (inList) { out += '</ul>'; inList = false; }
+            out += '<h' + hm[1].length + '>' + inlineMd(hm[2]) + '</h' + hm[1].length + '>';
+            continue;
+          }
+          if (/^\s*[-*]\s+/.test(line)) {
+            if (!inList) { out += '<ul>'; inList = true; }
+            out += '<li>' + inlineMd(line.replace(/^\s*[-*]\s+/, '')) + '</li>';
+            continue;
+          }
+          if (inList) { out += '</ul>'; inList = false; }
+          if (line.trim() === '') continue;
+          out += '<div class="line">' + inlineMd(line) + '</div>';
+        }
+        if (inList) out += '</ul>';
+      }
+    }
+    return out;
+  }
+
+  function addMessage(role, text, image) {
     var el = document.createElement('div');
-    el.className = 'msg ' + cls;
-    if (text) el.textContent = text;
+    el.className = 'msg ' + role;
+    el.dataset.raw = text || '';
+    if (role === 'assistant') el.innerHTML = mdToHtml(text || '');
+    else el.textContent = text || '';
+    if (image) appendImage(el, image);
     messagesEl.appendChild(el);
     scrollDown();
     return el;
   }
 
-  function setBusy(next) {
-    busy = next;
-    sendEl.disabled = next;
-    stopEl.disabled = !next;
+  function appendImage(el, dataUrl) {
+    var img = document.createElement('img');
+    img.className = 'img-thumb';
+    img.src = dataUrl;
+    img.title = '点击切换缩略图/原图';
+    img.onclick = function () {
+      img.classList.toggle('full');
+      img.style.maxWidth = img.classList.contains('full') ? 'none' : '100%';
+    };
+    el.appendChild(img);
   }
 
-  var errorSource = '';
-  function showError(text, source) {
-    errorEl.hidden = false;
-    errorEl.textContent = text;
-    errorSource = source || '';
+  function renderAssistant(el) {
+    el.innerHTML = mdToHtml(el.dataset.raw || '');
+    scrollDown();
+  }
+  var renderTimer = null, renderTarget = null;
+  function scheduleRender(el) {
+    renderTarget = el;
+    if (renderTimer) return;
+    renderTimer = setTimeout(function () {
+      renderTimer = null;
+      var t = renderTarget; renderTarget = null;
+      if (t) renderAssistant(t);
+    }, 120);
+  }
+  function flushRender() {
+    if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
+    if (renderTarget) { var t = renderTarget; renderTarget = null; renderAssistant(t); }
   }
 
-  function clearError() { errorEl.hidden = true; errorEl.textContent = ''; errorSource = ''; }
-  function clearErrorIf(source) { if (errorSource === source) clearError(); }
-
-  function finishStream() {
-    current = null;
-    setBusy(false);
-  }
-
+  // ── 会话 / 模型 ───────────────────────────────────────────────
   function fillProviders(list) {
     providerEl.innerHTML = '';
     (list || []).forEach(function (it) {
       var opt = document.createElement('option');
       opt.value = it.name;
-      opt.textContent = it.name + (it.format && it.format !== 'openai' ? ' (' + it.format + ')' : '');
+      if (it.format && it.format !== 'openai') {
+        opt.textContent = it.name + '（v1 不支持）';
+        opt.disabled = true;
+      } else {
+        opt.textContent = it.name;
+      }
       providerEl.appendChild(opt);
     });
   }
@@ -125,41 +307,89 @@
       if (seen[m]) return;
       seen[m] = true;
       var opt = document.createElement('option');
-      opt.value = m;
-      opt.textContent = m;
+      opt.value = m; opt.textContent = m;
       modelEl.appendChild(opt);
     });
     if (selected && !seen[selected]) {
-      var opt2 = document.createElement('option');
-      opt2.value = selected;
-      opt2.textContent = selected;
-      modelEl.appendChild(opt2);
+      var opt = document.createElement('option');
+      opt.value = selected; opt.textContent = selected;
+      modelEl.appendChild(opt);
     }
     if (selected) modelEl.value = selected;
   }
 
-  function requestModels(provider) {
-    window.chrome.webview.postMessage({ type: 'models_request', payload: { provider: provider } });
-  }
-
-  // 界面里显示的「渠道 · 模型」就是当前选择：换渠道后模型项默认选中第一项，也得提交，否则显示与请求脱节。
   function commitModel() {
     if (!currentProvider || !modelEl.value) return;
     var ref = currentProvider + ':' + modelEl.value;
     if (ref === currentModelRef) return;
     currentModelRef = ref;
-    window.chrome.webview.postMessage({ type: 'model_set', payload: { model: ref } });
+    post('model_set', { model: ref });
   }
 
-  function handleMessage(msg) {
-    if (!msg || !msg.type) return;
-    var p = msg.payload || {};
+  function requestModels(provider) { post('models_request', { provider: provider }); }
 
-    if (msg.type === 'config') {
+  function renderSessions() {
+    var q = (sessionSearchEl.value || '').trim().toLowerCase();
+    sessionsEl.innerHTML = '';
+    var currentId = sessionsEl.dataset.currentId || '';
+    sessionsItems.forEach(function (s) {
+      if (q && (s.title || '').toLowerCase().indexOf(q) < 0) return;
+      var opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = s.title || '新会话';
+      sessionsEl.appendChild(opt);
+    });
+    if (currentId) sessionsEl.value = currentId;
+  }
+
+  // ── 附件 ─────────────────────────────────────────────────────
+  function renderAttachments() {
+    attachmentsEl.innerHTML = '';
+    attachments.forEach(function (a, i) {
+      var chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = (a.kind === 'image' ? '🖼 ' : '📄 ') + a.name;
+      var x = document.createElement('button');
+      x.textContent = '×';
+      x.onclick = function () { attachments.splice(i, 1); renderAttachments(); };
+      chip.appendChild(x);
+      attachmentsEl.appendChild(chip);
+    });
+  }
+
+  function readFileAs(kind, file, cb) {
+    var fr = new FileReader();
+    fr.onload = function () { cb(fr.result); };
+    if (kind === 'image') fr.readAsDataURL(file); else fr.readAsText(file);
+  }
+
+  attachBtn.onclick = function () { fileInputEl.click(); };
+  fileInputEl.onchange = function () {
+    Array.prototype.forEach.call(fileInputEl.files, function (f) {
+      var isImage = /^image\//.test(f.type);
+      readFileAs(isImage ? 'image' : 'text', f, function (res) {
+        if (isImage) attachments.push({ kind: 'image', name: f.name, data: res });
+        else attachments.push({ kind: 'text', name: f.name, text: res });
+        renderAttachments();
+      });
+    });
+    fileInputEl.value = '';
+  };
+
+  // ── 主消息处理 ────────────────────────────────────────────────
+  function handleMessage(msg) {
+    var t = msg.type, p = msg.payload || {};
+
+    if (t === 'ui') {
+      document.body.classList.toggle('collapsed', !!p.collapsed);
+      return;
+    }
+
+    if (t === 'config') {
       if (p.providers) fillProviders(p.providers);
-      if (p.error) { statusEl.textContent = '配置不可用'; showError(p.error); setBusy(false); return; }
+      if (p.error) { statusEl.textContent = '配置不可用'; showError(p.error, 'config'); setBusy(false); return; }
       statusEl.textContent = (p.provider || '') + ' · ' + (p.model || '');
-      if (p.needWorkDir) statusEl.textContent += ' · 还没选工作目录（点「选目录」）';
+      if (p.needWorkDir) statusEl.textContent += ' · 还没选工作目录';
       if (p.warning) statusEl.textContent += ' · ' + p.warning;
       workdirEl.textContent = p.workdir || '';
       visionEl.checked = !!p.vision;
@@ -171,33 +401,44 @@
         if (modelCache[currentProvider]) fillModels(modelCache[currentProvider], sel);
         else requestModels(currentProvider);
       }
+      if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
+      if (p.version) versionEl.textContent = 'v' + p.version;
+      if (p.settings) {
+        $('setTemp').value = p.settings.temperature || '';
+        $('setPrompt').value = p.settings.systemPrompt || '';
+        $('setTurns').value = p.settings.maxTurns || 12;
+        $('setFont').value = p.settings.fontSize || '中';
+        document.body.dataset.font = (p.settings.fontSize || '中');
+      }
+      $('guide').hidden = !(p.needWorkDir && !guideDismissed);
+      clearErrorIf('config');
       return;
     }
-    if (msg.type === 'sessions') {
-      sessionsEl.innerHTML = '';
-      (p.items || []).forEach(function (s) {
-        var opt = document.createElement('option');
-        opt.value = s.id;
-        opt.textContent = s.title || '新会话';
-        sessionsEl.appendChild(opt);
-      });
-      if (p.currentId) sessionsEl.value = p.currentId;
+
+    if (t === 'sessions') {
+      sessionsItems = p.items || [];
+      currentSessionId = p.currentId || '';
+      sessionsEl.dataset.currentId = p.currentId || '';
+      renderSessions();
       return;
     }
-    if (msg.type === 'history') {
+
+    if (t === 'history') {
       messagesEl.innerHTML = '';
       current = null;
+      renderTarget = null;
       (p.items || []).forEach(function (it) {
-        add(it.role === 'tool' ? 'tool' : it.role, it.text || '');
+        addMessage(it.role === 'tool' ? 'tool' : it.role, it.text || '', it.image || null);
       });
+      if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
       return;
     }
-    if (msg.type === 'models') {
+
+    if (t === 'models') {
       if (!p.error) modelCache[p.provider] = p.models || [];
       if (p.provider !== currentProvider) return;
       if (p.error) {
         showError('模型清单拉取失败：' + p.error, 'models');
-        // 清单拉不到就换不了模型：把渠道选择还原到已提交的那一个，别让界面显示与请求脱节。
         if (currentModelRef) {
           var idx = currentModelRef.indexOf(':');
           if (idx > 0) {
@@ -217,118 +458,153 @@
       commitModel();
       return;
     }
-    if (msg.type === 'delta') {
-      if (!current) current = add('assistant', '');
-      current.textContent += p.text || '';
-      scrollDown();
+
+    if (t === 'delta') {
+      if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) return;
+      if (!current) { current = addMessage('assistant', ''); }
+      current.dataset.raw += (p.text || '');
+      scheduleRender(current);
       return;
     }
-    if (msg.type === 'done') {
+
+    if (t === 'done') {
+      if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) { setBusy(false); return; }
       if (p.stopped) {
-        if (current) current.textContent += '\n（已停止）';
-        else add('assistant', '（已停止）');
+        if (current) { current.dataset.raw += '\n（已停止）'; renderAssistant(current); }
+        else addMessage('assistant', '（已停止）');
       }
-      finishStream();
+      flushRender();
+      if (typeof p.usage === 'number') usageEl.textContent = '≈ ' + p.usage + ' tokens';
+      current = null;
+      setBusy(false);
       return;
     }
-    if (msg.type === 'error') {
-      showError(p.message || '未知错误');
-      finishStream();
+
+    if (t === 'error') {
+      if (p.sessionId && currentSessionId && p.sessionId !== currentSessionId) { setBusy(false); return; }
+      showError(p.message || '出错了', 'runtime');
+      current = null;
+      setBusy(false);
       return;
     }
-    if (msg.type === 'notice') {
-      showError(p.message || '');
+
+    if (t === 'notice') {
+      showError(p.message || '', 'notice');
       return;
     }
-    if (msg.type === 'tool_result') {
-      var box = add('tool', '[' + (p.name || 'tool') + '] ' + (p.text || ''));
-      if (p.image) {
-        var img = document.createElement('img');
-        img.className = 'img-thumb';
-        img.src = p.image;
-        img.title = '点击切换缩略图 / 原图';
-        img.onclick = function () { img.style.maxWidth = img.style.maxWidth === 'none' ? '100%' : 'none'; };
-        box.appendChild(img);
-      }
+
+    if (t === 'tool_result') {
+      current = null;
+      var box = addMessage('tool', '[' + (p.name || 'tool') + '] ' + (p.text || ''));
+      if (p.image) appendImage(box, p.image);
       return;
     }
-    if (msg.type === 'confirm') {
+
+    if (t === 'confirm') {
       var card = document.createElement('div');
       card.className = 'msg confirm';
-      var label = document.createElement('div');
-      label.textContent = '要执行：' + (p.summary || p.tool);
-      card.appendChild(label);
-      var desktopChk = null;
-      if (p.desktopOption) {
-        var wrap = document.createElement('label');
-        wrap.style.display = 'block';
-        wrap.style.marginTop = '6px';
-        desktopChk = document.createElement('input');
-        desktopChk.type = 'checkbox';
-        wrap.appendChild(desktopChk);
-        wrap.appendChild(document.createTextNode(' 本会话允许操作桌面（不再逐动作确认）'));
-        card.appendChild(wrap);
-      }
+      card.textContent = '要执行：' + (p.summary || p.tool || '');
+      var opts = document.createElement('div');
+      opts.className = 'opts';
+      var mk = function (label) {
+        var lab = document.createElement('label');
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        lab.appendChild(cb);
+        lab.appendChild(document.createTextNode(' ' + label));
+        opts.appendChild(lab);
+        return cb;
+      };
+      var cbDesktop = p.desktopOption ? mk('本会话允许操作桌面（不再逐动作确认）') : null;
+      var cbWrite = p.writeOption ? mk('本会话允许写文件（不再逐次确认）') : null;
+      var cbCommand = p.commandOption ? mk('本会话允许执行命令（不再逐次确认）') : null;
+      if (cbDesktop || cbWrite || cbCommand) card.appendChild(opts);
+      var btns = document.createElement('div');
+      btns.className = 'btns';
       var yes = document.createElement('button');
-      yes.textContent = '允许';
-      yes.className = 'primary';
+      yes.textContent = '允许'; yes.className = 'primary';
       var no = document.createElement('button');
       no.textContent = '拒绝';
-      yes.onclick = function () { replyConfirm(p.id, true, card, desktopChk && desktopChk.checked); };
-      no.onclick = function () { replyConfirm(p.id, false, card, false); };
-      card.appendChild(yes); card.appendChild(no);
+      yes.onclick = function () {
+        disable(btns);
+        post('confirm', {
+          id: p.id, allow: true,
+          allowDesktop: !!(cbDesktop && cbDesktop.checked),
+          allowWrite: !!(cbWrite && cbWrite.checked),
+          allowCommand: !!(cbCommand && cbCommand.checked)
+        });
+      };
+      no.onclick = function () { disable(btns); post('confirm', { id: p.id, allow: false }); };
+      btns.appendChild(yes); btns.appendChild(no);
+      card.appendChild(btns);
       messagesEl.appendChild(card);
       scrollDown();
+      current = null;
+      return;
     }
   }
 
-  function replyConfirm(id, allow, card, allowDesktop) {
-    var buttons = card.querySelectorAll('button');
-    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
-    window.chrome.webview.postMessage({ type: 'confirm', payload: { id: id, allow: allow, allowDesktop: !!allowDesktop } });
+  function disable(container) {
+    Array.prototype.forEach.call(container.querySelectorAll('button, input'), function (b) { b.disabled = true; });
   }
 
+  window.chrome.webview.addEventListener('message', function (ev) {
+    try { handleMessage(ev.data || {}); } catch (e) { showError(String(e), 'ui'); }
+  });
+
+  // 复制代码块
+  messagesEl.addEventListener('click', function (ev) {
+    var btn = ev.target.closest ? ev.target.closest('button.copy') : null;
+    if (!btn) return;
+    var code = decodeURIComponent(btn.dataset.code || '');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code);
+    btn.textContent = '已复制';
+    setTimeout(function () { btn.textContent = '复制'; }, 1200);
+  });
+
+  // ── 发送 / 停止 / 重试 ────────────────────────────────────────
   function submit() {
     var text = inputEl.value.trim();
-    if (!text || busy) return;
+    if (busy || (!text && attachments.length === 0)) return;
+    var shown = text + (attachments.length ? '  ' + attachments.map(function (a) { return '[' + a.name + ']'; }).join(' ') : '');
+    addMessage('user', shown);
+    post('send', { text: text, attach: attachments });
     inputEl.value = '';
-    clearError();
-    add('user', text);
+    attachments = [];
+    renderAttachments();
     setBusy(true);
-    window.chrome.webview.postMessage({ type: 'send', payload: { text: text } });
+    clearError();
   }
 
   sendEl.onclick = submit;
-  stopEl.onclick = function () { window.chrome.webview.postMessage({ type: 'stop', payload: {} }); };
-  inputEl.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+  stopEl.onclick = function () { post('stop', {}); };
+  inputEl.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); submit(); }
   });
+  $('errretry').onclick = function () { if (busy) return; clearError(); setBusy(true); post('retry', {}); };
 
-  window.chrome.webview.addEventListener('message', function (ev) { handleMessage(ev.data); });
-
-  visionEl.addEventListener('change', function () {
-    window.chrome.webview.postMessage({ type: 'setting', payload: { vision: visionEl.checked } });
-  });
-  pickDirEl.onclick = function () { window.chrome.webview.postMessage({ type: 'pick_folder', payload: {} }); };
-
-  sessionsEl.onchange = function () {
-    window.chrome.webview.postMessage({ type: 'session_switch', payload: { id: sessionsEl.value } });
+  // ── 会话 / 模型 / 工作目录 / 设置 ─────────────────────────────
+  sessionsEl.onchange = function () { post('session_switch', { id: sessionsEl.value }); };
+  sessionSearchEl.oninput = renderSessions;
+  newSessionEl.onclick = function () { post('session_new', {}); };
+  renameSessionEl.onclick = function () {
+    var cur = sessionsItems.filter(function (s) { return s.id === sessionsEl.value; })[0];
+    var title = window.prompt('会话改名', cur ? (cur.title || '') : '');
+    if (title) post('session_rename', { id: sessionsEl.value, title: title });
   };
-  newSessionEl.onclick = function () { window.chrome.webview.postMessage({ type: 'session_new', payload: {} }); };
-  var delArmed = false;
-  var delTimer = null;
   delSessionEl.onclick = function () {
-    if (!delArmed) {
-      delArmed = true;
-      delSessionEl.textContent = '确认删除？';
-      delTimer = setTimeout(function () { delArmed = false; delSessionEl.textContent = '删除'; }, 4000);
+    if (delSessionEl.dataset.armed === '1') {
+      clearTimeout(window.__delTimer);
+      delSessionEl.dataset.armed = '0';
+      delSessionEl.textContent = '删除';
+      post('session_delete', { id: sessionsEl.value });
       return;
     }
-    clearTimeout(delTimer);
-    delArmed = false;
-    delSessionEl.textContent = '删除';
-    window.chrome.webview.postMessage({ type: 'session_delete', payload: { id: sessionsEl.value } });
+    delSessionEl.dataset.armed = '1';
+    delSessionEl.textContent = '确认删除？';
+    window.__delTimer = setTimeout(function () { delSessionEl.dataset.armed = '0'; delSessionEl.textContent = '删除'; }, 4000);
   };
+
   providerEl.onchange = function () {
     currentProvider = providerEl.value;
     modelEl.innerHTML = '';
@@ -340,6 +616,65 @@
     currentProvider = providerEl.value;
     commitModel();
   };
+
+  visionEl.addEventListener('change', function () { post('setting', { vision: visionEl.checked }); });
+  pickDirEl.onclick = function () { post('pick_folder', {}); };
+  workdirEl.onclick = function () { post('pick_folder', {}); };
+  $('guidepick').onclick = function () {
+    post('pick_folder', {});
+    // 目录选完后 config 会把 needWorkDir 置 false，弹层自动关闭。
+  };
+  $('guideskip').onclick = function () { guideDismissed = true; $('guide').hidden = true; };
+
+  $('settingsbtn').onclick = function () { $('settings').hidden = false; };
+  $('setcancel').onclick = function () { $('settings').hidden = true; };
+  $('setsave').onclick = function () {
+    post('settings_set', {
+      temperature: $('setTemp').value.trim(),
+      systemPrompt: $('setPrompt').value,
+      maxTurns: $('setTurns').value,
+      fontSize: $('setFont').value
+    });
+    document.body.dataset.font = $('setFont').value;
+    $('settings').hidden = true;
+  };
+
+  // ── 收起 / 展开 / 退出 / 拖拽调宽 ─────────────────────────────
+  $('collapsebtn').onclick = function () { post('ui_collapse', { collapsed: true }); };
+  $('expandbtn').onclick = function () { post('ui_collapse', { collapsed: false }); };
+  $('quitbtn').onclick = function () { post('quit', {}); };
+
+  (function () {
+    var r = $('resizer');
+    var dragging = false, lastX = 0;
+    r.addEventListener('pointerdown', function (e) {
+      dragging = true; lastX = e.screenX;
+      r.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    r.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      var dx = e.screenX - lastX;
+      if (dx === 0) return;
+      lastX = e.screenX;
+      post('ui_resize', { dx: dx });
+    });
+    r.addEventListener('pointerup', function (e) {
+      if (!dragging) return;
+      dragging = false;
+      post('ui_resize_end', {});
+    });
+  })();
+
+  // 快捷键：Ctrl+N 新会话 / Esc 停止
+  document.addEventListener('keydown', function (ev) {
+    if (ev.ctrlKey && (ev.key === 'n' || ev.key === 'N')) { ev.preventDefault(); post('session_new', {}); return; }
+    if (ev.key === 'Escape') { if (busy) post('stop', {}); else if (!$('settings').hidden) $('settings').hidden = true; }
+  });
+
+  errtextEl.parentNode.querySelector('#errdismiss').onclick = clearError;
+  post('ui_request', {});
+  setBusy(false);
 })();
 </script>
 </body>

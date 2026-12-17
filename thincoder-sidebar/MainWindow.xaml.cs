@@ -1,6 +1,7 @@
 // 设计 = docs/sidebar/design/PROJECT.md §2 ∥ §3
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Interop;
@@ -12,12 +13,18 @@ namespace ThinCoder.Sidebar
 {
     public partial class MainWindow : Window
     {
-        private const double SidebarWidthDip = 400.0;
+        private const double DefaultWidthDip = 400.0;
+        private const double CollapsedDip = 28.0;
         private const int AppBarCallbackOffset = 0x51;
 
         private AppBarHost _appBar;
         private Bridge _bridge;
         private AgentLoop _agent;
+        private System.Windows.Forms.NotifyIcon _tray;
+        private IntPtr _hwnd;
+
+        private double _widthDip = DefaultWidthDip;
+        private bool _collapsed;
 
         public MainWindow()
         {
@@ -29,11 +36,23 @@ namespace ThinCoder.Sidebar
 
         private void OnSourceInitialized(object sender, EventArgs e)
         {
-            var hwnd = new WindowInteropHelper(this).Handle;
+            var state = StateStore.Load();
+            _widthDip = Math.Max(280, Math.Min(720, state.Width));
+            _collapsed = state.Collapsed;
+
+            _hwnd = new WindowInteropHelper(this).Handle;
+            var hwnd = _hwnd;
             var source = HwndSource.FromHwnd(hwnd);
             if (source != null) source.AddHook(WndProc);
             _appBar = new AppBarHost(hwnd, NativeMethods.WM_USER + AppBarCallbackOffset);
-            _appBar.Register(DipToPixels(SidebarWidthDip));
+            Width = CurrentWidthDip();
+            _appBar.Register(DipToPixels(CurrentWidthDip()));
+            Height = SystemParameters.WorkArea.Height;
+        }
+
+        private double CurrentWidthDip()
+        {
+            return _collapsed ? CollapsedDip : _widthDip;
         }
 
         private int DipToPixels(double dip)
@@ -70,6 +89,7 @@ namespace ThinCoder.Sidebar
 
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
+            SetupTray();
             try
             {
                 var userData = Path.Combine(
@@ -91,6 +111,7 @@ namespace ThinCoder.Sidebar
                 Web.CoreWebView2.WebMessageReceived += OnWebMessage;
                 Web.CoreWebView2.Navigate("https://sidebar.local/index.html");
                 _agent.Initialize();
+                SendUi();
             }
             catch (Exception ex)
             {
@@ -111,6 +132,81 @@ namespace ThinCoder.Sidebar
             }
         }
 
+        // ── 窗口宽度 / 收起 / 托盘 ────────────────────────────────────
+
+        private void ApplyWidth()
+        {
+            var dip = CurrentWidthDip();
+            Width = dip;
+            if (_appBar != null && _appBar.IsRegistered) _appBar.SetWidth(DipToPixels(dip));
+        }
+
+        private void SaveWindowState()
+        {
+            var st = StateStore.Load();
+            st.Width = (int)Math.Round(_widthDip);
+            st.Collapsed = _collapsed;
+            StateStore.Save(st);
+        }
+
+        private void SetCollapsed(bool collapsed)
+        {
+            _collapsed = collapsed;
+            ApplyWidth();
+            SaveWindowState();
+            SendUi();
+        }
+
+        private void SendUi()
+        {
+            if (_bridge == null) return;
+            _bridge.Send("ui", new Dictionary<string, object>
+            {
+                { "collapsed", _collapsed },
+                { "width", _widthDip }
+            });
+        }
+
+        private void SetupTray()
+        {
+            try
+            {
+                _tray = new System.Windows.Forms.NotifyIcon();
+                _tray.Icon = System.Drawing.SystemIcons.Application;
+                _tray.Text = "ThinCoder Sidebar";
+                _tray.Visible = true;
+                var menu = new System.Windows.Forms.ContextMenuStrip();
+                var toggle = new System.Windows.Forms.ToolStripMenuItem("显示/隐藏");
+                toggle.Click += (s, e) => ToggleVisible();
+                var exit = new System.Windows.Forms.ToolStripMenuItem("退出");
+                exit.Click += (s, e) => Close();
+                menu.Items.Add(toggle);
+                menu.Items.Add(exit);
+                _tray.ContextMenuStrip = menu;
+                _tray.DoubleClick += (s, e) => ToggleVisible();
+            }
+            catch
+            {
+                // 托盘失败不影响主窗口。
+            }
+        }
+
+        private void ToggleVisible()
+        {
+            if (Visibility == Visibility.Visible)
+            {
+                Hide();
+                // 隐藏时抬 AppBar（ABM_REMOVE）：不然屏幕上仍留着一条不可见的保留带。
+                if (_appBar != null) _appBar.Dispose();
+            }
+            else
+            {
+                Show();
+                if (_appBar != null) _appBar.Register(DipToPixels(CurrentWidthDip()));
+                ApplyWidth();
+            }
+        }
+
         private void OnWebMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             Dictionary<string, object> msg;
@@ -121,27 +217,88 @@ namespace ThinCoder.Sidebar
             var type = msg.ContainsKey("type") && msg["type"] != null ? msg["type"].ToString() : "";
             var payload = msg.ContainsKey("payload") ? msg["payload"] as Dictionary<string, object> : null;
 
+            // 窗口级消息不依赖 _agent。
+            if (type == "ui_resize" && payload != null)
+            {
+                double dx = 0;
+                if (payload.ContainsKey("dx") && payload["dx"] != null)
+                    double.TryParse(payload["dx"].ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out dx);
+                if (dx != 0 && !_collapsed)
+                {
+                    _widthDip = Math.Max(280, Math.Min(720, _widthDip - dx));
+                    ApplyWidth();
+                }
+                return;
+            }
+            if (type == "ui_resize_end")
+            {
+                SaveWindowState();
+                SendUi();
+                return;
+            }
+            if (type == "ui_collapse")
+            {
+                var collapsed = payload != null && payload.ContainsKey("collapsed") && payload["collapsed"] is bool && (bool)payload["collapsed"];
+                SetCollapsed(collapsed);
+                return;
+            }
+            if (type == "ui_request")
+            {
+                SendUi();
+                return;
+            }
+            if (type == "quit")
+            {
+                Close();
+                return;
+            }
+
             if (_agent == null) return;
 
             if (type == "send" && payload != null && payload.ContainsKey("text"))
             {
-                _agent.Submit(payload["text"] == null ? "" : payload["text"].ToString());
+                var text = payload["text"] == null ? "" : payload["text"].ToString();
+                List<Dictionary<string, object>> attach = null;
+                if (payload.ContainsKey("attach"))
+                {
+                    var arr = payload["attach"] as object[];
+                    if (arr != null)
+                    {
+                        attach = new List<Dictionary<string, object>>();
+                        foreach (var a in arr)
+                        {
+                            var d = a as Dictionary<string, object>;
+                            if (d != null) attach.Add(d);
+                        }
+                    }
+                }
+                _agent.Submit(text, attach);
             }
             else if (type == "stop")
             {
                 _agent.Stop();
+            }
+            else if (type == "retry")
+            {
+                _agent.Retry();
             }
             else if (type == "confirm" && payload != null)
             {
                 var id = payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null;
                 var allow = payload.ContainsKey("allow") && payload["allow"] is bool && (bool)payload["allow"];
                 var allowDesktop = payload.ContainsKey("allowDesktop") && payload["allowDesktop"] is bool && (bool)payload["allowDesktop"];
-                _agent.ResolveConfirm(id, allow, allowDesktop);
+                var allowWrite = payload.ContainsKey("allowWrite") && payload["allowWrite"] is bool && (bool)payload["allowWrite"];
+                var allowCommand = payload.ContainsKey("allowCommand") && payload["allowCommand"] is bool && (bool)payload["allowCommand"];
+                _agent.ResolveConfirm(id, allow, allowDesktop, allowWrite, allowCommand);
             }
             else if (type == "setting" && payload != null)
             {
                 var vision = payload.ContainsKey("vision") && payload["vision"] is bool && (bool)payload["vision"];
                 _agent.SetVision(vision);
+            }
+            else if (type == "settings_set" && payload != null)
+            {
+                _agent.SetSettings(payload);
             }
             else if (type == "pick_folder")
             {
@@ -164,6 +321,12 @@ namespace ThinCoder.Sidebar
             {
                 _agent.DeleteSession(payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null);
             }
+            else if (type == "session_rename" && payload != null)
+            {
+                var id = payload.ContainsKey("id") && payload["id"] != null ? payload["id"].ToString() : null;
+                var title = payload.ContainsKey("title") && payload["title"] != null ? payload["title"].ToString() : null;
+                _agent.RenameSession(id, title);
+            }
             else if (type == "model_set" && payload != null)
             {
                 _agent.SetModel(payload.ContainsKey("model") && payload["model"] != null ? payload["model"].ToString() : null);
@@ -178,6 +341,11 @@ namespace ThinCoder.Sidebar
         {
             if (_appBar != null) _appBar.Dispose();
             if (_agent != null) _agent.Stop();
+            if (_tray != null)
+            {
+                try { _tray.Visible = false; _tray.Dispose(); }
+                catch { }
+            }
         }
     }
 }

@@ -31,13 +31,20 @@ namespace ThinCoder.Sidebar.Agent
             return name == "write_file" || name == "run_command" || name == "desktop_control";
         }
 
-        public static string Summarize(string name, Dictionary<string, object> args)
+        public static string Summarize(string name, Dictionary<string, object> args, ToolContext ctx = null)
         {
             if (name == "write_file")
             {
                 var content = Args.Str(args, "content") ?? "";
-                var preview = content.Length > 160 ? content.Substring(0, 160) + "…" : content;
-                return "写文件 " + Args.Str(args, "path") + "（" + content.Length + " 字符）：\n" + preview;
+                var path = Args.Str(args, "path") ?? "";
+                string before = null;
+                try
+                {
+                    var full = ctx != null ? ResolvePath(ctx, path) : null;
+                    if (full != null && File.Exists(full)) before = File.ReadAllText(full);
+                }
+                catch { }
+                return "写文件 " + path + "（" + content.Length + " 字符）：\n" + DiffPreview(before, content);
             }
             if (name == "run_command") return "执行命令：" + Args.Str(args, "command");
             if (name == "desktop_control")
@@ -114,6 +121,30 @@ namespace ThinCoder.Sidebar.Agent
             return new ToolOutput { Text = slice + note };
         }
 
+        /// <summary>行级差异预览（确认卡用）：公共前后缀之内的变动行用 - / + 列出来。</summary>
+        private static string DiffPreview(string before, string after)
+        {
+            if (before == null) return "（新建文件）" + (after.Length > 200 ? after.Substring(0, 200) + "…" : after);
+            var b = before.Replace("\r\n", "\n").Split('\n');
+            var a = after.Replace("\r\n", "\n").Split('\n');
+            int prefix = 0;
+            while (prefix < b.Length && prefix < a.Length && b[prefix] == a[prefix]) prefix++;
+            int suffix = 0;
+            while (suffix < b.Length - prefix && suffix < a.Length - prefix
+                   && b[b.Length - 1 - suffix] == a[a.Length - 1 - suffix]) suffix++;
+
+            var sb = new StringBuilder();
+            sb.Append("（−").Append(b.Length - prefix - suffix).Append(" / +").Append(a.Length - prefix - suffix).Append(" 行）");
+            const int MaxLines = 24;
+            int shown = 0;
+            for (int i = prefix; i < b.Length - suffix && shown < MaxLines; i++, shown++)
+                sb.Append("\n- ").Append(b[i]);
+            for (int i = prefix; i < a.Length - suffix && shown < MaxLines; i++, shown++)
+                sb.Append("\n+ ").Append(a[i]);
+            if (shown >= MaxLines) sb.Append("\n…");
+            return sb.ToString();
+        }
+
         private static ToolOutput WriteFile(Dictionary<string, object> args, ToolContext ctx)
         {
             var path = ResolvePath(ctx, Args.Str(args, "path"));
@@ -121,12 +152,27 @@ namespace ThinCoder.Sidebar.Agent
             var content = Args.Str(args, "content") ?? "";
 
             var before = File.Exists(path) ? File.ReadAllText(path) : null;
+            var backup = before == null ? "" : Backup(path, before);
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(path, content, new UTF8Encoding(false));
 
             var diff = before == null ? "新建文件" : DiffSummary(before, content);
-            return new ToolOutput { Text = "已写入 " + content.Length + " 字符：" + path + "（" + diff + "）" };
+            return new ToolOutput { Text = "已写入 " + content.Length + " 字符：" + path + "（" + diff + backup + "）" };
+        }
+
+        /// <summary>写前备份旧内容到 ~/.thincoder/sidebar-backups/。</summary>
+        private static string Backup(string path, string before)
+        {
+            try
+            {
+                var dir = Path.Combine(ConfigReader.ConfigDir, "sidebar-backups");
+                Directory.CreateDirectory(dir);
+                var name = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Path.GetFileName(path);
+                File.WriteAllText(Path.Combine(dir, name), before, new UTF8Encoding(false));
+                return "，旧内容备份 " + name;
+            }
+            catch { return ""; }
         }
 
         private static string DiffSummary(string before, string after)
@@ -160,6 +206,7 @@ namespace ThinCoder.Sidebar.Agent
 
             using (var process = new Process { StartInfo = startInfo })
             {
+                var sw = Stopwatch.StartNew();
                 process.Start();
                 var stdoutTask = process.StandardOutput.ReadToEndAsync();
                 var stderrTask = process.StandardError.ReadToEndAsync();
@@ -184,11 +231,34 @@ namespace ThinCoder.Sidebar.Agent
 
                 var stdout = await stdoutTask.ConfigureAwait(false);
                 var stderr = await stderrTask.ConfigureAwait(false);
+                sw.Stop();
                 var text = stdout;
-                if (!string.IsNullOrEmpty(stderr)) text += "\n[stderr]\n" + stderr;
+                if (!string.IsNullOrEmpty(stderr))
+                {
+                    var cleaned = CleanStderr(stderr);
+                    if (cleaned.Length > 0) text += "\n[stderr]\n" + cleaned;
+                }
                 if (timedOut) text += "\n（命令超时：" + CommandTimeoutSeconds + " 秒，已杀进程）";
+                var code = timedOut ? -1 : process.ExitCode;
+                text += "\n[exit=" + code + " ，" + (int)sw.Elapsed.TotalMilliseconds + " ms]";
                 return new ToolOutput { Text = text };
             }
+        }
+
+        /// <summary>剥掉 PowerShell 的 CLIXML 噪音（`#&lt; CLIXML … &lt;/Objs&gt;`）。</summary>
+        private static string CleanStderr(string stderr)
+        {
+            if (string.IsNullOrEmpty(stderr)) return "";
+            var text = stderr;
+            var marker = text.IndexOf("#< CLIXML", StringComparison.Ordinal);
+            if (marker >= 0)
+            {
+                var after = text.IndexOf("</Objs>", marker, StringComparison.Ordinal);
+                text = after >= 0
+                    ? text.Substring(0, marker) + text.Substring(after + "</Objs>".Length)
+                    : text.Substring(0, marker);
+            }
+            return text.Trim();
         }
 
         private static void KillQuietly(Process process)

@@ -37,6 +37,7 @@ namespace ThinCoder.Sidebar.Interop
 
         public bool Register(int widthPx)
         {
+            _disposed = false;
             _widthPx = Math.Max(1, widthPx);
             var data = NewData();
             var ok = NativeMethods.SHAppBarMessage(NativeMethods.ABM_NEW, ref data);
@@ -44,6 +45,15 @@ namespace ThinCoder.Sidebar.Interop
             _registered = true;
             Position();
             return true;
+        }
+
+        /// <summary>改宽度并重排（拖拽 ∥ 收起 ∥ 展开时用）。</summary>
+        public void SetWidth(int widthPx)
+        {
+            var w = Math.Max(1, widthPx);
+            if (w == _widthPx) return;
+            _widthPx = w;
+            Position();
         }
 
         /// <summary>按宽度重定到主屏右缘：QUERYPOS 让系统扣掉任务栏与别的 appbar，再钉回自己的宽度。</summary>

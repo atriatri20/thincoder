@@ -18,7 +18,8 @@ WPF 主线程（STA）
 
 ## 2. 窗口与 AppBar
 
-- 窗口：WPF 无边框窗口（`WindowStyle=None`、`ResizeMode=NoResize`），贴主屏右侧，宽度固定（约 380–420 DIP）。
+- 窗口：WPF 无边框窗口（`WindowStyle=None`、`ResizeMode=NoResize`），贴主屏右侧；宽度可拖（280–720 DIP，默认 400），左边缘 6 DIP 拖拽热点（桥消息驱动，停手时落盘）；可收起成 ~28 DIP 窄条（只留「展开」钮）；宽度与收起态写 `sidebar-state.json`。
+- 托盘：`System.Windows.Forms.NotifyIcon`（系统图标）；菜单「显示/隐藏」「退出」；顶栏「退出」→ `Close()` → `Closing` 走 `ABM_REMOVE`。
 - 注册：`SourceInitialized` 后经 `WindowInteropHelper` 取 HWND，用 `HwndSource.AddHook` 挂消息钩子；P/Invoke `SHAppBarMessage` 走 `ABM_NEW`（带 `uCallbackMessage`）→ `ABM_QUERYPOS` → `ABM_SETPOS`（`uEdge = ABE_RIGHT`）→ `SetWindowPos`。
 - 通知：`ABN_POSCHANGED` 重新 `QUERYPOS` / `SETPOS`；`ABN_FULLSCREENAPP` 按 `lParam` 降或恢复 z-order；`WM_ACTIVATE`、`WM_WINDOWPOSCHANGED` 补发 `ABM_ACTIVATE` / `ABM_WINDOWPOSCHANGED`。
 - 退出：`Closing` 时 `ABM_REMOVE`，让系统恢复工作区。
@@ -31,7 +32,7 @@ WPF 主线程（STA）
 
 - `Microsoft.Web.WebView2.Wpf.WebView2` 控件放进窗口；`EnsureCoreWebView2Async` 后加载本地页面（虚拟主机名映射到安装目录的界面目录）。
 - 桥：`CoreWebView2.WebMessageReceived`（JS→C#）与 `PostWebMessageAsJson`（C#→JS），消息形 `{ type, payload }`。
-- 界面 v1：顶栏（会话选择：新建 ∥ 切换 ∥ 删除；模型选择：渠道 → 模型两级）、对话流、输入框、工具确认卡（含「本会话允许操作桌面」勾）、停止按钮、错误条、设置面板（「本模型支持图像输入」勾，默认关）、图像显示（工具回执里的图显示为缩略图，可点开原图）。
+- 界面 v1：顶栏（收起 ┃ 会话选择：新建 ∥ 切换 ∥ 删除 ∥ 改名 ∥ 搜索；模型选择：渠道 → 模型两级；退出钮）、对话流（Markdown 渲染：标题/列表/粗体/行内码/围栏代码块 + 复制代码）、输入框（可附图片/文本附件）、工具确认卡（「本会话允许「操作桌面/写文件/执行命令」」三个勾）、停止按钮、错误条（含「重试」）、设置面板（温度/系统提示/最大回合数/字号）、页脚（「本模型支持图像输入」勾 ∥ 工作目录 ∥ 用量 ∥ 版本）、用量（会话 token 估数）、图像显示（缩略图可点开原图）、首启工作目录引导弹层。
 - 密钥边界：`apiKey` 只在 C# 侧用于构造出站请求头；不过桥（不进 `PostWebMessageAsJson` 的 payload）、不进界面、不写日志、不进错误条。
 
 ## 4. .NET agent
@@ -43,14 +44,25 @@ WPF 主线程（STA）
   - 命令：`run_command`（`command`；`powershell.exe`，工作目录 = 选定工作目录）——先出确认卡。
   - 图像：`read_image`（`path`；png/jpg/gif/webp，>15MB 或 bmp 拒；svg 按文本返回）、`screen_capture`（可选 `region`，形 `x,y,width,height`）——只读取，不询问。
   - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
-  - 视觉门：三件图像相关工具都要求模型能看图；未勾「本模型支持图像输入」时本地显式拒绝、不发带图请求，错误文本写明「没有画面、请如实说看不到，不要猜测」（不把锅甩给模型能力）；设置里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
+  - 视觉门：三件图像相关工具都要求模型能看图；未勾「本模型支持图像输入」时本地显式拒绝、不发带图请求，错误文本写明「没有画面、请如实说看不到，不要猜测」（不把锅甩给模型能力）；页脚里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
   - 诚实约束（系统提示）：工具返回错误或没返回图像时，照实告诉用户并停下，绝不猜测/编造（如没拿到画面就不描述屏幕）。
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示缩略图（点开原图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
 - 取消：`CancellationTokenSource` 贯穿 SSE 读与工具执行；停止按钮取消。
-- 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动；回答进行中不允许切换（报错提示先停止）；启动时载入最近更新的一份。
+- 会话：每个会话持有自己的 `messages`、标题（首句前 24 字）、模型引用；落盘 `~/.thincoder/sidebar-sessions/<id>.json`；新建 ∥ 切换 ∥ 删除由桥消息驱动（回答中切换/新建先取消当前回答，见下）；启动时载入最近更新的一份。
 - 模型选择：默认 `defaultModel`；顶栏两级（渠道 → 模型），模型清单来自 `GET {baseURL}/models`（openai 形＋Bearer，解析 `data[].id`；失败给出原因并保留 `defaultModel` 可用）；界面里显示的组合就是当前选择（换渠道后默认选中的模型项也提交）；选中值存 `sidebar-state.json` 的 `currentModel`（`provider:model`）。
 - 错误：模型或渠道出错（HTTP 非 2xx、连不上、流中断）⇒ 错误条显示真实报文文本并停掉转圈；不重试、不静默吞。异常链展开（外层的「发送请求时出错」不够，带上 `InnerException` 真因与目标 URL）；用户点停止引起的取消不报错（走「已停止」）。
 - 停止：用户点停止 ⇒ 取消 `CancellationTokenSource`，流停止并在该条消息末尾提示「已停止」。
+- 重试：错误条上的「重试」⇒ 丢弃最后一条用户消息之后的 assistant/tool 项，从那条用户消息重跑（不新增用户气泡）。
+- 视觉按模型：「本模型支持图像输入」以 `provider:model` 为单位存在 `sidebar-state.json` 的 `visionModels[]`（旧布尔字段做迁移：true → 记为当前模型）。
+- 本会话允许：`write_file` 与 `run_command` 各一个会话级允许（默认关，会话结束失效，不落盘）。
+- 附件：用户在输入框附的图/文本作为 content parts 进本轮 user 消息；图像附件走视觉门（未启用则拒）。
+- 回答中切会话：切换前先取消当前回答（标「已停止」）；`RunAsync` 持有自己那份 session 引用，不串会话。
+- 命令回执：含 exit code 与耗时；stderr 剥掉 PowerShell CLIXML（`#< CLIXML` 起段）与首用模块进度噪音。
+- 写文件：确认卡带行级 diff（新建则标「新建」）；写入前把旧内容备份到 `~/.thincoder/sidebar-backups/<时间戳>-<文件名>`。
+- 会话：可改名（`index.json` 同步）、可按关键字搜索；会话里图像落盘 `~/.thincoder/sidebar-sessions/images/<id>.png`，messages 里存 `sidebarimg://<id>`，发请求前物化为 data URL，回放时回读缩略图（JSON 不再内嵌 base64）。
+- 设置：温度、系统提示、最大回合数、字号存 `sidebar-state.json`（温度覆盖 `modelParams.temperature`；系统提示为空用默认；`MaxTurns` 默认 12）。
+- 用量：会话 token 估算（全部消息字符/4）送界面（不读 SSE usage 字段）。
+- 日志与版本：`~/.thincoder/sidebar-logs/sidebar.log`（只记 URL/状态/工具名/错误，不记密钥/请求体）；版本号在 Assemb lyVersion 与界面底栏。
 
 ## 5. 配置读取（只读子集）
 
@@ -60,7 +72,8 @@ WPF 主线程（STA）
 - `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
 - `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
 - 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
-- 不写 `config.json`：侧栏自己的少量状态（工作目录、当前模型 `currentModel`、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；会话另存 `.thincoder/sidebar-sessions/<id>.json`；栏宽是常量；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
+- 不写 `config.json`：侧栏自己的少量状态写 `.thincoder` 下的 `sidebar-state.json`：`workdir`、`workdirChosen`、`currentModel`、`width`、`collapsed`、`visionModels[]`、`temperature`、`systemPrompt`、`maxTurns`、`fontSize`；「本会话允许…」是会话态、不落盘（会话结束失效）。
+- 会话与附属文件：会话 `~/.thincoder/sidebar-sessions/<id>.json` + `index.json`；图像 `~/.thincoder/sidebar-sessions/images/<id>.png`；写文件备份 `~/.thincoder/sidebar-backups/`；日志 `~/.thincoder/sidebar-logs/sidebar.log`。
 - 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
 
 ## 6. 发行
