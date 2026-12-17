@@ -1,0 +1,109 @@
+// 设计 = docs/sidebar/design/PROJECT.md §4
+using System.Collections.Generic;
+
+namespace ThinCoder.Sidebar.Agent
+{
+    /// <summary>v1 六件工具的 OpenAI function 定义（JSON Schema）。</summary>
+    internal static class ToolCatalog
+    {
+        public static List<object> Definitions()
+        {
+            var list = new List<object>();
+
+            list.Add(Function(
+                "read_file",
+                "Read a UTF-8 text file. Returns its content (optionally a slice).",
+                Props(
+                    "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Path (absolute, or relative to the workdir)" } },
+                    "offset", new Dictionary<string, object> { { "type", "integer" }, { "description", "0-based character offset" } },
+                    "limit", new Dictionary<string, object> { { "type", "integer" }, { "description", "Max characters to return" } }),
+                new[] { "path" }));
+
+            list.Add(Function(
+                "write_file",
+                "Write a text file (overwrites). Requires user confirmation.",
+                Props(
+                    "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Path to write" } },
+                    "content", new Dictionary<string, object> { { "type", "string" }, { "description", "Full file content" } }),
+                new[] { "path", "content" }));
+
+            list.Add(Function(
+                "run_command",
+                "Run a PowerShell command in the workdir. Requires user confirmation.",
+                Props(
+                    "command", new Dictionary<string, object> { { "type", "string" }, { "description", "PowerShell command line" } }),
+                new[] { "command" }));
+
+            list.Add(Function(
+                "read_image",
+                "Read an image file (png/jpg/gif/webp, <=15MB) and return it for viewing.",
+                Props(
+                    "path", new Dictionary<string, object> { { "type", "string" }, { "description", "Image path" } }),
+                new[] { "path" }));
+
+            list.Add(Function(
+                "screen_capture",
+                "Capture the screen (or a region) as a PNG image.",
+                Props(
+                    "region", new Dictionary<string, object> { { "type", "string" }, { "description", "Optional x,y,width,height in screen pixels" } }),
+                new string[0]));
+
+            list.Add(Function(
+                "desktop_control",
+                "Operate the Windows desktop: move/click/drag/scroll the mouse, type text, press keys or hotkeys, bring a window to the foreground. Requires user confirmation.",
+                Props(
+                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "move | click | double | right | middle | down | up | scroll | drag | type | key | hotkey | focus" } },
+                    "x", new Dictionary<string, object> { { "type", "integer" }, { "description", "Screen X (physical pixels)" } },
+                    "y", new Dictionary<string, object> { { "type", "integer" }, { "description", "Screen Y (physical pixels)" } },
+                    "clicks", new Dictionary<string, object> { { "type", "integer" }, { "description", "Click count" } },
+                    "amount", new Dictionary<string, object> { { "type", "integer" }, { "description", "Scroll notches (positive = up)" } },
+                    "toX", new Dictionary<string, object> { { "type", "integer" }, { "description", "Drag end X" } },
+                    "toY", new Dictionary<string, object> { { "type", "integer" }, { "description", "Drag end Y" } },
+                    "steps", new Dictionary<string, object> { { "type", "integer" }, { "description", "Drag steps" } },
+                    "text", new Dictionary<string, object> { { "type", "string" }, { "description", "Text to type" } },
+                    "key", new Dictionary<string, object> { { "type", "string" }, { "description", "Key name (Enter, Tab, Escape, ...) or a single character" } },
+                    "modifiers", new Dictionary<string, object> { { "type", "array" }, { "items", new Dictionary<string, object> { { "type", "string" } } }, { "description", "Ctrl | Alt | Shift | Meta" } },
+                    "window", new Dictionary<string, object> { { "type", "string" }, { "description", "Window title (focus action)" } },
+                    "verify", new Dictionary<string, object> { { "type", "boolean" }, { "description", "Attach a full-screen readback image" } }),
+                new[] { "action" }));
+
+            return list;
+        }
+
+        private static Dictionary<string, object> Function(
+            string name,
+            string description,
+            Dictionary<string, object> properties,
+            string[] required)
+        {
+            var parameters = new Dictionary<string, object>
+            {
+                { "type", "object" },
+                { "properties", properties },
+                { "required", required }
+            };
+            return new Dictionary<string, object>
+            {
+                { "type", "function" },
+                {
+                    "function", new Dictionary<string, object>
+                    {
+                        { "name", name },
+                        { "description", description },
+                        { "parameters", parameters }
+                    }
+                }
+            };
+        }
+
+        private static Dictionary<string, object> Props(params object[] pairs)
+        {
+            var props = new Dictionary<string, object>();
+            for (int i = 0; i + 1 < pairs.Length; i += 2)
+            {
+                props[(string)pairs[i]] = pairs[i + 1];
+            }
+            return props;
+        }
+    }
+}

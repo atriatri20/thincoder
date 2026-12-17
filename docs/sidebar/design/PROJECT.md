@@ -52,19 +52,21 @@ WPF 主线程（STA）
 ## 5. 配置读取（只读子集）
 
 - 源：用户主目录下 `.thincoder` 的 `config.json`（与 CLI / VS Code 扩展 / Desktop 同一份）。
-- 读的键：`providers[]`（`name`、`baseURL`、`apiKey`、`format`、`chatPath`、`headers`、`proxy`）、`defaultModel`（`provider:model`）、`modelParams`、`modelContext`。
-- 归一：去掉 baseURL 尾斜杠；`${env:VAR}` 解析；`~` 展开；`model` 与 `context` 键已退役不读。
+- 读的键：`providers[]`（`name`、`baseURL`、`apiKey`、`format`、`chatPath`、`headers`）、`defaultModel`（`provider:model`）、`modelParams.temperature`。v1 **不读** `proxy` 与 `modelContext`（没有代理实现、没有压缩面）——provider 带 `proxy:true` 时界面明示「v1 不代理」（不静默略过）。
+- 归一：去掉 baseURL 尾斜杠；`${env:VAR}` 解析（apiKey 与 headers 同法）；`~` 展开；`model` 与 `context` 键已退役不读。
 - `${env:VAR}` 未设置 ⇒ 明确报错：点名变量名与所属 provider，拒绝发起请求；不把空值或字面量 `${env:VAR}` 发出去。
 - `format` 不是 `openai` ⇒ 明确报「不支持该渠道格式」。
 - 配置不可用：`config.json` 不存在、读不了或 JSON 解析失败 ⇒ 界面顶部错误条说明真因（未找到 / 读不了 / 解析失败）与路径，不发起模型请求；不在侧栏里新建或修改配置（只读）。配置不可用与 `format` 不支持分开判、分开报。
-- 不写 `config.json`：侧栏自己的少量状态（工作目录、栏宽、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
+- 不写 `config.json`：侧栏自己的少量状态（工作目录、设置里的「本模型支持图像输入」勾）另存 `.thincoder` 下的 `sidebar-state.json`；栏宽是常量；「本会话允许操作桌面」是会话态、不落盘（会话结束失效）。
 - 端差（明确裁定）：.NET 端调不到核的 `loadConfig()`（JS/Node 实现），只能自持一个只读子集；因此上面列的归一（去 baseURL 尾斜杠、`${env:VAR}` 解析、`~` 展开、退役键不读）都由本端自写。`docs/core/design/CONFIG.md` §5.7 的判据原文是「端侧不得复刻核的装载期归一规则」（理由：核改规则时端侧静默不跟随），本端正是不得已复刻——所以把子集面钉死在本条（键名逐条列出），核的归一规则变化时由本档同轮更新；键语义与核同义由 `docs/core/design/CONFIG.md` 与 `docs/core/design/PROVIDER.md` 背书。
 
 ## 6. 发行
 
-- `thincoder-sidebar/`：SDK-style `net48` + `UseWPF` 的 csproj；NuGet 只有 `Microsoft.Web.WebView2`。
+- `thincoder-sidebar/`：SDK-style `net48` + `UseWPF` 的 csproj；NuGet 只有 `Microsoft.Web.WebView2`（加仅构建期的 `Microsoft.NETFramework.ReferenceAssemblies`）。
+- 框架引用：`System.Web` ∥ `System.Web.Extensions`（自带 `JavaScriptSerializer`，不引 System.Text.Json）∥ `System.Net.Http` ∥ `System.Drawing` ∥ `System.Windows.Forms`（UseWindowsForms，仅目录选择对话框）；XAML 编译要 `System.Web` 在参考集里（缺则报 MC1000）。
 - 产物：`ThinCoderSidebar.exe` 加 WebView2 控件 dll 与 `WebView2Loader.dll`（x64）——几 MB；不携带 .NET 运行时。
 - 构建：`dotnet build`（缺 .NET Framework 引用程序集时加 `Microsoft.NETFramework.ReferenceAssemblies`）。
+- 自检：`ThinCoderSidebar.exe --selftest`（纯逻辑、无 UI；退出码 0 ∥ 1）。
 - Win10 没有 WebView2 运行时 ⇒ 提示并给 Evergreen bootstrapper。
 
 ## 7. 验证

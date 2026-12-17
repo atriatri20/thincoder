@@ -81,7 +81,7 @@ Sidebar（ThinCoder Sidebar，中文「侧栏」）是 Windows 桌面右侧的�
 
 | 契约 | 适用 | 说明 |
 |---|---|---|
-| C1 配置共享 | 适用（只读） | 读用户配置的子集：`providers[]`、`defaultModel`、`modelParams`、`modelContext`；敏感值支持 `${env:VAR}` 引用，路径支持 `~` 展开 |
+| C1 配置共享 | 适用（只读） | 读用户配置的子集：`providers[]`、`defaultModel`、`modelParams`；`modelContext` ∥ `proxy` v1 不读（无压缩面 ∥ 不代理）；敏感值支持 `${env:VAR}` 引用，路径支持 `~` 展开 |
 | C4 自定义协议 | 部分适用 | v1 只支持 `openai` 形 SSE 渠道；`anthropic` / `google` / `responses` 形明确报不支持 |
 | C2 会话共享 | 不适用（v1） | 对话不落盘，重启即新会话 |
 | C3 Provider 预设、C5–C8 渠道与模型选择 | 不适用（v1） | 端侧不自建预设表，也不改渠道与密钥（配置只读） |

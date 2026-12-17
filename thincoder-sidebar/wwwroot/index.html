@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>ThinCoder Sidebar</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #16181d; color: #e6e8ec; font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #header { padding: 8px 12px; border-bottom: 1px solid #262a33; font-size: 12px; color: #9aa3b2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #error { padding: 8px 12px; background: #3a1d1d; color: #ffb4b4; border-bottom: 1px solid #5a2a2a; white-space: pre-wrap; word-break: break-word; }
+  #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 100%; white-space: pre-wrap; word-break: break-word; }
+  .user { align-self: flex-end; background: #24406b; padding: 6px 10px; border-radius: 10px 10px 2px 10px; }
+  .assistant { align-self: flex-start; background: #1f232b; padding: 6px 10px; border-radius: 10px 10px 10px 2px; }
+  .tool { align-self: flex-start; background: #1a2530; border: 1px solid #26384a; padding: 6px 10px; border-radius: 6px; color: #a9c7e0; font-size: 12px; max-height: 220px; overflow: auto; }
+  .confirm { align-self: stretch; background: #2a2417; border: 1px solid #5a4a24; padding: 8px 10px; border-radius: 8px; }
+  .confirm button { margin-right: 8px; margin-top: 6px; }
+  button { background: #2b3442; color: #e6e8ec; border: 1px solid #3a4557; border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #2f5d9e; border-color: #3f74bd; }
+  #composer { padding: 10px 12px; border-top: 1px solid #262a33; display: flex; gap: 6px; align-items: flex-end; }
+  #input { flex: 1; resize: none; background: #0f1115; color: #e6e8ec; border: 1px solid #2a3140; border-radius: 8px; padding: 6px 8px; font: inherit; }
+  #footer { padding: 0 12px 8px; font-size: 12px; color: #7d8798; display: flex; gap: 12px; align-items: center; }
+  #footer label { display: flex; gap: 4px; align-items: center; }
+  .img-thumb { max-width: 100%; border: 1px solid #2a3140; border-radius: 6px; margin-top: 6px; display: block; }
+</style>
+</head>
+<body>
+  <div id="header"><span id="status">连接中…</span></div>
+  <div id="error" hidden></div>
+  <div id="messages"></div>
+  <div id="footer">
+    <label><input type="checkbox" id="vision" /> 本模型支持图像输入</label>
+    <span id="workdir"></span>
+    <button id="pickdir">选目录</button>
+  </div>
+  <div id="composer">
+    <textarea id="input" rows="2" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）"></textarea>
+    <button id="stop" disabled>停止</button>
+    <button id="send" class="primary">发送</button>
+  </div>
+<script>
+(function () {
+  var messagesEl = document.getElementById('messages');
+  var inputEl = document.getElementById('input');
+  var sendEl = document.getElementById('send');
+  var stopEl = document.getElementById('stop');
+  var errorEl = document.getElementById('error');
+  var statusEl = document.getElementById('status');
+  var workdirEl = document.getElementById('workdir');
+  var visionEl = document.getElementById('vision');
+  var pickDirEl = document.getElementById('pickdir');
+
+  var current = null;   // 当前流式 assistant 气泡
+  var busy = false;
+
+  function scrollDown() { messagesEl.scrollTop = messagesEl.scrollHeight; }
+
+  function add(cls, text) {
+    var el = document.createElement('div');
+    el.className = 'msg ' + cls;
+    if (text) el.textContent = text;
+    messagesEl.appendChild(el);
+    scrollDown();
+    return el;
+  }
+
+  function setBusy(next) {
+    busy = next;
+    sendEl.disabled = next;
+    stopEl.disabled = !next;
+  }
+
+  function showError(text) {
+    errorEl.hidden = false;
+    errorEl.textContent = text;
+  }
+
+  function clearError() { errorEl.hidden = true; errorEl.textContent = ''; }
+
+  function finishStream() {
+    current = null;
+    setBusy(false);
+  }
+
+  function handleMessage(msg) {
+    if (!msg || !msg.type) return;
+    var p = msg.payload || {};
+
+    if (msg.type === 'config') {
+      if (p.error) { statusEl.textContent = '配置不可用'; showError(p.error); setBusy(false); return; }
+      statusEl.textContent = (p.provider || '') + ' · ' + (p.model || '');
+      if (p.needWorkDir) statusEl.textContent += ' · 还没选工作目录（点「选目录」）';
+      if (p.warning) statusEl.textContent += ' · ' + p.warning;
+      workdirEl.textContent = p.workdir || '';
+      visionEl.checked = !!p.vision;
+      return;
+    }
+    if (msg.type === 'delta') {
+      if (!current) current = add('assistant', '');
+      current.textContent += p.text || '';
+      scrollDown();
+      return;
+    }
+    if (msg.type === 'done') {
+      if (p.stopped && current) current.textContent += '\n（已停止）';
+      finishStream();
+      return;
+    }
+    if (msg.type === 'error') {
+      showError(p.message || '未知错误');
+      finishStream();
+      return;
+    }
+    if (msg.type === 'tool_result') {
+      var box = add('tool', '[' + (p.name || 'tool') + '] ' + (p.text || ''));
+      if (p.image) {
+        var img = document.createElement('img');
+        img.className = 'img-thumb';
+        img.src = p.image;
+        img.title = '点击切换缩略图 / 原图';
+        img.onclick = function () { img.style.maxWidth = img.style.maxWidth === 'none' ? '100%' : 'none'; };
+        box.appendChild(img);
+      }
+      return;
+    }
+    if (msg.type === 'confirm') {
+      var card = document.createElement('div');
+      card.className = 'msg confirm';
+      var label = document.createElement('div');
+      label.textContent = '要执行：' + (p.summary || p.tool);
+      card.appendChild(label);
+      var desktopChk = null;
+      if (p.desktopOption) {
+        var wrap = document.createElement('label');
+        wrap.style.display = 'block';
+        wrap.style.marginTop = '6px';
+        desktopChk = document.createElement('input');
+        desktopChk.type = 'checkbox';
+        wrap.appendChild(desktopChk);
+        wrap.appendChild(document.createTextNode(' 本会话允许操作桌面（不再逐动作确认）'));
+        card.appendChild(wrap);
+      }
+      var yes = document.createElement('button');
+      yes.textContent = '允许';
+      yes.className = 'primary';
+      var no = document.createElement('button');
+      no.textContent = '拒绝';
+      yes.onclick = function () { replyConfirm(p.id, true, card, desktopChk && desktopChk.checked); };
+      no.onclick = function () { replyConfirm(p.id, false, card, false); };
+      card.appendChild(yes); card.appendChild(no);
+      messagesEl.appendChild(card);
+      scrollDown();
+    }
+  }
+
+  function replyConfirm(id, allow, card, allowDesktop) {
+    var buttons = card.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
+    window.chrome.webview.postMessage({ type: 'confirm', payload: { id: id, allow: allow, allowDesktop: !!allowDesktop } });
+  }
+
+  function submit() {
+    var text = inputEl.value.trim();
+    if (!text || busy) return;
+    inputEl.value = '';
+    clearError();
+    add('user', text);
+    setBusy(true);
+    window.chrome.webview.postMessage({ type: 'send', payload: { text: text } });
+  }
+
+  sendEl.onclick = submit;
+  stopEl.onclick = function () { window.chrome.webview.postMessage({ type: 'stop', payload: {} }); };
+  inputEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
+  });
+
+  window.chrome.webview.addEventListener('message', function (ev) { handleMessage(ev.data); });
+
+  visionEl.addEventListener('change', function () {
+    window.chrome.webview.postMessage({ type: 'setting', payload: { vision: visionEl.checked } });
+  });
+  pickDirEl.onclick = function () { window.chrome.webview.postMessage({ type: 'pick_folder', payload: {} }); };
+})();
+</script>
+</body>
+</html>

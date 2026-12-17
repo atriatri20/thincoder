@@ -1,0 +1,173 @@
+// 设计 = docs/sidebar/design/PROJECT.md §4
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ThinCoder.Sidebar.Agent
+{
+    internal sealed class ToolCall
+    {
+        public string Id = "";
+        public string Name = "";
+        public string Arguments = "";
+    }
+
+    internal sealed class ChatResult
+    {
+        public string Content = "";
+        public List<ToolCall> ToolCalls = new List<ToolCall>();
+        public string Error;
+    }
+
+    /// <summary>
+    /// OpenAI 形 `{baseURL}{chatPath ?? "/chat/completions"}` 的 SSE 客户端。
+    /// .NET Framework 4.8 的坑（SO 76365654）：HttpClient 默认约 60 秒断流——故 Timeout=Infinite + ResponseHeadersRead 流式读。
+    /// </summary>
+    internal sealed class OpenAiClient
+    {
+        private static readonly HttpClient Http = CreateClient();
+
+        private static HttpClient CreateClient()
+        {
+            var client = new HttpClient();
+            client.Timeout = Timeout.InfiniteTimeSpan;
+            return client;
+        }
+
+        public async Task<ChatResult> StreamAsync(
+            SidebarSettings settings,
+            List<Dictionary<string, object>> messages,
+            object tools,
+            Action<string> onDelta,
+            CancellationToken ct)
+        {
+            var result = new ChatResult();
+            var path = string.IsNullOrEmpty(settings.Provider.ChatPath) ? "/chat/completions" : settings.Provider.ChatPath;
+            var url = settings.Provider.BaseUrl + path;
+
+            var body = new Dictionary<string, object>
+            {
+                { "model", settings.Model },
+                { "stream", true },
+                { "messages", messages }
+            };
+            if (tools != null) body["tools"] = tools;
+            if (settings.Temperature.HasValue) body["temperature"] = settings.Temperature.Value;
+
+            var request = new HttpRequestMessage(HttpMethod.Post, url);
+            request.Content = new StringContent(Json.Stringify(body), Encoding.UTF8, "application/json");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Provider.ApiKey);
+            foreach (var kv in settings.Provider.Headers) request.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+
+            HttpResponseMessage response;
+            try
+            {
+                response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                result.Error = ex.Message;
+                return result;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                result.Error = "HTTP " + (int)response.StatusCode + " " + response.ReasonPhrase + " " + Truncate(errText, 500);
+                return result;
+            }
+
+            var toolMap = new Dictionary<int, ToolCall>();
+            var sawDone = false;
+            using (response)
+            {
+                var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    while (true)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var line = await reader.ReadLineAsync().ConfigureAwait(false);
+                        if (line == null) break;
+                        if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                        var payload = line.Substring(5).Trim();
+                        if (payload == "[DONE]") { sawDone = true; break; }
+                        if (payload.Length == 0) continue;
+
+                        Dictionary<string, object> chunk;
+                        try { chunk = Json.ParseObject(payload); }
+                        catch { continue; }
+                        if (chunk == null) continue;
+                        Accumulate(chunk, result, toolMap, onDelta);
+                    }
+                }
+            }
+
+            // 没有 [DONE] 就 EOF = 流中断；不要把它当完整回答（设计 §4「流中断 ⇒ 真实报错」）。
+            if (!sawDone && !ct.IsCancellationRequested)
+            {
+                result.Error = "流中断：没有收到 [DONE]（连接提前结束）";
+                return result;
+            }
+
+            foreach (var kv in toolMap) result.ToolCalls.Add(kv.Value);
+            return result;
+        }
+
+        private static void Accumulate(
+            Dictionary<string, object> chunk,
+            ChatResult result,
+            Dictionary<int, ToolCall> toolMap,
+            Action<string> onDelta)
+        {
+            var choices = chunk.ContainsKey("choices") ? chunk["choices"] as object[] : null;
+            if (choices == null || choices.Length == 0) return;
+            var choice = choices[0] as Dictionary<string, object>;
+            if (choice == null) return;
+            var delta = choice.ContainsKey("delta") ? choice["delta"] as Dictionary<string, object> : null;
+            if (delta == null) return;
+
+            if (delta.ContainsKey("content") && delta["content"] != null)
+            {
+                var text = delta["content"].ToString();
+                if (text.Length > 0)
+                {
+                    result.Content += text;
+                    if (onDelta != null) onDelta(text);
+                }
+            }
+
+            var calls = delta.ContainsKey("tool_calls") ? delta["tool_calls"] as object[] : null;
+            if (calls == null) return;
+
+            foreach (var raw in calls)
+            {
+                var call = raw as Dictionary<string, object>;
+                if (call == null) continue;
+
+                int index = 0;
+                if (call.ContainsKey("index") && call["index"] != null) int.TryParse(call["index"].ToString(), out index);
+
+                ToolCall tc;
+                if (!toolMap.TryGetValue(index, out tc)) { tc = new ToolCall(); toolMap[index] = tc; }
+                if (call.ContainsKey("id") && call["id"] != null) tc.Id = call["id"].ToString();
+
+                var fn = call.ContainsKey("function") ? call["function"] as Dictionary<string, object> : null;
+                if (fn == null) continue;
+                if (fn.ContainsKey("name") && fn["name"] != null) tc.Name = fn["name"].ToString();
+                if (fn.ContainsKey("arguments") && fn["arguments"] != null) tc.Arguments += fn["arguments"].ToString();
+            }
+        }
+
+        private static string Truncate(string text, int max)
+        {
+            if (text == null) return "";
+            return text.Length <= max ? text : text.Substring(0, max) + "…";
+        }
+    }
+}

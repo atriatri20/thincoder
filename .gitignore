@@ -47,3 +47,7 @@ thincoder-server/config.json
 thincoder-server/config/
 thincoder-server/backups/
 thincoder-server/public/box-shell/
+
+# thincoder-sidebar（.NET 构建产物——不进 git）
+thincoder-sidebar/bin/
+thincoder-sidebar/obj/

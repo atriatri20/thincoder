@@ -1,0 +1,116 @@
+// 设计 = docs/sidebar/design/PROJECT.md §7
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using ThinCoder.Sidebar.Agent;
+
+namespace ThinCoder.Sidebar
+{
+    /// <summary>`--selftest` 的纯逻辑自检：配置只读子集、Json、工具目录、参数取值。</summary>
+    internal static class SelfTest
+    {
+        private static int _failed;
+
+        public static bool Run()
+        {
+            _failed = 0;
+            TestJsonRoundtrip();
+            TestConfigHappyPath();
+            TestConfigEnvVar();
+            TestConfigUnsupportedFormat();
+            TestConfigMissingDefaultModel();
+            TestCatalogCount();
+            TestArgs();
+
+            Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
+            return _failed == 0;
+        }
+
+        private static void Check(string name, bool condition)
+        {
+            if (condition) return;
+            _failed++;
+            Console.WriteLine("FAIL " + name);
+        }
+
+        private static void TestJsonRoundtrip()
+        {
+            var obj = Json.ParseObject(Json.Stringify(new Dictionary<string, object> { { "a", 1 }, { "b", "x" } }));
+            Check("json.roundtrip", obj != null && obj["b"].ToString() == "x");
+        }
+
+        private static void TestConfigHappyPath()
+        {
+            var path = WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:model-a\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test/v1/\",\"apiKey\":\"k\",\"format\":\"openai\"}]," +
+                "\"modelParams\":{\"temperature\":0.3}}");
+            var s = ConfigReader.Load(path);
+            Check("config.happy.error", s.Error == null);
+            Check("config.happy.model", s.Model == "model-a");
+            Check("config.happy.trim", s.Provider != null && s.Provider.BaseUrl == "https://example.test/v1");
+            Check("config.happy.key", s.Provider != null && s.Provider.ApiKey == "k");
+            Check("config.happy.temperature", s.Temperature.HasValue && Math.Abs(s.Temperature.Value - 0.3) < 0.0001);
+
+            var path2 = WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:model-a\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test/v1\",\"apiKey\":\"k\"}]}");
+            var s2 = ConfigReader.Load(path2);
+            Check("config.happy.default-format", s2.Error == null && s2.Provider.Format == "openai");
+        }
+
+        private static void TestConfigEnvVar()
+        {
+            Environment.SetEnvironmentVariable("SIDEBAR_SELFTEST_KEY", "env-value");
+            var ok = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"${env:SIDEBAR_SELFTEST_KEY}\"}]}"));
+            Check("config.env.resolved", ok.Error == null && ok.Provider.ApiKey == "env-value");
+
+            Environment.SetEnvironmentVariable("SIDEBAR_SELFTEST_MISSING", null);
+            var missing = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"${env:SIDEBAR_SELFTEST_MISSING}\"}]}"));
+            Check("config.env.missing-error", missing.Error != null && missing.Error.IndexOf("SIDEBAR_SELFTEST_MISSING", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void TestConfigUnsupportedFormat()
+        {
+            var s = ConfigReader.Load(WriteTempConfig("{" +
+                "\"defaultModel\":\"p1:m\"," +
+                "\"providers\":[{\"name\":\"p1\",\"baseURL\":\"https://example.test\",\"apiKey\":\"k\",\"format\":\"anthropic\"}]}"));
+            Check("config.format.unsupported", s.Error != null && s.Error.IndexOf("不支持", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void TestConfigMissingDefaultModel()
+        {
+            var s = ConfigReader.Load(WriteTempConfig("{\"providers\":[]}"));
+            Check("config.defaultModel.missing", s.Error != null && s.Error.IndexOf("defaultModel", StringComparison.Ordinal) >= 0);
+        }
+
+        private static void TestCatalogCount()
+        {
+            Check("catalog.six", ToolCatalog.Definitions().Count == 6);
+        }
+
+        private static void TestArgs()
+        {
+            var args = new Dictionary<string, object> { { "x", 3 }, { "flag", true }, { "mods", new object[] { "ctrl", "shift" } } };
+            Check("args.int", Args.Int(args, "x") == 3);
+            Check("args.flag", Args.Flag(args, "flag"));
+            var mods = Args.StrArray(args, "mods");
+            Check("args.strarray", mods != null && mods.Length == 2 && mods[0] == "ctrl");
+            Check("args.missing", Args.Int(args, "y") == null);
+        }
+
+        private static string WriteTempConfig(string json)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "thincoder-sidebar-selftest");
+            Directory.CreateDirectory(dir);
+            var path = Path.Combine(dir, "config-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(path, json, new UTF8Encoding(false));
+            return path;
+        }
+    }
+}
