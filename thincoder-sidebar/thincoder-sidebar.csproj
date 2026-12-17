@@ -23,6 +23,9 @@
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Drawing" />
+    <!-- UI Automation（net48 自带）：desktop_control 的 tree / find / invoke / set_value / toggle -->
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
   </ItemGroup>
 
   <ItemGroup>

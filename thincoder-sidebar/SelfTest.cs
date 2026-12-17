@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using ThinCoder.Sidebar.Agent;
+using ThinCoder.Sidebar.Interop;
 
 namespace ThinCoder.Sidebar
 {
@@ -28,6 +29,7 @@ namespace ThinCoder.Sidebar
             TestWidthClamp();
             TestZoomMath();
             TestImagePaths();
+            TestDesktopInput();
 
             Console.WriteLine(_failed == 0 ? "selftest: all passed" : "selftest: " + _failed + " failed");
             return _failed == 0;
@@ -174,6 +176,22 @@ namespace ThinCoder.Sidebar
             Check("image.path.traversal", ImageStore.PathOf("../x.png") == null);
             Check("image.path.bad-ext", ImageStore.PathOf(new string('a', 32) + ".bmp") == null);
             Check("image.path.missing", ImageStore.PathOf(new string('a', 32) + ".png") == null);
+        }
+
+        private static void TestDesktopInput()
+        {
+            Check("desktop.vk.left", DesktopInput.VkOf("left") == 0x25);
+            Check("desktop.vk.down", DesktopInput.VkOf("down") == 0x28);
+            Check("desktop.vk.arrowleft", DesktopInput.VkOf("ArrowLeft") == 0x25);
+            Check("desktop.vk.return", DesktopInput.VkOf("return") == 0x0D);
+            Check("desktop.vk.single", DesktopInput.VkOf("a") == 0x41);
+            int nx, ny;
+            DesktopInput.AbsoluteFromScreen(0, 0, 0, 0, 1920, 1080, out nx, out ny);
+            Check("desktop.abs.origin", nx == 0 && ny == 0);
+            DesktopInput.AbsoluteFromScreen(1919, 1079, 0, 0, 1920, 1080, out nx, out ny);
+            Check("desktop.abs.max", nx == 65535 && ny == 65535);
+            DesktopInput.AbsoluteFromScreen(960, 540, 0, 0, 1920, 1080, out nx, out ny);
+            Check("desktop.abs.mid", Math.Abs(nx - 32768) < 60 && Math.Abs(ny - 32768) < 60);
         }
 
         private static void TestArgs()

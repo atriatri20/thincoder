@@ -46,7 +46,9 @@ WPF 主线程（STA）
   - 文件：`read_file`（`path`，可选 `offset`/`limit`）、`write_file`（`path`、`content`）——写先出确认卡。
   - 命令：`run_command`（`command`；`powershell.exe`，工作目录 = 选定工作目录）——先出确认卡。
   - 图像：`read_image`（`path`；png/jpg/gif/webp，>15MB 或 bmp 拒；svg 按文本返回）、`screen_capture`（可选 `region`，形 `x,y,width,height`）——只读取，不询问。
-  - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
+  - 桌面：`desktop_control`（`action` = move / click / double / right / middle / down / up / scroll / drag / type / key / hotkey / focus / tree / find / invoke / set_value / toggle，加 `x`/`y`/`toX`/`toY`/`text`/`key`/`modifiers`/`clicks`/`amount`/`steps`/`window`/`name`/`automationId`/`controlType`/`value`/`depth`/`index`/`verify`）——默认逐动作确认卡；会话内可勾「允许操作桌面」免问（默认关，会话结束失效）。
+  - 桌面输入机制：drag 用 `SendInput` 的绝对坐标移动（`MOUSEEVENTF_MOVE|ABSOLUTE|VIRTUALDESK`，虚拟桌面 0..65535，`AbsoluteFromScreen`）；`SetCursorPos` 生成的移动 Win11 画图不认。键盘动作前 `EnsureForeground`：上次 focus/点击落的顶层窗口若已不是前台就重新提回前台（`AttachThreadInput` 兜底），回执带「焦点已重附」说明；键名别名包括 `left/up/right/down`、`return`、`del`。
+  - UI Automation（net48 自带 `System.Windows.Automation`；引用 `UIAutomationClient`/`UIAutomationTypes`）：`tree`（ControlView 控件树，`depth` 默认 3、最多 200 节点）、`find`（`name` ∥ `automationId` 条件 + `controlType` 后筛，`index` 选第几个；最多列 20 个匹配）、`invoke`（InvokePattern → Toggle → SelectionItem → ExpandCollapse；都没有就先把目标窗提回前台再回退坐标点击控件中心）、`set_value`（ValuePattern；缺 `value` 即拒）、`toggle`（TogglePattern ∥ SelectionItemPattern）；`window` 缺省用前台窗口；所有 UIA 调用放后台线程带 8s 超时（超时回执说明调用可能仍在后台，不要立即重试），失败/找不到控件给可读错误。
   - 视觉门：三件图像相关工具都要求模型能看图；未勾「本模型支持图像输入」时本地显式拒绝、不发带图请求，错误文本写明「没有画面、请如实说看不到，不要猜测」（不把锅甩给模型能力）；页脚里有「本模型支持图像输入」勾（默认关，勾了才允许调）。
   - 诚实约束（系统提示）：工具返回错误或没返回图像时，照实告诉用户并停下，绝不猜测/编造（如没拿到画面就不描述屏幕）。
   - 图像通路：图像进 `messages` 用 OpenAI 内容部形——`{"type":"image_url","image_url":{"url":"data:image/png;base64,…"}}`（与文字部同在一条消息里）；`screen_capture` 与 `desktop_control` 的 `verify` 回执都是「文字 + 一张全屏回读图」；界面在对应回执里显示小缩略图（≤96×72，点开独立查看窗看原图）；`tool_result` 与 `history` 另带 `imageId`（落盘 id，供查看窗取图）；渠道拒收带图请求（HTTP 400）⇒ 显示真实报错。
@@ -84,7 +86,7 @@ WPF 主线程（STA）
 ## 6. 发行
 
 - `thincoder-sidebar/`：SDK-style `net48` + `UseWPF` 的 csproj；NuGet 只有 `Microsoft.Web.WebView2`（加仅构建期的 `Microsoft.NETFramework.ReferenceAssemblies`）。
-- 框架引用：`System.Web` ∥ `System.Web.Extensions`（自带 `JavaScriptSerializer`，不引 System.Text.Json）∥ `System.Net.Http` ∥ `System.Drawing` ∥ `System.Windows.Forms`（UseWindowsForms，仅目录选择对话框）；XAML 编译要 `System.Web` 在参考集里（缺则报 MC1000）。
+- 框架引用：`System.Web` ∥ `System.Web.Extensions`（自带 `JavaScriptSerializer`，不引 System.Text.Json）∥ `System.Net.Http` ∥ `System.Drawing` ∥ `System.Windows.Forms`（UseWindowsForms，仅目录选择对话框）；`UIAutomationClient` ∥ `UIAutomationTypes`（net48 自带，供 desktop_control 的 UI Automation 五动作）；XAML 编译要 `System.Web` 在参考集里（缺则报 MC1000）。
 - 产物：`ThinCoderSidebar.exe` 加 WebView2 控件 dll 与 `WebView2Loader.dll`（x64）——几 MB；不携带 .NET 运行时。
 - 构建：`dotnet build`（缺 .NET Framework 引用程序集时加 `Microsoft.NETFramework.ReferenceAssemblies`）。
 - 自检：`ThinCoderSidebar.exe --selftest`（纯逻辑、无 UI；退出码 0 ∥ 1）。

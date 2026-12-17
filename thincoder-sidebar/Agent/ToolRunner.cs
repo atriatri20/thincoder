@@ -60,6 +60,18 @@ namespace ThinCoder.Sidebar.Agent
                 }
                 else if (action == "key" || action == "hotkey") extra = " " + (Args.Str(args, "key") ?? "");
                 else if (action == "focus") extra = " " + (Args.Str(args, "window") ?? "");
+                else if (action == "tree" || action == "find" || action == "invoke" || action == "set_value" || action == "toggle")
+                {
+                    var target = Args.Str(args, "name") ?? Args.Str(args, "automationId") ?? "";
+                    var win = Args.Str(args, "window");
+                    if (target.Length > 0) extra += " " + target;
+                    if (!string.IsNullOrEmpty(win)) extra += " @" + win;
+                    if (action == "set_value")
+                    {
+                        var val = Args.Str(args, "value") ?? "";
+                        extra += " = \"" + (val.Length > 40 ? val.Substring(0, 40) + "…" : val) + "\"";
+                    }
+                }
                 return "操作桌面：" + action + extra + (x.HasValue ? " (" + x.Value + ", " + y.GetValueOrDefault() + ")" : "");
             }
             return name;

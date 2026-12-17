@@ -50,9 +50,9 @@ namespace ThinCoder.Sidebar.Agent
 
             list.Add(Function(
                 "desktop_control",
-                "Operate the Windows desktop: move/click/drag/scroll the mouse, type text, press keys or hotkeys, bring a window to the foreground. Requires user confirmation.",
+                "Operate the Windows desktop: move/click/drag/scroll the mouse, type text, press keys or hotkeys, bring a window to the foreground. UI Automation actions (tree/find/invoke/set_value/toggle) locate controls by name or automationId without coordinates. Requires user confirmation.",
                 Props(
-                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "move | click | double | right | middle | down | up | scroll | drag | type | key | hotkey | focus" } },
+                    "action", new Dictionary<string, object> { { "type", "string" }, { "description", "move | click | double | right | middle | down | up | scroll | drag | type | key | hotkey | focus | tree | find | invoke | set_value | toggle" } },
                     "x", new Dictionary<string, object> { { "type", "integer" }, { "description", "Screen X (physical pixels)" } },
                     "y", new Dictionary<string, object> { { "type", "integer" }, { "description", "Screen Y (physical pixels)" } },
                     "clicks", new Dictionary<string, object> { { "type", "integer" }, { "description", "Click count" } },
@@ -63,7 +63,13 @@ namespace ThinCoder.Sidebar.Agent
                     "text", new Dictionary<string, object> { { "type", "string" }, { "description", "Text to type" } },
                     "key", new Dictionary<string, object> { { "type", "string" }, { "description", "Key name (Enter, Tab, Escape, ...) or a single character" } },
                     "modifiers", new Dictionary<string, object> { { "type", "array" }, { "items", new Dictionary<string, object> { { "type", "string" } } }, { "description", "Ctrl | Alt | Shift | Meta" } },
-                    "window", new Dictionary<string, object> { { "type", "string" }, { "description", "Window title (focus action)" } },
+                    "window", new Dictionary<string, object> { { "type", "string" }, { "description", "Window title (focus action; optional target window for UIA actions)" } },
+                    "name", new Dictionary<string, object> { { "type", "string" }, { "description", "Control name (UI Automation: find/invoke/set_value/toggle)" } },
+                    "automationId", new Dictionary<string, object> { { "type", "string" }, { "description", "Control AutomationId (UI Automation)" } },
+                    "controlType", new Dictionary<string, object> { { "type", "string" }, { "description", "Control type filter, e.g. Button, Edit, CheckBox (UI Automation)" } },
+                    "value", new Dictionary<string, object> { { "type", "string" }, { "description", "Value to set (set_value)" } },
+                    "depth", new Dictionary<string, object> { { "type", "integer" }, { "description", "UI Automation tree depth (tree; default 3)" } },
+                    "index", new Dictionary<string, object> { { "type", "integer" }, { "description", "Which match to act on when several (UI Automation; default 0)" } },
                     "verify", new Dictionary<string, object> { { "type", "boolean" }, { "description", "Attach a full-screen readback image" } }),
                 new[] { "action" }));
 
