@@ -415,6 +415,14 @@ glob 与 ls 使用图原生工作图交互：完整文件系统清单始终完�
 - **回传形稳定**：多题表单提交后统一按 `formatMultiQuestionAnswers` 格式化为逐题编号 Q&A 字符串（未填项记 `(skipped)`），沿既有 `answer: string | null` 回执契约返回（取消为 `null` / 空串），三端既有 IPC / Webview / Server 应答校验无需增新通道。
 - **跨模式提示词口径统一**：普通模式（`persona-normal.md`）、工程模式（`persona-engineering.md`）、工具路由（`knowledge/tool-operations.md`）、查文档规则（`knowledge/doc-lookup.md`）、提问知识面（`knowledge/tool-question.md`）与规划步（`planning-next-moves.md`）共享同一口径——有已确认范围内的可行默认时走不阻塞在飞提问；常规确认闸走普通文本；遇新范围、互斥路线取舍或无安全默认值的业务分叉（含子代理上抛待裁项）时，在主会话（`depth === 0`）用 `question` 单题或 `questions` 2–4 题表单盘中问清。已裁定的路径、命名、标题、编号与导航细节按最小保真默认直接决定，不问，也不因工具不可用而改用普通文本停等。
 
+### 7.4 timer 的未知参数键拒绝（台账 #300）
+
+`thincoder-core/agent-tools/timer.mjs` 在 `execute` 入口先判参数键：键集取自自身 schema（`timerTool.parameters.properties`），未知键即抛并点名它、列可用键（单键印 `timer: unknown argument: at0 — valid keys: …`，多键印 `timer: unknown arguments: at0, message0 — valid keys: …`）。
+
+判序先于形式解算：拼错的键名若被静默忽略，调用方只会收到「seconds is required … got none」的缺参报错，看不出该改哪个键名（141 号会话里 Qwen4-35B-A3B 连续 21 次传 `at0`/`message0` 全都撞在这句上）。拒时在途表零变动。
+
+**覆盖缺口（待修技术债）**：同一条守卫只有 `ledger-tools.mjs`（P2）、`team-ledger.mjs` 与 `timer.mjs` 三处有；其余工具（`bash`/`read`/`edit`/`ls` 等）仍对未知键静默忽略。需求档 §1 的契约按这个实际覆盖面写，不外推。
+
 ## 8. 验证
 
 验证角色工具表、描述与执行一致、权限与业务负例、批量部分写、git 零/多仓、后台退出、网络失败、SSH 凭据和输出回查。
