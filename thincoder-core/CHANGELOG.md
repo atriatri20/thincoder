@@ -3,6 +3,19 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.6] — 2026-12-18
+
+### Added
+
+- **每个模型请求带 `x-session-id`**：`withUserAgent` 给所有通路（聊天 ∥ Responses ∥ Anthropic ∥ Google ∥ 标题 ∥ 模型清单 ∥ embedding）写 `x-session-id: <getSessionId()>`——进程会话实例 id、每次请求现取、渠道配置不可覆盖（#320）。
+
+### Changed
+
+- **timer 参数面收严**：未知参数键显式拒绝并点名未知键与可用键；`args` 非对象前置拒。
+- **上下文摘要契约收正**：任务清单快照折入压缩摘要（一次性）、A 段任务槽移除；SUMMARIZE_PROMPT 边界与注入措辞同轮收正。
+- **屏捕画光标**：`screen_capture` 截图内绘制光标位置（#308）。
+- **图谱工具文档两处**：`repo_graph` 匹配面边界声明（query 不含源码字符串字面量，字面量穷尽用 `grep`）∥ 相关描述补注（#321 ∥ #322）。
+
 ## [0.12.5] — 2026-12-15
 
 ### Added

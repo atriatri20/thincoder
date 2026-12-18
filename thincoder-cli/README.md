@@ -256,6 +256,9 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.90 (2026-12)
+- **Core `^0.12.6`** — every model request now carries `x-session-id` (per-process session instance id; channel config cannot override); timer rejects unknown parameter keys; compaction summary contract tidied; screen capture draws the cursor. CLI code itself unchanged.
+
 ### 0.12.89 (2026-12)
 - **Core `^0.12.5`** — new `desktop_control` and `screen_capture` tools; browser console/network/select/upload/back/resize/find actions plus single-step `shot`; `read_image` remote fetch (`sshId` + `remotePath`); bash tool description carries the actual executor identity; naked mode tool whitelist (bash / read_image / websearch).
 - The status bar now shows all five work modes; `/naked` and `/config` copy lists the three naked tools.

@@ -2,6 +2,13 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.6] — 2026-12-18
+
+### Changed
+
+- **随核升 0.12.6**：内嵌核带 x-session-id 请求头、timer 参数面收严、上下文摘要契约收正、屏捕画光标、图谱工具文档两处。
+- **依赖核声明收正**：`^0.12.6`（随核本次发行）。
+
 ## [0.12.5] — 2026-12-15
 
 ### Added
