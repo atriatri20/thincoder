@@ -131,7 +131,8 @@ const providerStub = (script) => {
     req.on("data", (chunk) => { raw += chunk })
     req.on("end", () => {
       const turn = requests.length
-      // 留档 = 原始报文 + 解析后的请求体：提醒不在机读线上，读它只能从装配出的请求体里读
+       // 留档 = 原始报文 + 解析后的请求体（请求体仍是主读数通道）；#325 起 B 段提醒随请求落线并留在历史，
+       // 落线面经 flattenHistory 从机读线核对（与档头口径一致）
       let body = null
       try { body = JSON.parse(raw) } catch { body = null }
       requests.push({ raw, body })
