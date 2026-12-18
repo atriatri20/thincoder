@@ -3,6 +3,16 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.7] — 2026-12-18
+
+### Added
+
+- **qwen4-35b-a3b 声明 reasoningEcho: "required"**：工具轮与纯文本轮回传的 assistant 历史轮逐字带回 `reasoning_content`，引擎侧会话续接（token 级前缀比对）得以通过（#324）。
+
+### Changed
+
+- **注入落机读线（prompt append-only）**：A 段 turn block ∕ B 段提醒 ∕ planning prompt 三类临时注入发出时落机读线最后轮元素，下一轮 prompt 以上一轮为前缀（#325）。
+
 ## [0.12.6] — 2026-12-18
 
 ### Added

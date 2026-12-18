@@ -2,6 +2,13 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.7] — 2026-12-18
+
+### Changed
+
+- **随核升 0.12.7**：内嵌核带 qwen4 reasoningEcho ∥ 注入落机读线（prompt append-only）。
+- **依赖核声明收正**：`^0.12.7`（随核本次发行）。
+
 ## [0.12.6] — 2026-12-18
 
 ### Changed

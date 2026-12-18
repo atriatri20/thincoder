@@ -256,6 +256,9 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.91 (2026-12)
+- **Core `^0.12.7`** — qwen4 models now echo `reasoning_content` in assistant history; transient injections (turn block / reminders / planning prompt) persist to the machine-readable line, making prompts append-only for engine-side session continuation (~99% cache reuse). CLI code itself unchanged.
+
 ### 0.12.90 (2026-12)
 - **Core `^0.12.6`** — every model request now carries `x-session-id` (per-process session instance id; channel config cannot override); timer rejects unknown parameter keys; compaction summary contract tidied; screen capture draws the cursor. CLI code itself unchanged.
 

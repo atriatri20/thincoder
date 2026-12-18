@@ -13,12 +13,10 @@
  * 这段代码未经评审」；只读批次不使条数回满；子代理合入算进展（预算不复位形态下会冻死在 3 条）；诚实提醒发过之后
  * 又真的改了代码 ⇒ 该次停推再得一条（位随写序推进复位，不留「改完代码静默放行」的途径）。
  *
- * 读数通道：机制注入不进机读线（`docs/core/design/CONTEXT-COMPACTION.md` §1.1「注入的三段」——提醒是 B 段
- * 一次性事件，住 `agent._pendingInject`，回合收尾（`agent/run-stages.mjs` 的 `finalizeAgentTurn`）与每次工具批
- * 收尾（`agent/post-turn.mjs` 的 `injectPostTurn`）各清场一次）⇒ 「本会话发了哪些提醒、按什么次序」读**装配出
- * 的请求体**（假端点留档的 `body.messages`），不读 `agent.history`；「某条收尾之后有没有静默放行」读「紧接着
- * 那一次请求里新出现的提醒」。机读线零条提醒是这两条读法成立的前提（提醒一旦回落 `agent.history`，泄漏的那几条
- * 每次请求都在、条数差不变，读数会静默变绿），故逐例断言。
+ * 读数通道：「本会话发了哪些提醒、按什么次序」读**装配出的请求体**（假端点留档的 `body.messages`）。
+ * #325 起 B 段提醒随请求落机读线（`docs/core/design/CONTEXT-COMPACTION.md` §1，transient）并留在
+ * history：落款项在历史尾部、新推项在请求体尾部，「条数差」仍等于本轮新推量，读数依旧成立；
+ * 逐例断言「落线面与发送面一致」（线上去重后与末次请求条数相等）——装配若多落 ∥ 漏落，当场变红。
  *
  * 驱动 = 真会话链路（`createAgent` + `runAgent`，一次 `runAgent` = CLI 里发一条消息），模型侧 = 本机假
  * OpenAI SSE 端点（先例 `test/integration/empty-response-retry.test.mjs`）——零外网、零付费端点。
@@ -169,11 +167,10 @@ async function session(t, script) {
   return { agent, stub }
 }
 
-// 读数通道 = 装配出的请求体（提醒住待发队 `agent._pendingInject`，不进机读线）。
-// 待发队有**两个**清场点（`docs/core/design/CONTEXT-COMPACTION.md` §1.1「注入的三段」）：回合收尾
-// （`agent/run-stages.mjs` 的 `finalizeAgentTurn`）与每一次工具批收尾（`agent/post-turn.mjs` 的
-// `injectPostTurn`）。窗口内它只追加、清场时整段归零，且它恒排在请求消息的末尾（装配序 A → B）——
-// 所以「本次新推了几条」= 本次请求里的条数减上一次：多了几条，新推的就是末尾那几条（按推入次序）。
+// 读数通道 = 装配出的请求体（条数差读法，见档头）。
+// #325 起 B 段提醒随请求落机读线（transient）并留在 history：落款项在历史尾部、新推项在请求体尾部
+// （装配序 history → A 块 → 本轮 B 段），所以「本次新推了几条」= 本次请求里的条数减上一次：多了几条，
+// 新推的就是末尾那几条（按推入次序）。
 // 不按文案去重：同一轮次里的推回文案逐字相同（`round N`），用内容做集合会把第二条当成重复。
 // 重算错的方向是少算 ⇒ 下面的条数断言当场变红，不会静默变绿。
 const requestMessages = (rec) => (Array.isArray(rec?.body?.messages) ? rec.body.messages : [])
@@ -201,10 +198,12 @@ const pushes = (s) => remediesIn(s).filter((r) => r.kind === "advisor").map((r) 
 const honesties = (s) => remediesIn(s).filter((r) => r.kind === "honesty").map((r) => r.text)
 const reads = (s) => flattenHistory(s.agent.history).filter((m) => m.role === "tool" && m.name === "read").length
 
-/** 机读线上零条提醒——本档读数通道的前提（提醒一旦回落 `agent.history`，条数差读法会静默变绿）。 */
-function assertNoRemindersOnMachineLine(s) {
-  const leaked = flattenHistory(s.agent.history).filter(isReminder)
-  assert.equal(leaked.length, 0, `机读线上零条提醒（实读 ${leaked.length} 条）`)
+/** 落线面与发送面一致（本档读数通道的前提）：#325 起提醒随请求落机读线（transient）并留在 history——
+ * 线上去重后的提醒条数必须等于末次请求里的提醒条数；装配若多落 ∥ 漏落（条数差不变的泄漏形态），当场变红。 */
+function assertRemindersOnMachineLineMatch(s) {
+  const onLine = flattenHistory(s.agent.history).filter(isReminder)
+  const last = reminderCount(s.stub.requests.at(-1))
+  assert.equal(onLine.length, last, `落线面与发送面一致（线上 ${onLine.length} 条 ∥ 末次请求 ${last} 条）`)
 }
 
 /**
@@ -265,7 +264,7 @@ test("CLI 32-1 改代码后一路只读、始终不调 advisor：层 1 耗尽即
   ])
 
   const answer = await runAgent(s.agent, "改一下 probe-app.js", {})
-  assertNoRemindersOnMachineLine(s)
+  assertRemindersOnMachineLineMatch(s)
 
   // ① 会话正常收尾
   assert.equal(answer, "答复 E", "到顶后放行收尾，用户照常拿到答复")
@@ -315,7 +314,7 @@ test("CLI 32-2 中途反复成功写代码（多个进展窗口）：提醒推�
   ])
 
   const answer = await runAgent(s.agent, "改一下 probe-app.js 几遍", {})
-  assertNoRemindersOnMachineLine(s)
+  assertRemindersOnMachineLineMatch(s)
 
   assert.equal(answer, "答复 G", "会话正常收尾")
 
@@ -357,7 +356,7 @@ test("CLI 32-3 父侧把改代码委托给子代理（合入父侧修改追踪�
   ])
 
   const answer = await runAgent(s.agent, "把改动交给子代理做", {})
-  assertNoRemindersOnMachineLine(s)
+  assertRemindersOnMachineLineMatch(s)
 
   assert.equal(answer, "答复 G", "会话正常收尾")
 
@@ -401,7 +400,7 @@ test("CLI 32-4 接 32-1 形态：层 1 耗尽并已发一条诚实提醒之后�
   const s = await session(t, script)
 
   const answer = await runAgent(s.agent, "改一下 probe-app.js，再改一次", {})
-  assertNoRemindersOnMachineLine(s)
+  assertRemindersOnMachineLineMatch(s)
 
   // ① 会话正常收尾；两次成功写文件都真的发生过（复位由真工具批的写序推进驱动，不是手工置字段）
   assert.equal(answer, "答复 H", "到顶后放行收尾，用户照常拿到答复")

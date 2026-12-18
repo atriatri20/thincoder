@@ -161,8 +161,12 @@ test("CLI 50-1 mode command changes the next real request, narrows three injecti
   assert.equal(injectBlocks(normal.messages, "[Relevant documentation"), 1, "normal 档真的注入了相关文档（这一半缺了，下面那条零量断言就是空转）")
   assert.equal(injectBlocks(normal.messages, "[Relevant memories"), 1, "normal 档真的注入了相关记忆")
   assert.equal(outlineSections(normal.messages), 1, "normal 档的依赖大纲只出现在会话头块那一处（不另成消息）")
-  assert.equal(injectBlocks(tiny.messages, "[Relevant documentation"), 0, "切到 tiny 不再产生新的文档注入（前一轮那一条已随回合结束清空）")
-  assert.equal(injectBlocks(tiny.messages, "[Relevant memories"), 0, "切到 tiny 不再产生新的记忆注入")
+  // #325 起注入随请求落机读线（transient）并留在 history：tiny 轮会带着上一轮的落款项——契约断的是
+  // 「不再产生**新的**注入」：条数与 normal 末次请求持平（不增），而不是归零。
+  const docsNormal = injectBlocks(normal.messages, "[Relevant documentation")
+  const memNormal = injectBlocks(normal.messages, "[Relevant memories")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant documentation"), docsNormal, "切到 tiny 不再产生新的文档注入（上一轮落款项在场、条数不增）")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant memories"), memNormal, "切到 tiny 不再产生新的记忆注入")
   assert.equal(outlineSections(tiny.messages), 0, "切到 tiny 的会话头块没有大纲那两段")
 
   const restored = await agentOf(root, endpoint.port, { mode: "normal", memory })
