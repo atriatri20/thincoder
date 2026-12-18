@@ -273,7 +273,7 @@ provider 条目上不得有任何模型语义的值（用户 2026-12-03 裁定�
 
 `Management` 只留增删渠道——渠道级设置全部挂在渠道行下，不再单列。
 
-## 8. 请求头
+## 8. 请求头（x-session-id）
 
 withUserAgent 先移除任何大小写 user-agent，再写 ThinCoder/<surface>/<version>。setClientIdentity 由端启动调用。
 

@@ -34,7 +34,7 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 - 非法值落下一层；异常大值照用并告警，不静默截断。
 - modelContext 的写、清、显示在各端设置 UI 可用，单位统一 K。
 
-## 5. 请求头
+## 5. 请求头（x-session-id）
 
 - providers[].headers 铺到当前聊天、模型清单和标题等相关通路，内置协议头优先。
 - User-Agent = ThinCoder/<surface>/<version>，由宿主启动注入，渠道不可覆盖。
