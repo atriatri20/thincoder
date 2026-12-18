@@ -1,6 +1,7 @@
 /**
  * Planning next moves 执行器：模型调用、实时呈现、task 同步与 B 段注入。
- * 触发判定和状态追踪留在 planning-step.mjs；本档不写 agent.history，也绝不执行规划 toolCalls。
+ * 触发判定和状态追踪留在 planning-step.mjs；本档只在发出时把规划 prompt 落线（#325 `commitTailMessages`，
+ * `transient` 标记），绝不执行规划 toolCalls。
  *
  * 恢复要点（用户裁定，2026-12-04）：
  *  - 单次模型调用；不设四段输出契约、不做无效重试（DeepSeek 常不按格式办，严格契约会把它的规划整轮吞掉）；
@@ -11,7 +12,7 @@
  */
 import { chat } from "../provider/index.mjs"
 import { parseModelRef } from "../config.mjs"
-import { assembleRequestMessages, pushInject } from "../context.mjs"
+import { assembleRequestMessages, pushInject, commitTailMessages } from "../context.mjs"
 import { createTaskSyncStreamFilter, extractAndApplyPlanningTaskSync } from "./task-lifecycle.mjs"
 import { addGoalTokens } from "./goal-state.mjs"
 import {
@@ -173,7 +174,10 @@ export async function runPlanningStep(agent, {
   })
   const toolsDeclared = Array.isArray(toolSchemas) && toolSchemas.length > 0
   const baseMessages = assembleRequestMessages(agent, { systemPrompt, toolsDeclared })
-  const messages = [...baseMessages, { role: "user", content: promptMsg }]
+  const planningMessage = { role: "user", content: promptMsg, transient: true }
+  const messages = [...baseMessages, planningMessage]
+  // 落线（append-only · #325）：规划 prompt 是本次请求的末条 —— 不落线的话下一轮它不在原位，就是分叉点。
+  commitTailMessages(agent, [planningMessage])
   const label = trigger === "advisor"
     ? describeAdvisorScope(advisorReviewTypes).label
     : (trigger === "start" && cfg?.timerTurn)

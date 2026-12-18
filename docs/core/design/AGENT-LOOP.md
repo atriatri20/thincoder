@@ -126,7 +126,7 @@ action 级分类覆盖 subagent、batch（`read` / `check` 只读）、process�
 
 取值次序固定，`thinkingMode` 只参与「没有原文」那一支：
 
-- `spec.reasoningEcho === "required"` 的族（deepseek / kimi / mimo）：握着非空原文就一律带上 `reasoning_content`，其值逐字等于原文，不因 `thinkingMode === false` 省键。
+- `spec.reasoningEcho === "required"` 的族（deepseek / kimi / mimo / qwen4-35b-a3b）：握着非空原文就一律带上 `reasoning_content`，其值逐字等于原文，不因 `thinkingMode === false` 省键。
  - `required` 族没有非空原文且 `thinkingMode === true`：写一个空串值的 `reasoning_content` 并写 `echo:missing` 留痕事件（provider、model、toolCount），不抛错。服务端在思考模式的后续轮不返回该字段是已记录行为（`loop.mjs` 注释）；服务端拒的是**缺键**，空串则是合法的「没有原文」编码。
 - `required` 族没有非空原文且 `thinkingMode === false`：不带该键、不抛错。这是需求 §7 的「非思考模式下服务端不返回该字段，此时不带它，不算缺陷」。
 - `optional` ∥ 未声明的族（含 `spec === null` 与 DEFAULT_SPEC）：不带该键。

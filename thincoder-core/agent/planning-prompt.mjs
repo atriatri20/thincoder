@@ -44,7 +44,7 @@ export function summarizeGoalForAnchor(input, maxChars = 160) {
   return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars - 1)}…`
 }
 
-const SYNTHETIC_USER_PREFIX_RE = /^\s*\[(?:System reminder:|Async result:|User interrupt:)/i
+const SYNTHETIC_USER_PREFIX_RE = /^\s*\[(?:System reminder:|Async result:|User interrupt:|Planning next moves)/i
 
 /** 从历史中逆向提取最近一条真实用户输入，跳过系统提醒与异步注入；返回原话，不做语义改写。 */
 export function extractLastRealUserGoal(history) {
@@ -52,6 +52,7 @@ export function extractLastRealUserGoal(history) {
   for (let i = flat.length - 1; i >= 0; i--) {
     const m = flat[i]
     if (m?.role !== "user") continue
+    if (m?.transient === true) continue
     const text = typeof m.content === "string"
       ? m.content
       : Array.isArray(m.content)

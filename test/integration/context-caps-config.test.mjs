@@ -176,7 +176,7 @@ test("CLI 67-2 keepToolTurns = 1：跑过 2 轮后最早轮的调用组整组下
   assert.match(String(firstTurn.messages[0].content), /round 1/)
   assert.equal(firstTurn.messages.at(-1).role, "assistant")
   assert.equal(firstTurn.messages.at(-1).content, "done")
-  assert.equal(firstTurn.messages.length, 2, `该轮只剩两条，实得 ${firstTurn.messages.length}`)
+  assert.equal(firstTurn.messages.length, 3, `该轮剩三条（user ∥ 落线的 A 段块 ∥ assistant），实得 ${firstTurn.messages.length}`)
   // 窗内那一轮（第 2 轮）不受影响
   assert.deepEqual(toolCountsOf(agent.history[1]), { calls: 1, results: 1 }, "窗内那一轮一条不少")
 })

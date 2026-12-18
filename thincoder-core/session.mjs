@@ -130,8 +130,8 @@ export function saveSession(agent, opts = {}) {
   // （模式 F：thincoder chat/测试/未覆盖路径）→ 既有全量物化路径逐字保留（D-SE26 模式 F 零回归）。
   // Machine line (contextHistory)：机读线本身（SESSION.md §2）——保存当刻 `agent.history` 的嵌套形态，
   // 逐元素归一（白名单只有 `messages`）：外层每个元素是一轮，内层是该轮自己的消息。
-  // 注入不在线上（机读线上只有真实对话）⇒ 不再按 `transient` 滤一遍——有标记的就是旧槽带回来的注入，
-  // 按原样装回（设计档 §1.1「槽与迁移」）。恢复面逐条装回这条线，不按 `turns` 重投影。
+  // 已落线的注入（#325）与旧槽带回的注入都带 `transient` 标记 ⇒ 不再按 `transient` 滤一遍、按原样装回
+  //（设计档 §1.1「注入的落线」∥「槽与迁移」）。恢复面逐条装回这条线，不按 `turns` 重投影。
   const turns = Array.isArray(agent._turns) ? agent._turns : []
   // 压缩检查点（SESSION §2 表行）：内存载体 = `agent._compactCheckpoint`（`applyCompression` 产出）；
   // 归一不过（无压缩 ∥ 形态坏）⇒ `null` ⇒ **键缺**（不写 `null`、不写空对象）。

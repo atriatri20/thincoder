@@ -83,8 +83,9 @@ export function createAgent({
     _lastAdvisorOutput: null, // full review output from the most recent advisor call (convergence rounds inject it verbatim)
     _lastEngState: false,
     // 注入三段（CONTEXT-COMPACTION §1.1「注入的三段：按存活期分」）：A 固定格位 ∥ B 待发队 ∥ C 累积内容。
-    // 三段都不落 `agent.history`——线上每条都是真的用户输入 ∥ 模型回复 ∥ 工具结果。
+    // C 不落线；A ∥ B 在发出时经 `commitTailMessages` 落线（#325，`transient` 标记、发送前剥离）。
     _inject: [], _pendingInject: [], _retained: [],
+    _committedTurnBlock: null, // #325 已落线的 A 段块文本（按文本去重；压缩 ∥ 换会话清空）
     _pendingTimers: [],
     _sessionStart: sessionStart,
     _lastPromptTokens: null, _usageAt: null, _usageFixedBase: null,

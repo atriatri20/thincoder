@@ -8,11 +8,13 @@
  * 机读线形状：外层每个元素是一轮 `{ messages: Message[] }`，内层是该轮自己的消息；外层只有这一种元素。
  * 轮的位置由结构给出（第 k 轮 = 外层第 k 个元素），消息上不带 `turn`，也不另立下标账。
  *
- * 注入一条都不落 `agent.history`，按存活期分三段（判据与格位表 = 设计档 §1「注入的三段：按存活期分」）：
+ * 注入按存活期分三段（判据与格位表 = 设计档 §1「注入的三段：按存活期分」）；A 段块 ∥ B 段 ∥ 规划 prompt
+ * 在发出时落线进机读线（#325 `commitTailMessages`——下一次装配的拍平线因此以本次请求为前缀；
+ * `transient` 标记、发送前剥离、不进人读线与记录存储）：
  *   A 当前状态 → `agent._inject`（固定 9 格，写即覆盖；`INJECT_SLOTS` 的次序即装配次序，
- *     唯一例外 = `compaction-summary` 一格，它装配在对话之前）
- *   B 一次性事件 → `agent._pendingInject`（回合结束时由调用方清空）
- *   C 累积内容 → `agent._retained`（按名字追加、同名替换）
+ *     唯一例外 = `compaction-summary` 一格，它装配在对话之前；已落线的块按文本去重 `_committedTurnBlock`）
+ *   B 一次性事件 → `agent._pendingInject`（落线即清空待发队；已落线的留在历史里）
+ *   C 累积内容 → `agent._retained`（按名字追加、同名替换；不落线）
  *
  * 会话头块另存 `agent._sessionHead` 一个字符串（不落三段、不落机读线），装配期贴到第一条真实用户消息的
  * 副本末尾；A 段其余 8 格并成一块，作为**末尾独立 user 消息**追加（不贴任何已发出的消息——Gitee #IKY0NZ）。
@@ -237,11 +239,12 @@ export function positionOf(history, flatIndex) {
  */
 export function isSessionHeadAnchor(m) {
   if (m?.role !== "user") return false
+  if (m?.transient === true) return false
   const content = m?.content
-  if (typeof content === "string") return !content.startsWith("[System reminder:")
+  if (typeof content === "string") return !content.startsWith("[System reminder:") && !content.startsWith("[Planning next moves")
   if (Array.isArray(content)) {
     const first = content.find((p) => p?.type === "text")
-    return typeof first?.text === "string" && !first.text.startsWith("[System reminder:")
+    return typeof first?.text === "string" && !first.text.startsWith("[System reminder:") && !first.text.startsWith("[Planning next moves")
   }
   return false
 }
@@ -267,6 +270,24 @@ export function turnBlockOf(agent) {
   const summaryAt = INJECT_SLOTS.indexOf("compaction-summary")
   const slots = Array.isArray(agent?._inject) ? agent._inject : []
   return slots.filter((m, i) => i !== summaryAt && m).map((m) => m.content).join("\n")
+}
+
+/**
+ * commitTailMessages — 请求尾部的**落线**（append-only · 2026-12-18 批 #325）。
+ *
+ * 装配时临时追加的尾部消息（A 段块、B 段队列、规划 prompt）在发出前写进机读线最后一个轮元素的
+ * `messages`：下一次 `assembleRequestMessages` 的拍平线因此以本次请求为前缀 —— Basalt 类引擎的
+ * 会话续接按 token id 逐段比对 prompt 与 live（`starts_with(live)`），上一轮 prompt 的末条不在
+ * 原位就是分叉点（实测 `150893 of 151184 held`）。落线只动机读线：不写人读线、不进记录存储。
+ * 无轮元素（还没 `beginTurn`）⇒ 不落、返回 false（调用方据此不记「已落线」标记）。
+ */
+export function commitTailMessages(agent, messages) {
+  const list = Array.isArray(messages) ? messages.filter(Boolean) : []
+  if (!list.length) return false
+  const last = Array.isArray(agent?.history) ? agent.history.at(-1) : null
+  if (!last || !Array.isArray(last.messages)) return false
+  for (const m of list) last.messages.push(m)
+  return true
 }
 
 /**
@@ -331,8 +352,27 @@ export function assembleRequestMessages(agent, { systemPrompt, toolsDeclared } =
   // 共同前缀 = system … 第一条用户消息（含头块），之后再没有旧字节被改写。
   // 代价（如实记）：末位多一条 `user` 消息。Anthropic 的 R10 合并与 Google 的同角色合并会把它并进前一条
   // （`tool_result` 仍在前，§2.1 的约束不破），OpenAI 形直接接受相邻 user。
-  if (turnBlock) out.push({ role: "user", content: turnBlock })
-  for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)
+  // 落线（append-only · 2026-12-18 批 #325）：临时尾部（A 段块 ∥ B 段队列）写进机读线最后一个轮元素 ——
+  // 下一次装配的拍平线因此以本次请求为前缀。A 段块按**文本**去重（`_committedTurnBlock`）：同一份文本
+  // 已落过线就不重加（它已随拍平线在请求里）；文本变了（如换 run 的 time）才落新块。
+  // B 段逐条落线后清空待发队（回合内后续轮次由线上那份接着带）。
+  const tail = []
+  const committedBlock = typeof agent?._committedTurnBlock === "string" ? agent._committedTurnBlock : null
+  if (turnBlock && turnBlock !== committedBlock) {
+    const blockMsg = { role: "user", content: turnBlock, transient: true }
+    out.push(blockMsg)
+    tail.push(blockMsg)
+  }
+  const pendingInject = Array.isArray(agent?._pendingInject) ? agent._pendingInject : []
+  for (const m of pendingInject) {
+    const tm = m?.transient === true ? m : { ...m, transient: true }
+    out.push(tm)
+    tail.push(tm)
+  }
+  if (tail.length && commitTailMessages(agent, tail)) {
+    if (turnBlock && turnBlock !== committedBlock) agent._committedTurnBlock = turnBlock
+    if (pendingInject.length) agent._pendingInject = []
+  }
   return out
 }
 /**

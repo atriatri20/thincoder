@@ -33,7 +33,7 @@
 
 一轮的消息全部离开机读线（被摘要覆盖、被清理干净）时，它的轮元素整条移出外层，外层因此只装还在线上的轮；它的轮记录留在槽的 `turns` 键里（`SESSION.md` §2），人读回查与端侧 `_turns` 恢复读那里，两处不互读位置。
 
-**注入一条都不落 `agent.history`。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。会话头块只在装配期贴到消息的副本上再进请求（线上那条消息逐字不动）；A 其余 8 格并成一块，作为末尾独立消息追加，也不进线上。线上因此没有「不属于任何一轮」的消息，跨轮清理、保留窗与覆盖条数都不必判这一类。
+**注入的落线（2026-12-18 批 #325）。** 机制注入各归 A ∥ B ∥ C 三段之一（下「注入的三段：按存活期分」），会话头块另存 `agent._sessionHead` 一个字符串（下「会话头块」）。会话头块只在装配期贴到消息的副本上再进请求（线上那条消息逐字不动）。A 其余 8 格并成一块、B 段的每条、规划 prompt 在**发出时落线**——写进机读线最后一个轮元素的 `messages`（`transient: true`）——下一次装配的拍平线因此以上一次请求为前缀。判据：严格续接的引擎按 token id 逐段比对 prompt 与 live（`starts_with(live)`），上一轮 prompt 的末条不在原位就是分叉点（实测 `150893 of 151184 held`）。落线只动机读线，不写人读线、不进记录存储。代价 = 旧状态块与一次性提醒留在历史里（prompt 每模型轮 +~99 token）。
 
 ### 注入的三段：按存活期分
 
@@ -41,11 +41,11 @@
 
 | 段 | 判据 | 载体 | 装配位置 | 离开 |
 |---|---|---|---|---|
-| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 8 格并成一块，作为末尾独立一条消息追加（下「装配线」） | 写那一格即覆盖；没写过的格为 `null` |
-| **B 一次性事件** | 模型下一轮看到就够，之后是垃圾 | `agent._pendingInject`：消息数组 | 接在 A 之后，全请求末尾 | 回合结束时清空（整回合内每次请求都带它） |
+| **A 当前状态** | 只有最新值有意义，旧值必须消失 | `agent._inject`：固定次序上的格位，一格一个内容 | `compaction-summary` 一格在 C 之后、对话之前；其余 8 格并成一块，作为末尾独立一条消息追加，**发出时落线**（下「装配线」） | 写那一格即覆盖；没写过的格为 `null`；已落线的块留在历史里（按文本去重：`_committedTurnBlock`） |
+| **B 一次性事件** | 模型下一轮看到就够，之后是垃圾 | `agent._pendingInject`：消息数组 | 接在 A 之后，全请求末尾，**发出时逐条落线** | 落线即清空待发队（已落线的留在历史里） |
 | **C 累积内容** | 任务期间一直要 | `agent._retained`：按名字的条目 | 拼在 system 之后、对话之前 | 只追加、同名替换；离开只有一处——换会话 ∥ 复位时整段清空 |
 
-三段都不落 `agent.history`，会话头块也不落（下「会话头块」）。
+三段里 A 段块与 B 段在发出时落线（见上）；C 段与会话头块不落线。
 
 **A 的闭集 = 9 格**，次序表写在 `thincoder-core/context-push.mjs` 一处，列出顺序即装配顺序。例外是一格装配在对话之前：`compaction-summary`（下「装配线」「压缩摘要的位置」）。会话头块不在 A 里（下「会话头块」）：
 
@@ -284,8 +284,9 @@ for (let i = 0; i < line.length; i += 1) {                      // 对话流：�
   if (i !== headAt) { out.push(m); continue }                   // 不贴的那条原样进请求
   out.push({ ...m, content: appendBlock(m.content, agent?._sessionHead) })
 }
-if (turnBlock) out.push({ role: "user", content: turnBlock })   // A 其余 8 格：末尾独立一条，不贴任何已有消息
-for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)  // B：一次性事件，发完即弃
+if (turnBlock && turnBlock !== agent._committedTurnBlock) out.push({ role: "user", content: turnBlock, transient: true })   // A 其余 8 格：末尾独立一条，按文本去重
+for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)  // B：一次性事件
+// 落线（#325）：尾部写进机读线最后一个轮元素（commitTailMessages）——下一次装配以上一次请求为前缀
 return out
 ```
 
@@ -297,7 +298,7 @@ return out
 - **次序为什么是 system → C → 压缩摘要 → 对话（头块贴在首条用户消息上）→ A 其余 8 格 → B**：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 整段对话（含贴过头块的那首条）——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；A 的其余 8 格里 `time` 每回合都变、`peer` ∥ `mode` 随时变，B 每回合进出。它们追加在末尾，因此变化的块只占末尾一处，历史里的旧字节一条都不被改写——这正是前缀缓存能复用的前提。
 - **压缩摘要为什么破一次前缀规则**：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，排在对话之后就成了「比全部真实对话都新」的一条。压缩是低频动作，一次压缩只让前缀失效当次一次；把 9 个高频格留在尾部这条理由对它不成立。例外只此一格，因此装配按格名摘它，不按「哪几格该提前」另立名单。
 - **角色**：A 与 C 一律 `role: "user"`，沿用这些注入原本的角色（`agent/setup.mjs` 与 `setup-reminders.mjs` 的写入点都是 `role: "user"`）；装配不补 `role`、不换角色，也不新造第二条 `system` 消息。
-- **B 的清空时机 = 回合结束**，不是 `chat` 返回处：一个回合内模型会发多次请求（每次工具调用一轮），在返回处清等于这条提醒只看得见一次，模型做到一半就丢掉「还要做什么」。整回合内每次请求照常带上它，回合收尾时清空；不在入队处清，两次发送之间到达的提醒因此不会被顺手丢掉。
+- **B 的清空时机 = 落线那一刻**（#325）：装配时 B 段逐条写进机读线（落线）后即清空待发队；回合内后续轮次由线上那份接着带。原来「整回合内每次请求都带它」的语义由历史承接。
 - **清的是投递副本，不是账本**：清 `agent._pendingInject` 不动 `agent._pendingAsyncResults` 一条。后者是异步族的中转容器（`agent-tools/async-settle.mjs` 的 `parkAsyncPending` 停靠，`agent/run-start.mjs` 在 run 起点按 role 分发——「pending 单容器……投递 ≠ 销账」）。副本清掉不改投递账，`_daDelivered` 维持真：`_daDelivered` 除投递门控外还有两个读者——`agent/run-start.mjs` 的 fallback 分区与 `agent/suspension.mjs` 的 idle 清场，两者都按它判「已投递未销账条不重投、留容器」；翻回假就是同一条再投一次、条目离容器、report 被清。重投只发生在系统轮（用户回合不投）：非系统轮在门控第一句就返回。依据 `thincoder-core/agent/digest-account.mjs`「if (autoTurn !== true) return false」与「return entry?._daDelivered !== true」——投递只会发生一次，推迟不换第二次投递，内容靠满上限的升级终局披露回到会话。
 - **异步任务运行期零模型可见消息**：进度只落面板，结算时一条摘要（`bash-async` ∥ `browser-async` ∥ `subagent-async` ∥ `consult` 各一处投递）。所以没有「中间进度」可清——B 段清的就是那一条已投递的摘要。
 - **跨重试**：`agent/chat-call.mjs` 的自愈重发（`healImageRejection` 之后那一次 `chat`）与首送共用同一个 `assembleRequestMessages` 结果，因此 B 的条目在两次发送里都在；副本只在回合收尾清一次。
@@ -1329,7 +1330,7 @@ SUMMARIZE_PROMPT 保留当前任务、决策、文件、未决和约束，约束
 
 `KEEP_HEAD = 0` 建在同一条前提上（§4），原文一条不留；于是摘要漏掉一条在飞话题时，机读线上没有任何残留——回注块是这条残留的唯一来源。`KEEP_HEAD = 0` 不动：原文保留会把注意力锚在陈旧工作上，而本节要补的是**指针**，不是把旧任务正文拉回注意力。
 
-工作状态的找回只有一条载体：**机制回注**。压缩动作本身把一条工作状态块写进 `agent._inject` 的 `work-state` 那一格，不落机读线，不依赖模型自觉——摘要是模型写的，写漏了就是漏了；块是机制写的，只要压缩发生就一定有。
+工作状态的找回只有一条载体：**机制回注**。压缩动作本身把一条工作状态块写进 `agent._inject` 的 `work-state` 那一格，不单独占消息位——发出时随 A 段块落线（§1「注入的落线」），不依赖模型自觉——摘要是模型写的，写漏了就是漏了；块是机制写的，只要压缩发生就一定有。
 
 摘要不承担这条，也不该承担：它的篇幅给正文（§6 的 ~1K 目标）。「列出每个碰过的批档路径与台账行号、各自一条未决项」是一条清单义务，它把「压多深」这条取舍换成「数得全不全」——摘要作者于是去清点、去复述机制本就能从盘上现读的事实，而一条已被推翻的裁定也会以「指针」的名义留下来。
 
@@ -1380,7 +1381,7 @@ Task list at compaction (snapshot):
 
 把后两处收在一处，是因为这两段是同一个概念——「压缩后把继续点放回模型眼前」。两格各写一次，读到的次序由 9 格的固定次序给出，与谁先写无关。
 
-回注条不是对话：两段都进 `agent._inject`、不进 `agent.history`（A 段）。两处各是 `_inject` 固定次序里的一格（`plan` ∥ `work-state`），写进那一格即覆盖旧条——摘旧版本是按格覆盖，不是字符串前缀扫描（§1「注入的三段：按存活期分」），`_inject` 里不堆历史版本。
+回注条不是对话：两段都进 `agent._inject`（A 段），发出时随 A 段块落线（§1「注入的落线」）。两处各是 `_inject` 固定次序里的一格（`plan` ∥ `work-state`），写进那一格即覆盖旧条——摘旧版本是按格覆盖，不是字符串前缀扫描（§1「注入的三段：按存活期分」），`_inject` 里不堆历史版本。
 
 **不落槽**：回注块只随机读线走，不进 `compactCheckpoint`（那里只有 `{ compactionSummary, turnsCovered }`，§6）。重启后摘要还在、块不在——块的内容由批档与台账现读得出，下一次压缩重新生成即可；落一份副本就是给同一批事实开第二个事实源，而它与盘上的批档、台账必然分叉。这一处不要紧：块缺席不等于工作消失，批档与台账都在盘上，下一次压缩会重新生成同一块。摘要不携带指针（上文「摘要不承担这条」），块的来源是机制回注，不在摘要正文里。
 
@@ -1463,7 +1464,7 @@ Continue from where you left off; read the batch record before acting on these.]
 
 - `WORK_STATE_REINJECT_PREFIX`（`thincoder-core/compaction-work-state.mjs`）——回注块的前缀常量，生成块用；摘旧版本由 `agent._inject` 固定次序上的那一格接手，不再按前缀过滤。
 - `workStateBlock({ cwd, boundary, hintPaths })` → `Promise<string | null>`：成功给整块文本，降级给 `null`；**不抛**（抛就是把可选事实源的失败升级成压缩失败）。单仓下沿既有 `resolveLedgerRoot(cwd, boundary)` 取根；多项目父工作区容器（`discoverProjects(cwd)` 判 `workspace` 且 `matched === "manifest"`）下，允许在 `boundary` 内部按 `hintPaths`（由 `collectWorkStateHintPaths(agent, flat)` 从 `_graphFullReadFiles` 与历史工具参数采集）定位活跃子仓项目根（或在容器仅含唯一带 manifest 子仓时取该子仓），并在输出条目路径前附子仓相对前缀；项目内层子目录（非 `workspace` 容器）仍严格止步于 `boundary` 返回 `null`。
-- `reinjectAfterCompaction(agent, workState)`（`thincoder-core/context.mjs`，档内不导出）——压缩后回注的唯一落点，唯一调用点 = 同档 `applyCompression`（切完元素、写好 `compaction-summary` 格之后调它一次）；两段都写进 `agent._inject`、不落机读线；顺序即上文「plan 提醒 → 工作状态块」。它不读盘：`workState` 是调用方给的同一个值，与 `applyCompression` 的那个参数同源。它抛了只记一行 `logEvent`（`compaction:reinject-skip`），不升级成压缩失败——与 `pushSessionHeadBlock` 同一条纪律，理由见下「切完线之后不再抛」。任务表不在此列：由同档 `taskSnapshotBlock(agent)` 先并进压缩摘要正文（`tasks` 按 `Array.isArray(agent.tasks) ? agent.tasks : []` 读，与 `turn-projection.mjs` 的 `buildTurnRecord` 同形；缺字段 ⇒ 空表 ⇒ 不追加）。
+- `reinjectAfterCompaction(agent, workState)`（`thincoder-core/context.mjs`，档内不导出）——压缩后回注的唯一落点，唯一调用点 = 同档 `applyCompression`（切完元素、写好 `compaction-summary` 格之后调它一次）；两段都写进 `agent._inject`（发出时随 A 段块落线，§1「注入的落线」）；顺序即上文「plan 提醒 → 工作状态块」。它不读盘：`workState` 是调用方给的同一个值，与 `applyCompression` 的那个参数同源。它抛了只记一行 `logEvent`（`compaction:reinject-skip`），不升级成压缩失败——与 `pushSessionHeadBlock` 同一条纪律，理由见下「切完线之后不再抛」。任务表不在此列：由同档 `taskSnapshotBlock(agent)` 先并进压缩摘要正文（`tasks` 按 `Array.isArray(agent.tasks) ? agent.tasks : []` 读，与 `turn-projection.mjs` 的 `buildTurnRecord` 同形；缺字段 ⇒ 空表 ⇒ 不追加）。
 - `applyCompression(agent, headEnd, tailStart, compactionSummary, workState, outline)`——`workState: string | null` 与 `outline: string` **都必填、无默认**：`workState` 非字符串且非 `null` 即抛，`outline` 非字符串即抛，两者都点名各自的参数名。默认值等于替调用方决定「这一格要不要指针」，与「压缩面一处拼装」相反。
   它是导出面，`workState` 这条契约就住在这个函数上（`compressFallback` 的入参由它的调用方备好，见下表）：不导出就只剩经 `compressFallback` 间接触达一条路，而那条路上 `workState` 已经不是它自己的参数。
   **切完线之后不再抛**：`agent.history = cutTurns(...)` 之后的每一步（三段回注 ∥ 会话头块 ∥ 检查点 ∥ 基线重定）都不许把错交给调用方。理由不是「错误不该冒出来」，而是调用方拿到的那个错会被读成「摘要失败」：`compressIfNeeded` 第 ⑥ 步随即走 `compressFallback`，在**已经切短的线**上再切一次，并把刚写好的摘要换成降级文本（实测形态 = 第二次切时 `_usageAt` 还停在切前的线上 ⇒ `flatIndexOf: invalid msg …`）。两处注入写入因此各包一层 `try/catch` 并各落一行 `logEvent`（`compaction:reinject-skip` ∥ `session-head:write-skip`）；检查点与基线重定排在它们之后，无条件执行。
@@ -1673,11 +1674,11 @@ headless 没有回调 ⇒ 全链可选链（`callbacks?.onCompressStart?.` ∥ `
 
 以及：模型与参数变更后在首个回合之前处置存量历史、状态行百分比与压缩线同取 `limit` 为分母。
 
-也验证注入不进机读线：线上每条都是真的用户输入 ∥ 模型回复 ∥ 工具结果；会话头块不在线上，它只贴副本。
+也验证落线（#325）：A 段块与 B 段在发出时写进机读线最后一个轮元素（`transient: true` 剥离后发送），下一次装配的拍平线以前一次请求为前缀；会话头块不在线上，它只贴副本。
 
 装配次序为 system → C → 压缩摘要 → 对话 → A 其余 8 格 → B。会话头块不另占位（贴在线里第一条真实用户消息的副本上——它恒定、不击穿前缀）；A 其余 8 格并成一块，**作为末尾独立一条 user 消息追加**，不贴任何已有消息——贴到历史会改写已发出的字节，贴到最后一条又会被下一轮工具结果顶掉，两者都击穿前缀。`agent._inject` 的 `compaction-summary` 一格仍在对话之前，`agent._pendingInject` 再在其后。
 
-`agent._pendingInject` 在回合结束时清空、不是每次 `chat` 返回处；中断占位由发送层按 `tool_call_id` 补，旧槽里带回的注入按原样装回、不被筛掉。
+`agent._pendingInject` 在落线那一刻清空（发出时，§1「注入的落线」；已落线的留在历史里）、不是每次 `chat` 返回处；中断占位由发送层按 `tool_call_id` 补，旧槽里带回的注入按原样装回、不被筛掉。
 
 也验证端侧读面：`/copy` 取到的是最后一条助手回复、状态行标题回退取到首条真实用户消息、`/distill` 抄本不含轮壳、`/new` 的判空按拍平条数、VSC 面板的载体别名在 `agent.history` 换数组后仍是同一个容器。
 

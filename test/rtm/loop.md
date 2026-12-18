@@ -29,7 +29,7 @@
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
 | 15-1 | CLI 会话里发一条消息，provider 桩按序回：空 → 带正文且带工具调用 → 空 → 带正文（中间轮必须带工具调用——零工具调用的带正文响应会当场收束本 run） | 用户拿到两次正文答复；中间轮之后 `_emptyRetries` 读到 0（读点在下一轮取值之前）；全程不抛 `LLM returned empty response` | — | `test/integration/empty-response-retry.test.mjs` |
-| 15-2 | 同上，桩恒回空响应 | 第 3 次空响应当场抛 `LLM returned empty response`（文案带原错误）；前两次各注入一次空响应提醒 | — | `test/integration/empty-response-retry.test.mjs` |
+| 15-2 | 同上，桩恒回空响应 | 第 3 次空响应当场抛 `LLM returned empty response`（文案带原错误）；前两次各注入一次空响应提醒；#325 落线后这两条提醒随历史留在机读线上（`onMachineLine` 读 2） | — | `test/integration/empty-response-retry.test.mjs` |
 | 15-3 | 同上，桩按序回：空 → 带工具调用 → 空 → 空 → 带正文 | 不抛；工具轮复位后两次空各计 1 / 2、第三次空未发生 ⇒ 重试成功。**修前此行为红**（工具轮不清零，第 3 次空即抛）——「不抛」本身即判别点 | — | `test/integration/empty-response-retry.test.mjs` |
 
 ## CLI 16. 状态行百分比与压缩判据同尺
@@ -106,7 +106,7 @@ escalate 面合入点无角色门，但同样要真子代理回合，本例未�
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
-| 56-1 | 项目根夹具带一本在飞批档与四态各一条台账行；CLI 会话的机读线跨过压缩线（本机假 provider 只回摘要与回复，零外网），安全点自动压一次；随后同一会话再长出新的中段、再压一次 | 压完那一次请求里出现一条以 `[System reminder: work in flight at the moment of compaction:` 起头的块，住 `agent._inject` 的 `work-state` 那一格（9 格固定次序里排在 `compaction-summary` ∥ `plan` 之后）；首请求里 A 块作为末尾独立一条 user 消息追加（装配序 `system → C → 压缩摘要 → 对话（头块贴首条真实用户消息）→ A 其余 8 格 → B`，`work-state` 的内容随之进这一块），`compaction-summary` 仍在对话之前；`agent.history` 末尾仍是对话最后一条。批档行给项目根相对路径 + `§1` 已定决定摘录，台账行按待讨论 ∥ 待设计 ∥ 在途 ∥ 待核销四态各一行；压两次后全档只剩一条块，且仍住那一格 | — | `test/integration/compaction-work-state-block.test.mjs` |
+| 56-1 | 项目根夹具带一本在飞批档与四态各一条台账行；CLI 会话的机读线跨过压缩线（本机假 provider 只回摘要与回复，零外网），安全点自动压一次；随后同一会话再长出新的中段、再压一次 | 压完那一次请求里出现一条以 `[System reminder: work in flight at the moment of compaction:` 起头的块，住 `agent._inject` 的 `work-state` 那一格（9 格固定次序里排在 `compaction-summary` ∥ `plan` 之后）；首请求里 A 块作为末尾独立一条 user 消息追加（装配序 `system → C → 压缩摘要 → 对话（头块贴首条真实用户消息）→ A 其余 8 格 → B`，`work-state` 的内容随之进这一块），`compaction-summary` 仍在对话之前；`agent.history` 末尾是已落线的注入尾（#325：A 段块 ∥ B 段，`transient` 标记），对话本体未变。批档行给项目根相对路径 + `§1` 已定决定摘录，台账行按待讨论 ∥ 待设计 ∥ 在途 ∥ 待核销四态各一行；压两次后全档只剩一条块，且仍住那一格 | — | `test/integration/compaction-work-state-block.test.mjs` |
 | 56-2 | 同一夹具，但把台账库档写成非库内容（在盘、读不开），再压一次 | 压缩照常完成（摘要请求发一次、压缩面板事件一次、无压缩失败），注入段里没有该块、`agent.history` 里零条；压缩摘要照落 | 「库不在盘」不是这一态（那是空账，块照出）——本例只判读失败 | `test/integration/compaction-work-state-block.test.mjs` |
 
 ## CLI 57. 重启后装回的机读线与退出前逐条一致，摘要过的轮不再重装
@@ -155,8 +155,8 @@ escalate 面合入点无角色门，但同样要真子代理回合，本例未�
 
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
-| 65-1 | 真 `createAgent` + 种子用户历史 + 一轮工具调用，模型侧 = 本机假 OpenAI SSE 端点，三个自动轮族各起一次 run，逐请求读请求体原文；每次 run 经 `runAgent` 传端壳在门内写回的两键（`turnDomainText` ∥ `turnOverlayText`），值取自端真实实现 `thincoder-vscode/src/agent/turn-domains.mjs` 的 `composeTurnDomain`（探针不另写副本） | 组合点两件先成立：`overlayText` 逐字等于 `VSC_TURN_OVERLAY`，`domainText` 里检索不到 overlay（拼回一串，第 1 个请求里就会出现两份）；三族第 1 个请求体里都有本族域文本基座句（`AUTO_TURN_DIGEST_DOMAIN` ∥ `UPSTREAM_TURN_DOMAIN` ∥ `TIMER_TURN_DOMAIN` 的标志句），且探针句在该请求体里恰出现一次；第 2 个请求体里三族都检索不到本族基座句，而探针句仍在场；上行族另跑一次 drain 投 0 条的 run，其第 1 个请求体里即无 `UPSTREAM_TURN_DOMAIN` | 红侧读数 = 本批修前，消化与 timer 两族第 2 个请求体仍带基座句、且新格里没有探针句；把 `composeTurnDomain` 改回「overlay 拼进基座串」的形态，本行与 65-2 同时转红（「基座串里不拼 overlay」先红） | `test/integration/auto-turn-domain-lifetime.test.mjs` |
-| 65-2 | 同一夹具，`maxTurns: 1` 起一次自动回合造出撞帽（`ContinueError`；上一段只跑 1 个请求），随后同一 agent 以 `resume: true`、`autoTurn: true`、同一组端两键（由 `composeTurnDomain` 给出，模拟端 `coreOpts` 逐段携带的形态）再起一段，逐请求读第二段的请求体原文 | 第二段的所有请求体里检索不到 `AUTO_TURN_DIGEST_DOMAIN`（续跑段把 `turn-domain` 显式写 `null`、不取基座）；探针句在第二段的请求体里仍在场（`run-overlay` 无条件写，续跑段取端带的同一值）。帽值取 1 是最强构造：上一段只跑 1 个请求，判据一按段内 `turn` 判（`thincoder-core/agent/turn-loop.mjs` 的 `if (autoTurn) clearTurnDomainIfEmpty(agent, turn)`）从未清格，格内仍是基座——续跑段必须把它写成 `null`；帽值 1 照样进续跑环（`thincoder-core/agent/continue-decision.mjs` 的撞帽支只看批准档） | 红侧读数 = 把续跑段改回「不写」，第二段首个请求体重新带上 `AUTO_TURN_DIGEST_DOMAIN`；或拿掉取基座门里的 `!resume`，同样转红 | `test/integration/auto-turn-domain-lifetime.test.mjs` |
+| 65-1 | 真 `createAgent` + 种子用户历史 + 一轮工具调用，模型侧 = 本机假 OpenAI SSE 端点，三个自动轮族各起一次 run，逐请求读请求体原文；每次 run 经 `runAgent` 传端壳在门内写回的两键（`turnDomainText` ∥ `turnOverlayText`），值取自端真实实现 `thincoder-vscode/src/agent/turn-domains.mjs` 的 `composeTurnDomain`（探针不另写副本） | 组合点两件先成立：`overlayText` 逐字等于 `VSC_TURN_OVERLAY`，`domainText` 里检索不到 overlay（拼回一串，第 1 个请求里就会出现两份）；三族第 1 个请求体里都有本族域文本基座句（`AUTO_TURN_DIGEST_DOMAIN` ∥ `UPSTREAM_TURN_DOMAIN` ∥ `TIMER_TURN_DOMAIN` 的标志句），且探针句在该请求体里恰出现一次；第 2 个请求体里三族仍带本族基座句（#325 落线后随历史留在请求里），而探针句仍在场；上行族另跑一次 drain 投 0 条的 run，其第 1 个请求体里即无 `UPSTREAM_TURN_DOMAIN` | 红侧读数 = 本批修前，消化与 timer 两族第 2 个请求体仍带基座句、且新格里没有探针句；把 `composeTurnDomain` 改回「overlay 拼进基座串」的形态，本行与 65-2 同时转红（「基座串里不拼 overlay」先红） | `test/integration/auto-turn-domain-lifetime.test.mjs` |
+| 65-2 | 同一夹具，`maxTurns: 1` 起一次自动回合造出撞帽（`ContinueError`；上一段只跑 1 个请求），随后同一 agent 以 `resume: true`、`autoTurn: true`、同一组端两键（由 `composeTurnDomain` 给出，模拟端 `coreOpts` 逐段携带的形态）再起一段，逐请求读第二段的请求体原文 | 第二段的所有请求体里仍带 `AUTO_TURN_DIGEST_DOMAIN`（#325 落线后第一段落线的块随历史留在请求里）；探针句在第二段的请求体里仍在场（`run-overlay` 无条件写，续跑段取端带的同一值）。帽值取 1 是最强构造：上一段只跑 1 个请求，判据一按段内 `turn` 判（`thincoder-core/agent/turn-loop.mjs` 的 `if (autoTurn) clearTurnDomainIfEmpty(agent, turn)`）从未清格，格内仍是基座——续跑段必须把它写成 `null`；帽值 1 照样进续跑环（`thincoder-core/agent/continue-decision.mjs` 的撞帽支只看批准档） | 红侧读数 = 把续跑段改回「不写」，第二段首个请求体重新带上 `AUTO_TURN_DIGEST_DOMAIN`；或拿掉取基座门里的 `!resume`，同样转红 | `test/integration/auto-turn-domain-lifetime.test.mjs` |
 
 ## CLI 66. 会话头写执行器名与实测版本，探测失败只有名字
 
@@ -174,7 +174,7 @@ escalate 面合入点无角色门，但同样要真子代理回合，本例未�
 | 编号 | 怎么做 | 怎么算通过 | 异常 | 证据 |
 |---|---|---|---|---|
 | 67-1 | 同一 cwd 上两程真会话（真 `createAgent` + `runAgent`，各 3 轮带工具对话，模型侧 = 本机假 OpenAI SSE 端点）：第一程两个键都不写，第二程盘上都写 0 | 两程 `ctxCacheOf(agent, null).threshold` 逐字相等且 `agent.config.agent.compactThresholdAuto === true`；第二程 3 轮之后每一轮的 `assistant(tool_calls)` 与配对 `tool` 仍在机读线上（窗宽 0 = 一条不删） | 红侧读数 = 保留窗宽退回常量 2：第一轮的工具段在第 3 轮登记后消失 | `test/integration/context-caps-config.test.mjs` |
-| 67-2 | `agent.keepToolTurns` 配 1，同一 cwd 跑 2 轮带工具对话 | 最早轮的调用组整组离开该轮内层、配对 `tool` 同数删掉（该轮只剩用户请求与最终回复两条），窗内那一轮的工具段完整 | 红侧读数 = 保留窗宽退回常量 2：最早轮的工具段一条不删 | `test/integration/context-caps-config.test.mjs` |
+| 67-2 | `agent.keepToolTurns` 配 1，同一 cwd 跑 2 轮带工具对话 | 最早轮的调用组整组离开该轮内层、配对 `tool` 同数删掉（该轮剩用户请求 ∥ 落线的 A 段块 ∥ 最终回复三条——#325 起 A 段块落线进该轮），窗内那一轮的工具段完整 | 红侧读数 = 保留窗宽退回常量 2：最早轮的工具段一条不删 | `test/integration/context-caps-config.test.mjs` |
 | 67-3 | `/config` 里对 `agent.compactThreshold` 与 `agent.keepToolTurns` 依次输 `-1` ∥ `1.5` ∥ `abc`，随后输合法值 0 | 每次出一行点名该键与规则的错误行（压缩阈值那行说 0 = 自动、保留窗宽那行说 0 = 全部保留），命令循环照常走到下一步；三个非法值之后配置档逐字不变；输 0 后盘上出现该键且值等于 0 | 红侧读数 = 输入面判据换成 `Number(...) || 0`：六次都落盘、零错误行 | `test/integration/context-caps-config.test.mjs` |
 
 

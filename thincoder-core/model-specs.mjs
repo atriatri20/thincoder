@@ -159,14 +159,18 @@ const MODEL_SPECS = [
   // 原生 `generation_config.json` 无 `max_new_tokens`（同日实读）⇒ 无原生输出档，如实标服务口径。
   // thinking = 官方页「深度思考 支持」；multimodal = 官方页「输入模态 文本、图像、视频」＋ HF `vision_config` 在场
   // （本表 multimodal 只表图像输入，视频不另立字段——§2）。
-  // partialMode ∥ thinkApi ∥ reasoningEffortEnum ∥ tempRange ∥ reasoningEcho = **未探**（不声明——不拿邻行猜值）。
+  // partialMode ∥ thinkApi ∥ reasoningEffortEnum ∥ tempRange = **未探**（不声明——不拿邻行猜值）。
+  // **reasoningEcho = "required"**（2026-12-18 批 #324）：Basalt 自托管基座（pro5000x2）的会话续接按 token id
+  // 逐段比对「本 prompt」与「上一条 prompt + 生成」；它的 chat_template 把 assistant 的 reasoning_content
+  // 渲染进 `<think>` 块，回传缺 reasoning_content 时渲染成空 `<think>`、与生成串对不上 ⇒ 续接失败、
+  // 命中率冻结在共享前缀（实测 85189）。故声明 required：有原文逐字回传、无原文（思考开）写空串。
   // **off 走 `thinkOffVia: "enableThinking"`**（2026-12-07 用户裁定「我希望完整的实现功能」）：百炼宿主上 qwen 族
   // 默认思考开，只有 `enable_thinking:false` 能真关（`config.mjs` 的 `resolveEnableThinking`，判据 = `thinking === null`
   // + `isBailianHost`）。该标记让 `thinkOffShape` 给 `null`、`thinkOffPath` 给真、`isThinkingRequest` 判假——
   // UI 的关开关因此真的到达服务端，而不是发一个百炼不认的 `{type:"disabled"}`。
   // **边界**：只有百炼宿主（`dashscope.aliyuncs.com` / `.maas.aliyuncs.com`）上成立；换到别的 OpenAI 兼容宿主时
   // `resolveEnableThinking` 返回 undefined、不发任何 off 字段，UI 的关就是无效的——那条路上没有读数，如实留着。
-  ["qwen4-35b-a3b",     { context: 1_048_576, maxOutput: 131_072, thinking: true, multimodal: true, thinkOffVia: "enableThinking" }],
+  ["qwen4-35b-a3b",     { context: 1_048_576, maxOutput: 131_072, thinking: true, multimodal: true, thinkOffVia: "enableThinking", reasoningEcho: "required" }],
   // qwen3.8-omni-flash / qwen3.8-27b — parent 80-token probe (batch §1.8-①): reasoning_content
   // present, reasoning_tokens 49, `effort:"none"` removes it ⇒ thinking MEASURED; enum / maxOutput
   // / image intake measured the same way. omni-flash: context = doc/web statement (1M class, not
@@ -511,7 +515,7 @@ export function providerSpec(provider, settings) {
  * point, CONTEXT-COMPACTION.md §6.10 #9). 机制正文 = `docs/core/design/AGENT-LOOP.md` §5.4。
  *
  * 取值次序固定，第三参只参与「手里没有原文」那一支：
- *  - `reasoningEcho:"required"` 族（deepseek / kimi / mimo）握着非空 `response.reasoning` ⇒ 逐字带上
+ *  - `reasoningEcho:"required"` 族（deepseek / kimi / mimo / qwen4-35b-a3b）握着非空 `response.reasoning` ⇒ 逐字带上
  *    `reasoning_content`，其值就是那串原文，不改写——**不因 `thinkingMode === false` 省键**（关闭标记不保证
  *    服务端没有思考，丢掉手里已有的原文会让带 `tools` 的下一轮缺回声）；
  *  - 同族没有非空原文且 `thinkingMode === true` ⇒ **写空串**并写 `echo:missing` 留痕事件（provider、model、

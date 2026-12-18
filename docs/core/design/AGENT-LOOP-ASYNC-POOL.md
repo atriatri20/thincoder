@@ -193,7 +193,7 @@ provider 归一 finishReason。干净结束却缺停因时提醒并留痕；纯�
 
 注入点单点 = 起跑期一处，域文本以 transient 推入历史。端壳供了 `turnDomainText` 就取端那一份，AUTO 档同样取——基座不含任何「本轮机检拒绝」句，这一档取它不再有假话；端壳不供（CLI ∥ 桌面）则取核基座。端壳的 overlay 走另一格（下「两格：域文本与端 overlay」）。
 
-域文本那一格的存活期 = 它描述的那一次投递。投递物进 B 段（`thincoder-core/context-push.mjs` 的 `pushInject`），回合收尾即离场；域文本进 A 段格（`setInject`），每个请求都在场。两者不同寿，所以这一格跟着投递物走：写仍在起跑期一处，清在回合头。
+域文本那一格的存活期 = 它描述的那一次投递。投递物进 B 段（`thincoder-core/context-push.mjs` 的 `pushInject`），发出时落线进机读线（#325；待发队随即清空，内容随线留在历史里，单源 = `docs/core/design/CONTEXT-COMPACTION.md` §1「注入的落线」）；域文本进 A 段格（`setInject`），每个请求都在场。两者不同寿，所以这一格跟着投递物走：写仍在起跑期一处，清在回合头。
 
 **两格：域文本与端 overlay。** 端 overlay 说「结果拿到之后怎么呈递」（advisor ∥ consult ∥ escalate 三族），整个 run 都成立；域文本说「这一轮为什么开始」，只对第一个请求成立。两者寿命不同，因此分居两格：`turn-domain` 装域文本，`run-overlay` 装端 overlay。
 

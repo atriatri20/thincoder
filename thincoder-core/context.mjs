@@ -197,6 +197,8 @@ export function applyCompression(agent, headEnd, tailStart, compactionSummary, w
   // 合成占位（`COMPACTION_PLACEHOLDER`）随之退场——没有相邻 assistant 要它隔开了；压缩后的首个
   // 非 system 消息因此是累积段或压缩摘要本身，不会是 assistant（原 tail[0] 的角色）。
   agent.history = cutTurns(before, from, to)
+  // 落线去重标记（#325）：已落线的 A 段块可能随中段被切走 —— 清标记，下一次装配重新落线。
+  agent._committedTurnBlock = null
   // 压缩摘要正文 = 本次摘要 + 压缩时刻的任务表快照（有任务表时，见 `taskSnapshotBlock`）。
   const summaryText = compactionSummary + taskSnapshotBlock(agent)
   setInject(agent, "compaction-summary", summaryText)
@@ -461,7 +463,7 @@ export { estimateTokens }
 // 机读线按轮嵌套（2026-11-17）：写面与装配面的全部入口经本档转出，调用方不必另记一道路径。
 export {
   beginTurn, pushReal, pushInject, setInject, setSessionHead, retain, pushRecord,
-  flattenHistory, assembleRequestMessages, flatIndexOf, positionOf, INJECT_SLOTS,
+  flattenHistory, assembleRequestMessages, flatIndexOf, positionOf, INJECT_SLOTS, commitTailMessages,
 } from "./context-push.mjs"
 export { isAssistantEchoPair, mergeAdjacentAssistantEchoes } from "./context-echo.mjs"
 export { pruneStaleToolOutputs } from "./context-degrade.mjs"

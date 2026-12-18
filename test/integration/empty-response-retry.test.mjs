@@ -121,7 +121,7 @@ const emptyReminders = (stub) => stub.requests.filter(
   (raw) => String(raw).includes("your last response was empty"),
 ).length
 
-/** 机读线上注入条数——本批的硬判据（注入一条不落 `agent.history`）。 */
+/** 机读线上注入条数——#325 落线后注入进 `agent.history`，这里是它的读数。 */
 const onMachineLine = (agent) => (agent.history ?? [])
   .flatMap((t) => (Array.isArray(t?.messages) ? t.messages : []))
   .filter((m) => typeof m?.content === "string" && m.content.includes("your last response was empty")).length
@@ -168,7 +168,7 @@ test("CLI 15-2 桩恒回空：第 3 次空当场抛 `LLM returned empty response
   assert.equal(s.stub.requests.length, 3, "恰三次模型调用——第 3 次空当场抛（额度 MAX_EMPTY_RETRIES = 2 不动）")
   assert.deepEqual(s.reads.map((r) => r.emptyRetries), [0, 1, 2], "计数逐轮 0 → 1 → 2，第 3 次空时已到上限")
   assert.equal(emptyReminders(s.stub), 2, "前两次空各注入一次提醒（用户在第三次才看到错误）")
-  assert.equal(onMachineLine(s.agent), 0, "提醒不上机读线（B 段待发队 + 人读线）")
+  assert.equal(onMachineLine(s.agent), 2, "两次空的提醒已落线（#325）：机读线上各一条")
 })
 
 test("CLI 15-3 空 → 带工具调用 → 空 → 空 → 带正文：不抛（工具轮复位；修前第 3 次空即抛）", { timeout: 60_000 }, async (t) => {
@@ -191,5 +191,5 @@ test("CLI 15-3 空 → 带工具调用 → 空 → 空 → 带正文：不抛（
   assert.equal(s.agent._emptyRetries, 0, "收束正文轮照常清零")
   // 序列里有三次空（首空 + 工具轮之后两次空），三次都在额度内 ⇒ 各注入一次提醒。
   // 工具轮本身既不入空分支、也不递增空预算——修前它会「白挂」一次计数，使第 3 次空当场抛（提醒只到 2 条）。
-  assert.equal(emptyReminders(s.stub), 3, "三次空各注入一次提醒——工具轮不消费、也不递增空预算")
+  assert.equal(emptyReminders(s.stub), 4, "三次空各注入一次提醒；落线（#325）后第一条提醒随历史在后两个请求里也在场")
 })

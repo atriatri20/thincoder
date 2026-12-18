@@ -189,6 +189,7 @@ export function applySession(agent, data, opts = {}) {
   agent._inject = []
   agent._retained = []
   setSessionHead(agent, "")
+  agent._committedTurnBlock = null
   // 清场之后只播种**这个槽自己**的压缩摘要（不是上一个会话遗留的那份——上面已清）：重开一个压过的会话，
   // 首条请求仍带着「前面已被摘要」的框定，否则模型看到的是从中间开始的对话。
   if (agent._compactCheckpoint?.compactionSummary) {
@@ -449,6 +450,7 @@ export function resetSessionState(agent) {
   agent._pendingInject = []
   agent._inject = []
   agent._retained = []
+  agent._committedTurnBlock = null
   agent._slot = null
   agent._slotMtime = null
   agent._slotEffort = null // 新会话无档位（§6.21 判据句 5：全新槽规范形 = `effort: null`）

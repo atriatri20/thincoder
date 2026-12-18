@@ -253,7 +253,10 @@ export function faceEstimate(agent, extras) {
     (Array.isArray(agent?._retained) ? agent._retained : []).map((e) => e?.message).filter(Boolean),
   )
   const slots = Array.isArray(agent?._inject) ? agent._inject : []
-  const inject = estimateTokens(slots.filter(Boolean))
+  // 落线（#325）：已落线的 A 段块文本进了 history（`_committedTurnBlock`）——inject 里扣掉它，避免同一份双算。
+  const committedBlock = typeof agent?._committedTurnBlock === "string" && agent._committedTurnBlock
+    ? estimateText(agent._committedTurnBlock) : 0
+  const inject = Math.max(0, estimateTokens(slots.filter(Boolean)) - committedBlock)
   const summarySlot = slots[INJECT_SLOTS.indexOf("compaction-summary")]
   const compactionSummary = summarySlot ? estimateTokens([summarySlot]) : 0
   const pending = estimateTokens((Array.isArray(agent?._pendingInject) ? agent._pendingInject : []).filter(Boolean))
