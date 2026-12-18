@@ -279,7 +279,9 @@ withUserAgent 先移除任何大小写 user-agent，再写 ThinCoder/<surface>/<
 
 最终头 = withUserAgent(provider.headers) 后叠内置协议头。${sessionId} 在每次请求时由 getSessionId 替换。
 
-该装配覆盖当前 chat、Responses、Anthropic、Google、标题和模型清单等通路。
+withUserAgent 还给每个请求写 x-session-id: <getSessionId()>——先删任何大小写变体的同名键，渠道配置不可覆盖（#320）；不依赖渠道是否声明 ${sessionId} 模板。
+
+该装配覆盖当前 chat、Responses、Anthropic、Google、标题、模型清单与 embedding 等通路。
 
 ## 9. onWait 与凭证
 

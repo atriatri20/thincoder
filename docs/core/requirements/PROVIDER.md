@@ -38,7 +38,8 @@ chat/createProvider 对 OpenAI 兼容、Anthropic、Google、Responses 提供统
 
 - providers[].headers 铺到当前聊天、模型清单和标题等相关通路，内置协议头优先。
 - User-Agent = ThinCoder/<surface>/<version>，由宿主启动注入，渠道不可覆盖。
-- ${sessionId} 在请求装配时替换为进程会话实例 id；未声明该模板不新增头。
+- x-session-id = 本进程会话实例 id：每个模型请求都带（聊天、Responses、Anthropic、Google、标题、模型清单、embedding），每次请求现取，渠道配置不可覆盖。
+- ${sessionId} 在请求装配时替换为进程会话实例 id；它只管渠道定制头——未声明该模板不新增**定制**头（x-session-id 不受它管）。
 - 凭据和敏感配置不进入日志。
 
 ## 6. 图像与工具回放
