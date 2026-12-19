@@ -13,10 +13,11 @@
   --input-bg: var(--bg-raised);
   --input-fg: var(--fg);
   --btn-bg: var(--accent);
-  --btn-fg: #ffffff; /* 强调底上文字（桌面调色板无对应槽 —— VSC 同值；两主题同用） */
+  --btn-fg: #ffffff;
+  --send-fg: light-dark(#ffffff, #10131f); /* 暗色 accent 较浅，Send 用深色字保持对比 */
   --btn-hover: var(--accent); /* 桌面无「accent-hover」槽 ⇒ hover 保色 + 核件自带光晕 */
   --red: var(--error-fg);
-  --shadow: 0 4px 12px var(--overlay);
+  --shadow: 0 12px 32px var(--overlay);
   --vscode-dropdown-background: var(--bg-raised);
   --vscode-list-hoverBackground: var(--hover-bg);
   --vscode-list-activeSelectionBackground: color-mix(in srgb, var(--accent) 25%, transparent);
@@ -33,17 +34,42 @@
   flex: 1 1 100%;
 }
 
+/* fallback 行 = 文字 + 动作钮并排（issue IL11C3）：**只给带钮的这一行** flex 上下文
+   （父 `#toolbar` 非 flex 行；另两行 —— 发送失败 ∥ 附件降级 —— 保持 block 单文字，零影响）。
+   对齐全 = VSC `base.css` 的 `.provider-banner`（`display:flex; align-items:center`）—— 消端差。 */
+.composer-notice[data-notice="provider-fallback"] {
+  display: flex;
+  align-items: center;
+}
+
+/* fallback 行动作钮（issue IL11C3 · 2026-12-07）：下划线动作钮 —— 零新调色板槽。 */
+.composer-notice-btn {
+  margin-inline-start: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ── 扁平化覆盖（2026-09-30 用户裁决 v3）：容器 ∥ 输入盒 ∥ 面板 = 直角；**按钮族恢复圆角**
    （用户原话：「按钮什么的的圆角没了，我觉按钮的圆角还是要的，主输入框倒是方的好」）。
    核件 `composer/composer.css` 带 VSC 逐字锁 ⇒ 零触——桌面侧覆盖层、`.composer` 前缀取特征度。 ── */
-.composer #input-row { border-radius: 0; }
-.composer #send-btn, .composer #abort-btn { border-radius: 16px; }
-.composer #attach-btn { border-radius: 16px; }
-.composer .ctrl-btn { border-radius: 14px; }
-.composer .paste-chip { border-radius: 10px; }
-.composer .dropdown, .composer #at-dropdown { border-radius: 6px; }
-body .paste-toast { border-radius: 0; }
-body .auto-confirm { border-radius: 0; }
+.composer #input-row {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-1);
+  box-shadow: 0 4px 16px light-dark(rgba(28,39,64,0.04), rgba(0,0,0,0.14));
+}
+.composer #send-btn, .composer #abort-btn { border-radius: 9px; }
+.composer #attach-btn { border-radius: 9px; }
+.composer .ctrl-btn { border-radius: 9px; }
+.composer .paste-chip { border-radius: 8px; }
+.composer .dropdown, .composer #at-dropdown { border-radius: 10px; }
+body .paste-toast { border-radius: 10px; }
+body .auto-confirm { border-radius: 12px; }
 body .auto-confirm-yes, body .auto-confirm-no { border-radius: 6px; }
 
 /* ── 扁平化 v4（用户 2026-09-30）：Attach ∥ Send ∥ Stop 迁入控件行（装配期搬移见 `mount-composer.mjs`）——
@@ -53,7 +79,17 @@ body .auto-confirm-yes, body .auto-confirm-no { border-radius: 6px; }
 .composer #controls-row #attach-btn { margin-left: auto; }
 .composer #controls-row #attach-btn,
 .composer #controls-row #send-btn,
-.composer #controls-row #abort-btn { height: 26px; border-radius: 14px; padding: 0 12px; }
+.composer #controls-row #abort-btn { height: 30px; border-radius: 9px; padding: 0 12px; }
+.composer #controls-row #send-btn {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--send-fg);
+}
+.composer #controls-row #send-btn:hover { filter: brightness(1.08); }
+.composer :is(button, input, textarea, [role="button"]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* 交互态组（D24 项 2 · 本注定形）：按下 `--hover-bg-strong` · 聚焦三值（outline 2px + offset -2px + 底）——沿 `.session-item:focus-visible` 先例；
    `.chat-pill` 实色支例外：按下沿 hover（无第二档）· 聚焦底不随落。
@@ -133,4 +169,11 @@ body .auto-confirm-yes, body .auto-confirm-no {
 .composer #reasoning-btn {
   font-size: var(--fs);
   letter-spacing: var(--ls);
+}
+
+/* 窄窗控件允许换行，不把模型/推理/发送钮裁到面板外；DOM 与事件不变。 */
+@media (max-width: 1100px) {
+  .composer #controls-row { flex-wrap: wrap; row-gap: 8px; }
+  .composer #input-row { min-width: 0; }
+  .composer #model-btn { min-width: 0; }
 }

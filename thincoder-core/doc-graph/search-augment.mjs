@@ -11,13 +11,16 @@
  * 只有被展开过的命中档才有 `↳` 行（每根至多 `MAX_ANCHORS_PER_ROOT` 个）。`rank 3`（上游调用方/同级/下游）
  * 不回注——它回答的不是「这个档的设计档是什么」，仍留在末尾知识段里（首屏 8 条 + 剩余条数）。
  *
- * 只由 tools/search.mjs 动态导入：本档静态闭包经 store.mjs 达 node:sqlite，
- * 不得被端壳或工具门面前置静态引用。文件系统结果由调用方先完成；这里只加注记与追加段。
+ * 只由 tools/search.mjs（grep 就地注解）与 memory/core.mjs（`appendSearchAttribution` 动态 · §4.2）导入：
+ * 本档静态闭包经 store.mjs 达 node:sqlite，
+ * 不得被端壳或工具门面前置静态引用。文件系统/检索结果由调用方先完成；这里只加注记与追加段。
  */
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep, win32 } from "node:path"
 
-import { buildCodeContextPack, buildDocContextPack } from "./context-pack.mjs"
+import { buildCodeContextPack, buildDocContextPack, standardsDocsOf } from "./context-pack.mjs"
+import { loadProjectDeclaration, docLayers } from "../declaration.mjs"
+import { layerTableOf, pairedDocPath } from "./doc-types.mjs"
 import { fileInboundWithRefs } from "./dir-signals.mjs"
 import { processDocPredicate } from "./process-docs.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./roots.mjs"
@@ -34,6 +37,22 @@ const REFS_SHOW = 3
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
 const absPath = (p, base) => resolve(isAbsolute(String(p)) ? String(p) : resolve(base, String(p)))
+
+/** `root` 项目的声明投影：标准层档（供 `context-pack` 纳入必读）+ 层上下文（选档面按声明判）。
+ *  `declaration.mjs` 静态引本档已在 `node:sqlite` 闭包内（本档静态引 `store.mjs`），故可静态引；
+ *  取不到声明 / 未声明 / 读失败 ⇒ `{ standardsDocs: [], layerContext: null }`（下游回落）。 */
+function declarationProbe(root, byPath) {
+  try {
+    const decl = loadProjectDeclaration(root)
+    const roots = decl?.docRoot?.standards
+    const standardsDocs = Array.isArray(roots) && roots.length > 0 ? standardsDocsOf(byPath, roots) : []
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return { standardsDocs, layerContext: layerTable ? { layerTable, layers } : null }
+  } catch {
+    return { standardsDocs: [], layerContext: null }
+  }
+}
 /** 文件身份不等于大小写不敏感的查询词：仅 Windows 默认折叠大小写。 */
 export const pathKey = (p, platform = process.platform) => {
   if (platform !== "win32") return posix.resolve(p)
@@ -183,7 +202,7 @@ function addPackCandidates(pack, add, anchor) {
   }
 }
 
-function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null) {
+function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null, standardsDocs = [], layerContext = null) {
   // 与 repo_graph(context) 同一边界：多候选需要调用方精化，不能把排序前几名冒充相关知识。
   if (resolved.kind === "ambiguous") return
   if (resolved.kind !== "file" || !resolved.file) return
@@ -193,9 +212,44 @@ function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null
   if (expanded.has(file.path)) return
   expanded.add(file.path)
   const pack = file.kind === "doc"
-    ? buildDocContextPack(db, file, resolved.byPath, isProc)
-    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc)
+    ? buildDocContextPack(db, file, resolved.byPath, isProc, layerContext)
+    : buildCodeContextPack(db, file, resolved.byPath, resolved.matchedSymbol, isProc, standardsDocs, layerContext)
   addPackCandidates(pack, add, anchor)
+}
+
+/**
+ * 一份源码档的归属候选：归属需求/设计（`doc-covers` ∥ `doc-symbol` 边）+ 同主题配对 + 直接导入测试。
+ * `grep` 注记与检索回执的归属段（`annotateSearchHits`）**共用这一份判据** —— 归属口径漂一次，
+ * 两个面就会各说一套。排序 = rank → 路径，与 `recsByAnchor` 同序。
+ */
+function codeHitRecs(db, rel, byPath, isProc, layerContext) {
+  const items = []
+  const seen = new Set()
+  const addDirect = (path, rank, role, reason) => {
+    const f = byPath.get(path)
+    const key = `${rank}\0${path}`
+    if (!f || isProc(path) || seen.has(key)) return
+    seen.add(key)
+    items.push({ path, lines: f.lines ?? 0, rank, role, reason })
+  }
+  const docEdges = db.prepare(
+    "SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
+  ).all(rel)
+  for (const { src } of docEdges) {
+    addDirect(src, 0, "需求/设计", "直接归属")
+    // 与 context-pack 的 `pairedDocPath` 同路：有层表按声明根配对，无层表（未声明 / 读失败）逐字回落
+    // `/design/` ↔ `/requirements/` 字面替换——两处语义一致，都是「声明优先、缺席回落」，不是两条判据。
+    const peer = pairedDocPath(src, { layerTable: layerContext?.layerTable ?? null, layers: layerContext?.layers ?? null, has: (p) => byPath.has(p) })
+    if (peer) addDirect(peer, 0, "需求/设计", "同主题配对")
+  }
+  const testEdges = db.prepare(
+    "SELECT DISTINCT src FROM edges WHERE dst = ? AND kind = 'imports' AND state = 'ok'",
+  ).all(rel)
+  for (const { src } of testEdges) {
+    if (byPath.get(src)?.kind === "test") addDirect(src, 2, "直接导入测试", "直接导入命中档")
+  }
+  items.sort((a, b) => a.rank - b.rank || a.path.localeCompare(b.path))
+  return items
 }
 
 /**
@@ -204,7 +258,15 @@ function expandResolved(db, resolved, term, add, expanded, isProc, anchor = null
  * 与「有没有被展开」无关。一次 `fileInbound` 取全表，不按档逐次查库。
  */
 function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syncGraph) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
+  // 项目闸（批 #245）：**静默** —— 本档是被动通道（grep 就地注记 ∥ 检索归属段），无开关、每次搜索都跑，
+  // 而非项目目录是常态不是故障：在临时目录与草稿目录里每次搜索都讲一段「去声明它」，等于把讲座塞进
+  // 最普通的操作，还会改动那些目录的输出形（`grep-process-doc-mark` 31-2 锁的正是「判不了就不动输出」）。
+  // 拒因只给显式调用六动作，那里是用户主动问图谱要东西。同族先例：`read` 的图谱头对落 `unlayered`
+  // 的文档档就是静默不出头（`doc-graph/read-work-graph.mjs`）。
+  if (notProject) {
+    return { candidates: [], rowNotes: new Map(), docAnchors: [], notes: [] }
+  }
   if (skippedCold || !db) {
     return {
       candidates: [],
@@ -228,47 +290,22 @@ function buildRootKnowledge(root, { terms, hitPaths, excludedPaths }, sync = syn
       rootHits.push(abs)
     }
     const byPath = new Map(db.prepare("SELECT path, kind, lines FROM files").all().map((f) => [f.path, f]))
+    const { standardsDocs, layerContext } = declarationProbe(root, byPath)
     const directRecs = new Map()
     // 完整展开仍只走前三个命中档；直接权威文档、配对档与直接测试则覆盖全部命中档，且不按文档跨档去重。
     for (const abs of rootHits) {
       const rel = slash(relative(root, abs))
       if (!byPath.has(rel) || byPath.get(rel).kind === "doc") continue
-      const items = []
-      const seen = new Set()
-      const addDirect = (path, rank, role, reason) => {
-        const f = byPath.get(path)
-        const key = `${rank}\0${path}`
-        if (!f || isProc(path) || seen.has(key)) return
-        seen.add(key)
-        items.push({ path, lines: f.lines ?? 0, rank, role, reason })
-      }
-      const docEdges = db.prepare(
-        "SELECT DISTINCT src FROM edges WHERE dst = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
-      ).all(rel)
-      for (const { src } of docEdges) {
-        addDirect(src, 0, "需求/设计", "直接归属")
-        const peer = /\/design\//i.test(src)
-          ? src.replace(/\/design\//i, "/requirements/")
-          : /\/requirements\//i.test(src) ? src.replace(/\/requirements\//i, "/design/") : null
-        if (peer) addDirect(peer, 0, "需求/设计", "同主题配对")
-      }
-      const testEdges = db.prepare(
-        "SELECT DISTINCT src FROM edges WHERE dst = ? AND kind = 'imports' AND state = 'ok'",
-      ).all(rel)
-      for (const { src } of testEdges) {
-        if (byPath.get(src)?.kind === "test") addDirect(src, 2, "直接导入测试", "直接导入命中档")
-      }
-      items.sort((a, b) => a.rank - b.rank || a.path.localeCompare(b.path))
-      directRecs.set(pathKey(abs), items)
+      directRecs.set(pathKey(abs), codeHitRecs(db, rel, byPath, isProc, layerContext))
     }
     for (const abs of rootHits.slice(0, MAX_ANCHORS_PER_ROOT)) {
       const rel = slash(relative(root, abs))
-      const resolved = resolveTargetInDb(db, rel, isProc)
-      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs))
+      const resolved = resolveTargetInDb(db, rel, isProc, { layerTable: layerContext?.layerTable ?? null })
+      expandResolved(db, resolved, rel, add, expanded, isProc, pathKey(abs), standardsDocs, layerContext)
     }
     for (const term of terms) {
-      const resolved = resolveTargetInDb(db, term, isProc)
-      expandResolved(db, resolved, term, add, expanded, isProc, null)
+      const resolved = resolveTargetInDb(db, term, isProc, { layerTable: layerContext?.layerTable ?? null })
+      expandResolved(db, resolved, term, add, expanded, isProc, null, standardsDocs, layerContext)
     }
     const rowNotes = new Map()
     const docAnchors = []
@@ -366,6 +403,9 @@ function renderRecLine(items, docAnchor = false) {
     // 文档档上这组是 `doc-cites` 的邻档（被本档引用），不是它的设计规格。
     group(items.filter((item) => item.rank <= 1), docAnchor ? "相关文档" : "设计（修改前整档 read）", { keepPaths: true }),
     group(items.filter((item) => item.rank === 2), "直接导入测试", { keepPaths: true }),
+    // rank 3 只在文档锚点上出（`docHitRecs` 的覆盖源码支）：grep 面从不传 rank 3（`recsByAnchor` 滤除）、
+    // `codeHitRecs` 只产 0/2 —— 两个既有调用方零影响。
+    group(items.filter((item) => item.rank === 3), "覆盖源码", { keepPaths: true }),
   ].filter(Boolean).join(" ｜ ")
 }
 
@@ -415,4 +455,107 @@ export async function annotateGrepRows({ args = {}, ctx = {}, hitPaths = [], row
   } catch (error) {
     return { lines: plain, section: `[Knowledge · repo_graph] 自动增强失败：${error?.message || String(error)}；原始文件系统结果不受影响。` }
   }
+}
+
+/**
+ * `doc_search` ∥ `code_search` 回执尾的图谱归属段（需求 F10 · 设计 §4.2 · 2026-12-12）。
+ * 归属判据与 `grep` 就地注记同一份（`codeHitRecs` ∥ `renderRecLine`），差别只在触发方式：
+ * 那条按 grep 命中档逐行注记，这条把归属**集中在末尾一段** —— 检索命中行已带层标识、路径、
+ * 行范围与相关度，逐行再缀会与层前缀打架且单行过长。文档命中另给同主题配对与 `doc-cites` 相关文档
+ * （它没有「归属需求/设计」这一层——它自己就是那份档）。
+ * 入参 `hits` = 命中档数组 `[{ path, origin? }]`（路径相对命中行 origin）；`origin` 已在取回面两侧携全
+ * （`code_chunks` 的 `fetchChunk` 取回列含 origin，评审 #3），`fallbackRoot` 只兜缺值/旧空值。
+ * 零命中、无根可判 ⇒ 空串；冷仓 ∥ 未入图 ⇒ 一行说明；异常 ⇒ 一行降级说明，原结果不受影响。
+ */
+export function annotateSearchHits({ hits = [], fallbackRoot = null } = {}) {
+  if (!Array.isArray(hits) || hits.length === 0) return ""
+  const notes = []
+  const byRoot = new Map()
+  try {
+    for (const h of hits) {
+      const raw = String(h?.path ?? "").trim()
+      if (!raw) continue
+      const given = String(h?.origin ?? "").trim()
+      const base = given ? resolve(slash(given)) : (fallbackRoot ? resolve(slash(String(fallbackRoot))) : null)
+      if (!base) continue
+      const abs = resolve(base, slash(raw).replace(/^\.\//, ""))
+      const root = resolveProjectRootForFile(abs, base)
+      if (!root) continue
+      // 命中路径可能相对上层根（工作区锚下的检索命中即如此），而 byPath 以**落根后**的项目根为键——
+      // 不按落根重基，byPath.get 会落空、归属段静默为空。端到端实测（活会话 doc_search）撞到的正是这一处。
+      const rel = slash(relative(root, abs))
+      if (!rel || rel === ".." || rel.startsWith("../")) continue
+      const key = pathKey(root)
+      if (!byRoot.has(key)) byRoot.set(key, { root, rels: [] })
+      const bucket = byRoot.get(key)
+      if (!bucket.rels.includes(rel)) bucket.rels.push(rel)
+    }
+    if (byRoot.size === 0) return ""
+    const rows = []
+    for (const { root, rels } of byRoot.values()) {
+      // 逐根隔离（与 §4.1 grep 面「单根失败不中断其他根」同一条纪律）——一根的 syncGraph/查询失败
+      // 只推一条降级说明，不再连坐前面各根已算好的归属（评审 #2）。
+      let db = null
+      try {
+        const synced = syncGraph(root, { maxColdFiles: KNOWLEDGE_COLD_FILE_LIMIT })
+        db = synced.db
+        // 项目闸（批 #245）：与 grep 面同判、同样**静默**（理由见 `buildRootKnowledge` 那段）。
+        if (synced.notProject) continue
+        if (synced.skippedCold || !db) {
+          notes.push(`冷仓共 ${synced.fileCount} 档，超过 ${KNOWLEDGE_COLD_FILE_LIMIT}，已跳过图谱归属；需要时显式调用 repo_graph(action="overview")。`)
+          continue
+        }
+        const isProc = processDocPredicate(root)
+        const byPath = new Map(db.prepare("SELECT path, kind, lines FROM files").all().map((f) => [f.path, f]))
+        const layerContext = declarationProbe(root, byPath).layerContext
+        for (const rel of rels) {
+          const f = byPath.get(rel)
+          if (!f || isProc(rel)) continue
+          const items = f.kind === "doc" ? docHitRecs(db, rel, byPath, isProc, layerContext) : codeHitRecs(db, rel, byPath, isProc, layerContext)
+          if (items.length === 0) continue
+          const text = renderRecLine(items, f.kind === "doc")
+          if (text) rows.push(`  ↳ ${rel} ｜ ${text}`)
+        }
+      } catch (error) {
+        notes.push(`项目 ${root} 归属失败：${error?.message || String(error)}；其余根与原始检索结果不受影响。`)
+      } finally {
+        try { db?.close() } catch { /* 归属段失败不影响原始检索结果 */ }
+      }
+    }
+    if (rows.length === 0) return notes.length > 0 ? notes.map((n) => `[Knowledge · repo_graph] ${n}`).join("\n") : ""
+    return ["[Knowledge · repo_graph] 命中档的图谱归属（不是已读回执；完整必读集用 repo_graph(context)）：", ...rows, ...notes.map((n) => `[Knowledge · repo_graph] ${n}`)].join("\n")
+  } catch (error) {
+    return `[Knowledge · repo_graph] 图谱归属加载失败：${error?.message || String(error)}；原始检索结果不受影响。`
+  }
+}
+
+/** 文档命中档的归属候选：同主题配对 + `doc-cites` 入边（它本身就是权威档，没有「归属」那一层）
+ *  + **覆盖源码**（2026-12-12 批 #228：`doc-covers` ∥ `doc-symbol` 出边）。第三支补的是两条通道之间的
+ *  接缝：文档→源码的关系图里已有（`repo_graph(context)` 的文档包给它），但 `doc_search` 命中的是 chunk 文本、
+ *  回执原本不带「这段正文背后是哪几个源码档」——想知道落点得再调一次 `repo_graph` 把整份档拉进必读包。
+ *  它与另两支共用同一套边查询、同一份过程档排除与同一个降级口径，所以并入而不是另起一段。
+ *  测试档不收（`kind === "test"` 跳过）：与 `addPackCandidates` 的 `coveredCode` 同一条理由 ——
+ *  文档覆盖的测试不必然对应本节正文，留给精确 context 判读。 */
+function docHitRecs(db, rel, byPath, isProc, layerContext) {
+  const items = []
+  const seen = new Set()
+  const add = (path, rank, role, reason) => {
+    const f = byPath.get(path)
+    const key = `${rank}\0${path}`
+    if (!f || isProc(path) || seen.has(key)) return
+    seen.add(key)
+    items.push({ path, lines: f.lines ?? 0, rank, role, reason })
+  }
+  const peer = pairedDocPath(rel, { layerTable: layerContext?.layerTable ?? null, layers: layerContext?.layers ?? null, has: (p) => byPath.has(p) })
+  if (peer && peer !== rel) add(peer, 1, "相关文档", "同主题配对")
+  const cites = db.prepare("SELECT DISTINCT src FROM edges WHERE dst = ? AND kind = 'doc-cites' AND state = 'ok'").all(rel)
+  for (const { src } of cites) add(src, 1, "相关文档", "本档引用")
+  const covers = db.prepare(
+    "SELECT DISTINCT dst FROM edges WHERE src = ? AND kind IN ('doc-covers', 'doc-symbol') AND state = 'ok'",
+  ).all(rel)
+  for (const { dst } of covers) {
+    if (byPath.get(dst)?.kind === "test") continue
+    add(dst, 3, "覆盖源码", "本档路径或符号引用")
+  }
+  return items
 }

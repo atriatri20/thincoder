@@ -180,7 +180,7 @@ export function resolveChildProvider(parent, modelArg) {
     return { ...withKey(p), model: modelName }
   }
   const byName = providers.find((x) => x.name === modelArg)
-  // 2026-10-09 清除批（PROVIDER.md §6.16 M3）：渠道单值模型退场——裸渠名无从派生 model，
+  // 2026-10-09 清除批（PROVIDER.md §7 模型选择）：渠道单值模型退场——裸渠名无从派生 model，
   // 一律拒（不回落任何渠道级 model）。
   if (byName) throw new Error("渠道无默认模型，请用 provider:model")
   return { ...parent.provider, model: modelArg }

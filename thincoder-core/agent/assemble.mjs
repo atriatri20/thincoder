@@ -1,6 +1,7 @@
 /**
  * agent/assemble.mjs — 会话装配序**核单源**：配置 → 代理注入 → 记忆（+embedder）→ 文件规则 →
- * 记忆层（项目 → 团队）→ 工具 →〔工具终形缝〕→ 代理 + 三字段（providers ∕ activeProvider ∕ activeModel）。
+ * 记忆层（项目 → 团队）→ 工具 →〔工具终形缝〕→ 代理 + 三字段（providers ∕ activeProvider ∕ activeModel）
+ * → 自动同步（团队台账定时对账，注入缝 `deps.autoSync`）。
  * 来源（纯搬 —— 端壳零副本）：desk `src/main/agent-assemble.mjs`（其前身 = `agent-host.mjs` 装配段逐字搬运）
  * ∕ CLI `src/cli/make-agent.mjs` 装配段——两造 1–8 步逐段对齐（同序同义），本档为其唯一实现。
  * 本档出 `assembleAgent` + 装配缺省面 `DEFAULT_DEPS`（逐项可注入 —— 装配序可机验 U79）+ 团队层取值
@@ -23,7 +24,6 @@ export const DEFAULT_DEPS = Object.freeze({
   loadConfig, createMemory, createAgent, assembleBuiltinTools, discoverRules, syncDir,
   team: teamConfig, author: gitAuthor,
 })
-
 /** 团队层配置（核 `config.memory.team` 有 repo 才成层）——原两造逐字同构，归一至此；
  *  未配置 ⇒ null（装配跳过团队层）。缺省 name = `"default"`；`dir` 缺省 = `<configDir>/teams/<name>`。 */
 export function teamConfig(config) {
@@ -107,5 +107,18 @@ export async function assembleAgent({ cwd, deps = {}, toolsFinalize = null }) {
   agent.providers = providers
   agent.activeProvider = provider?.name ?? ""
   agent.activeModel = provider?.model ?? null
+  // 团队台账自动双向同步（2026-12-08 用户裁定「放核里」）：装配尾装一次，CLI ∕ 桌面 ∥ 服务端沙盒成员
+  // agent 一起生效——这三端都经本函数装配（VSCode 自建装配面，另在 `hydrateRun` 接线）。
+  // 注入缝 = `deps.autoSync`（缺省动态 import 核单源）：测试面注入空实现即零网络、零定时器；
+  // 与 `deps.injectProxy` 同一形式（位次可机验 U79）。未登录时 `startAutoSync` 直接返回 false
+  // （零网络、零定时器），本机账独立运行。定时器 unref（不阻进程退出）；失败不阻装配。
+  const autoSync = D.autoSync ?? (await import("../team-sync-auto.mjs")).startAutoSync
+  // 位次 = `return agent` 之前**同步调用一次**（可机验）；只把返回值的拒绝收掉，不阻塞装配。
+  // 裸 `try { autoSync(cwd) }` 只挡同步抛错——async 注入的拒绝会变成 unhandledRejection
+  // （Node ≥22 默认终止进程），那样装配就不是「照常」了，所以 thenable 也挂一次 catch。
+  try {
+    const ret = autoSync(cwd)
+    if (ret && typeof ret.then === "function") ret.catch(() => { /* 同步编排不可用 ⇒ 会话照常装配 */ })
+  } catch { /* 同步编排不可用 ⇒ 会话照常装配 */ }
   return agent
 }

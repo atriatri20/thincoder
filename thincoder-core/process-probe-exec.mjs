@@ -14,6 +14,11 @@
  * （单源——本档不重述）。
  */
 import { execFile, execFileSync } from "node:child_process"
+import { resolvePowerShellHost, POWERSHELL_FALLBACK } from "./ps-host.mjs"
+
+/** Windows 上的 PowerShell 宿主命令：PS 7（`pwsh`）优先、回退 5.1——单源见 `ps-host.mjs`
+ *  （Gitee #IKX4TX：原先硬编码 `powershell.exe`，装了 pwsh 的用户仍跑 5.1）。 */
+const psHost = () => resolvePowerShellHost() ?? POWERSHELL_FALLBACK
 
 const ALIVE_EXEC_TIMEOUT_MS = 10_000
 const CMDLINE_EXEC_TIMEOUT_MS = 15_000
@@ -161,7 +166,7 @@ export function probeCmdlines(pids, { timeoutMs = CMDLINE_EXEC_TIMEOUT_MS } = {}
     let out
     if (process.platform === "win32") {
       // 一次 Get-CimInstance 拿全表 → node 侧过滤目标 pid（避免 shell 引号注入面）
-      out = execFileSync("powershell.exe",
+      out = execFileSync(psHost(),
         ["-NoProfile", "-NonInteractive", "-Command",
           "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
         { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "pipe", "ignore"] })
@@ -183,7 +188,7 @@ export async function probeCmdlinesAsync(pids) {
   if (_testImpl?.cmdlineFn) return _testImpl.cmdlineFn(uniq)
   try {
     if (process.platform === "win32") {
-      const out = await execFileP("powershell.exe",
+      const out = await execFileP(psHost(),
         ["-NoProfile", "-NonInteractive", "-Command",
           "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
         CMDLINE_EXEC_TIMEOUT_MS)

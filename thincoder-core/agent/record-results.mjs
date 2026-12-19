@@ -89,6 +89,9 @@ export async function recordToolResults(agent, toolByName, results) {
           continue
         }
       } catch { /* Parse failure doesn't affect normal tool messages */ }
+      // 可解析 JSON 但无 images ⇒ 同样落普通面（评审 #1 第 1 轮点名，台账 #274）：browser 携工具级
+      // `multimodal: true`，但其余十八个动作的回执是纯文本——它们里恰好长得像 JSON 的那些（evaluate
+      // 的值、read 之类）在这里原样落普通面，图像注入只对真正携 images 的回执发生。
     }
     pushReal(agent, { role: "tool", tool_call_id: toolCall.id, name: toolCall.name, content: result })
     if (tool && ok) {

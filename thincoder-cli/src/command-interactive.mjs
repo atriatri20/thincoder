@@ -7,8 +7,13 @@
 import { isAbsolute, join } from "node:path"
 import { runAgent } from "@thincoder/core/agent.mjs"
 import { bindProviderContextPolicy, loadConfig, configPath } from "@thincoder/core/config.mjs"
-// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（消费面禁各自枚举——PROVIDER.md §6.20）
+// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（消费面禁各自枚举——PROVIDER.md §9 onWait 与凭证）
 import { waitStatusText } from "@thincoder/core/provider/wait-status.mjs"
+// Gitee #IKXREV：`tuiCommand` 的 MCP 启动警告分支调 `pushInject`，原缺这行 import
+// ⇒ 只要启动时有任一 MCP 连接失败，`pushInject is not defined` 就以 uncaughtException 收场（交互界面起不来）。
+import { pushInject } from "@thincoder/core/context.mjs"
+// GH#35（评审 #8）：用量累加的单源——命令行这条路径原本手算一份四键累加，现在与新叶档共用同一个实现。
+import { addUsageTotals, emptyUsageTotals } from "@thincoder/core/usage-totals.mjs"
 import { assembleAgent, attachManifest, teamConfig, gitAuthor, validateProvider } from "./cli/make-agent.mjs"
 import { setupWizard } from "./cli/setup-wizard.mjs"
 import { summarize, askPermission } from "./cli/permission.mjs"
@@ -30,11 +35,12 @@ export async function chatCommand(args, ctx) {
   if (crashNotice) console.error(crashNotice)
 
   const agent = await assembleAgent()
-  // SESSION.md §6.8 D-S4（#841 收正）：headless 无 TUI——按**核统一态分流**（判据单源 = PROVIDER.md §6.22，
+  // SESSION.md §6.8 D-S4（#841 收正）：headless 无 TUI——按**核统一态分流**（判据单源 = PROVIDER.md §7，
   // 与 TUI 面同式）：**invalid 类**（`state === "invalid"` ∨ `providerInvalidReason` 非空——无渠/key
   // ⇒ 不可运行）⇒ 可读错误 + 退出码 1（不弹 UI、不崩溃）；**fallback**（无有效 defaultModel 但可运行）
-  // ⇒ stderr 一行明示 + 继续运行（不退出——D-S2 同态同解）。条目结构不全不在本门（负向锁 =
-  // PROVIDER.md §6.22）——归运行期失败径（stderr + 非 0 退出）。
+   // ⇒ fallback 时：**无模型 ⇒ 可读错误 + 退出码 1**（请求必挂，继续跑只会得到一个失败）；
+   //   **有模型 ⇒ stderr 一行明示 + 继续运行**（D-S2 同态同解）。条目结构不全不在本门（负向锁 = 
+  // PROVIDER.md §7）——归运行期失败径（stderr + 非 0 退出）。
   const headlessCfg = agent.config ?? {}
   const invalidClass = headlessCfg.providerState === "invalid"
     || (typeof headlessCfg.providerInvalidReason === "string" && headlessCfg.providerInvalidReason !== "")
@@ -43,9 +49,20 @@ export async function chatCommand(args, ctx) {
     exitSoon(1)
     return
   }
-  if (headlessCfg.providerState === "fallback" && agent.provider?.name) {
-    const m = typeof agent.provider.model === "string" && agent.provider.model ? `:${agent.provider.model}` : ""
-    console.error(`尚未设置默认模型：本次使用 \`${agent.provider.name}${m}\`——/config → 默认模型 设置一次（/model 只改当前会话）`)
+  if (headlessCfg.providerState === "fallback") {
+    // 2026-12-07（台账 #176）：`fallback` 态（有渠道有 key、无 `defaultModel`）的 `provider.model` 是
+    // `null`——请求会以空 model 发出而必然失败。headless 没有 picker 可选，故与 invalid 类同处置：
+    // 可读错误 + 退出码 1（原实现在这里只打一行 stderr 就继续跑，用户拿到的是一个必挂的请求）。
+    const m = agent.provider?.model
+    if (!m) {
+      // **提示只给 chat 真能走通的路**：`/model` 走 `model-picker.mjs` 的 `selectModel`，只写会话槽、
+      // 不写回 `config.defaultModel`；而 `chat` 的 `assembleAgent()` 不带 `slotData`，读不到会话槽。
+      // 提示里若列 `/model`，用户照做后下次 `provider.model` 仍为空，绕不出来（评审 2026-12-07 #3）。
+      console.error(`[error] 尚未设置默认模型（渠道 \`${agent.provider?.name ?? "无"}\` 无模型）——请求会以空 model 发出。请设一次默认模型：thincoder 里 /config → 默认模型，或运行 thincoder acp --login。`)
+      exitSoon(1)
+      return
+    }
+    console.error(`尚未设置默认模型：本次使用 \`${agent.provider?.name ?? "未知渠道"}:${m}\`——/config → 默认模型 设置一次（/model 只改当前会话）`)
   }
   if (!agent.provider.apiKey) {
     if (!process.stdin.isTTY) {
@@ -70,7 +87,8 @@ export async function chatCommand(args, ctx) {
   }
   if (auto) agent.autoApprove = true
   // Accumulate token usage, output to stderr at the end (don't pollute stdout pipe)
-  const usageTotal = { prompt: 0, completion: 0, cacheHit: 0, cacheMiss: 0 }
+  // 累加本体单源 = `usage-totals.mjs#addUsageTotals`（评审 #8：不再在端壳里手算第二份）。
+  let usageTotal = emptyUsageTotals()
   try {
     await runAgent(agent, prompt, {
       onToken: (text) => process.stdout.write(text),
@@ -88,10 +106,7 @@ export async function chatCommand(args, ctx) {
       onToolOutput: (name, chunk) => process.stderr.write(chunk),
       onCompress: () => console.error(`\n[context] Context too long, auto-compacted (early conversation summarized by LLM)`),
       onUsage: (usage) => {
-        usageTotal.prompt += usage.prompt_tokens ?? 0
-        usageTotal.completion += usage.completion_tokens ?? 0
-        usageTotal.cacheHit += usage.prompt_cache_hit_tokens ?? 0
-        usageTotal.cacheMiss += usage.prompt_cache_miss_tokens ?? 0
+        usageTotal = addUsageTotals(usageTotal, usage, agent.provider?.model)
       },
       onPermissionRequest: (name, toolArgs) => (agent.autoApprove ? true : askPermission(name, toolArgs)),
     })
@@ -113,6 +128,21 @@ export async function chatCommand(args, ctx) {
       exitSoon(1)
     }
   }
+}
+
+/** MCP 启动警告注入（`tuiCommand` 的分支体，Gitee #IKXREV 抽成导出以便独立验证）：
+ *  MCP 连接失败在 TUI alt-buffer 下 stderr 不可见，注入为下一条 user 消息后的提醒。
+ *  无警告 ⇒ 零注入并回 0；有 ⇒ 一条机读提醒并回条数。 */
+export function injectMcpWarnings(agent) {
+  const warnings = Array.isArray(agent?._mcpWarnings) ? agent._mcpWarnings : []
+  if (warnings.length === 0) return 0
+  pushInject(agent, {
+    role: "user",
+    content: `[System reminder: ${warnings.length} MCP server(s) failed to connect at startup:\n` +
+      warnings.map((w) => `  - ${w}`).join("\n") +
+      `\nYou can try reconnecting with /mcp connect <name>.]`,
+  })
+  return warnings.length
 }
 
 /** tui ∕ 无参默认 —— 交互 TUI 启动（原 `case "tui": case undefined:` 块体逐字搬移）。 */
@@ -157,14 +187,7 @@ export async function tuiCommand(ctx) {
   // 修复后复验清除标记，仅当两者都无效才弹重选（validateProvider 幂等）
   if (agent._providerInvalid) validateProvider(agent)
   // MCP 连接失败在 TUI alt-buffer 下 stderr 不可见，注入为下一条 user 消息后的提醒
-  if (agent._mcpWarnings?.length) {
-    pushInject(agent, {
-      role: "user",
-      content: `[System reminder: ${agent._mcpWarnings.length} MCP server(s) failed to connect at startup:\n` +
-        agent._mcpWarnings.map((w) => `  - ${w}`).join("\n") +
-        `\nYou can try reconnecting with /mcp connect <name>.]`,
-    })
-  }
+  injectMcpWarnings(agent)
   const { startTUI } = await import("./tui.mjs")
   // F-LX3（批 2026-10-05-ledger-variant-db-notice · 台账 #935 · LEDGER.md §12.2）：变体键库首跑检测提示——
   // 动态 import（新档静态链入 node:sqlite——W8 契约②）+ import ∥ 调用整段 try（静默降级：失败 ⇒ 不传 opts）

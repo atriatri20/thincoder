@@ -21,7 +21,11 @@
  *    本档被 `config.mjs` import ⇒ 不得反向 import（循环）——故 ② 保持纯函数形态。
  */
 
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
+/** 工作模式唯一值域（五档）。`tangping` = 躺平档（2026-12-15）：提示词只留一句人格申明、只注工具，
+ *  全部自动注入面（文档 ∥ 项目规则 ∥ 记忆 ∥ 图谱被动提示）一律关，规划步不跑——「其他都交给模型自己决定」。
+ *  `naked` = 裸奔档（2026-12-15 · 台账 #264）：躺平档的全部闸 + **工具表白名单三件**（#271 扩表：
+ *  `bash` ∥ `read_image` ∥ `websearch`）——连工具面也交给模型自己（其余都不提供）。 */
+export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering", "tangping", "naked"])
 
 /** 旧值读取别名（CONFIG §5.4）：`minimal` 是 `tiny` 的历史写法。归一只在读取面发生——读一次
  * 比一次，不写盘；写入面仍以 WORK_MODES 为唯一值域，旧字面走既有拒绝语义。 */
@@ -151,7 +155,7 @@ export async function migrateCore(deps) {
         const meta = legacyMeta[name]
         if (!meta?.baseURL) return // orphan key, no way to reconstruct（渠道不携模型——2026-10-09 清除批：门只认 baseURL，model 零读零落）
         entry = { name, baseURL: meta.baseURL }
-        // PROVIDER.md §15 D-C4: migrate-settings is the same source — a legacy
+        // CONFIG.md §2.1 装载管线 D-C4: migrate-settings is the same source — a legacy
         // settings entry carrying context (K units) rides along into config.json.
         if (meta.context != null) entry.context = meta.context
       }

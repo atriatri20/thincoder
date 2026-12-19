@@ -1,8 +1,8 @@
 /**
- * config-reload.mjs — 运行中重读盘上渠道表（`docs/core/design/PROVIDER.md` §6.30）。
+ * config-reload.mjs — 运行中重读盘上渠道表（`docs/core/design/PROVIDER.md` §7 模型选择）。
  *
  * 从 `thincoder-core/config.mjs` 抽出：该档落盘后越过 `docs/core/design/DOC-DISCIPLINE.md` §3.10 所定的 500 行，
- * 抽法沿 §6.30 指的候选线——`reloadProviders` 整段移出，`config.mjs` 以
+ * 抽法沿拆档候选线——`reloadProviders` 整段移出，`config.mjs` 以
  * re-export 保持导入面（形态同 `config-migrate.mjs` ∥ `config-io.mjs` 两次既有拆分）。
  *
  * 环：本档 import `config.mjs` 的 `loadConfig` ∥ `proxy.mjs` 的 `injectProxy`，而两者都反向指向
@@ -26,7 +26,7 @@ import { injectProxy } from "./proxy.mjs"
  * **读失败 ⇒ `{ ok:false, error }`，绝不 throw、绝不退回旧表**：拿旧表当现况正是本缺陷的形状
  * （盘上改了不生效，就是因为读的不是盘），所以调用方必须拒开列表并报错，内存态保持原样。
  *
- * 不动面（半量新鲜度，§6.30「前置」）：`defaultModel` ∥ `agent.provider` ∥ `providerState` 仍是
+ * 不动面（半量新鲜度，§7 模型选择「前置」）：`defaultModel` ∥ `agent.provider` ∥ `providerState` 仍是
  * 启动时 `resolveProviderPlan` 解析的那份——替换运行态属运行面变更，不在本批暗改。
  *
  * @param agent 会话 agent（读 `agent.providers` 取会话态，写 `agent.providers` ∥ `agent.config.*`）

@@ -12,7 +12,7 @@ DESC 读的是母版原文，不清包含锚；分档展开在 schema 装配处�
 
 装配顺序是先在 schema 装配处展开锚、再跑 `applyPromptInjections`：注入值由端侧提供，顺序倒过来会把注入值当主题锚再展开一次。
 
-mode 是必填参数：缺它或取值不在 tiny / normal / engineering 之内即抛错并点名该参数。不给缺省值——缺省会让一次运行悄悄用上另一档的文本，而错处要到模型按错文本行事时才显形。
+mode 是必填参数：缺它或取值不在档位值域之内即抛错并点名该参数。不给缺省值——缺省会让一次运行悄悄用上另一档的文本，而错处要到模型按错文本行事时才显形。naked 档走独立支（2026-12-15 用户裁定「什么也没有」）：锚行整行删去、展开面不内联，描述只剩常驻面的用途句——naked 工具表白名单三件（`bash` ∥ `read_image` ∥ `websearch`，#271 扩表），描述里不出现任何指向白名单外工具的路由规则。
 
 因此 `tools.map(toOpenAISchema)` 这种直接把函数交给 `map` 的写法不成立：`map` 的第二手参（下标）会被当成 mode，首个元素即因取值非法而抛。
 
@@ -22,7 +22,7 @@ mode 是必填参数：缺它或取值不在 tiny / normal / engineering 之内�
 
 | 调用点 | 表达式 | 传哪一档 | 依据 |
 |---|---|---|---|
-| `thincoder-core/agent/setup.mjs` 的 prepareRun | `tools.map((tool) => toOpenAISchema(tool, toolMode))` | 会话现读 mode（`resolveWorkMode(agent.config?.agent)`）；`agent._role === "consult"` 时取完整档 | 主链按档装配（PROMPT-SYSTEM 设计档 §5） |
+| `thincoder-core/agent/setup.mjs` 的 prepareRun | bash 工具带 `{ shellIdentityLine: shellVersionLine(shellIdentity) }` 第三参（其余工具仍 `toOpenAISchema(tool, toolMode)` 两参） | 会话现读 mode（`resolveWorkMode(agent.config?.agent)`）；`agent._role === "consult"` 时取完整档；bash 描述的身份锚在此替换（#273，BASH-EXECUTOR-FACE §4） | 主链按档装配（PROMPT-SYSTEM 设计档 §5） |
 | `thincoder-core/advisor/loop.mjs` 的 `advisorToolsFor` | `tools.map((tool) => toOpenAISchema(tool, "normal"))` | 完整档 `normal`，不读会话 mode | `requirements/PROMPT-SYSTEM.md` §9.1「完整档工具描述和 consult/advisor 独立基底不被极简装配改写」；与 PROMPT-SYSTEM 设计档 §4 同一口径 |
 | `thincoder-server/src/agent/chat-env-tools.mjs` 的 `createEnvTools` | `ENV_TOOL_NAMES.map((name) => core.toOpenAISchema(toolOf[name], "normal"))` | `normal` | 环境工具面不经极简装配，可见文本与改造前一致 |
 | `bench/check/toolcall.check.mjs` | `builtinTools.map((tool) => toOpenAISchema(tool, "normal"))` ∥ `toOpenAISchema(readImageTool, "normal")` | `normal` | 对照面 = 产品面实面逐字，对照文本 = 改造前全文 = 完整档装配 |
@@ -152,7 +152,27 @@ runGit 在单点设置非交互环境、pager 抑制、超时和错误。发现�
 
 bash async 使用当前后台池、日志与统一 digest。Windows 下同步（`tools/bash.mjs`）与后台（`agent-tools/bash-async.mjs`）共用 `wrapShellCommandForUtf8` 按执行器族（`resolveShellIdentity`）保 UTF-8 输出：`cmd` 族加 `chcp 65001 >nul &&`，`powershell` 族设 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` 为无 BOM UTF-8（防原生命令经 PowerShell 管道被 OEM 代码页转码成乱码）。process kill 定向杀树；会话中止与单轮中断按当前不同生命周期。
 
-`execute` 起的是真实 `node` 子进程（`thincoder-core/tools/execute.mjs` 的 `spawn(process.execPath, childArgs, …)`），与 `bash` 同一权限边界，不是伪沙箱。
+**`filter` 只缩窄输出，不缩窄结论。** 命令输出的两半在过滤前后分开：`runBash` 返回 `{ body, status }` —— `body` 是 `[stdout]:` ∥ `[stderr]:` 两段（可过滤），`status` 是终止状态面（状态位 ∥ 后台警告 ∥ 截断注，**不进过滤器**）。理由是状态位是失败判据族的输入（`thincoder-render-core/lib.mjs` 的 `toolFailureStatus` 逐行扫 `(exit code N≠0)` ∥ `(killed: …)` ∥ `(spawn failed)`）：把它滤掉，`isToolFailure` 就判不出失败，一次失败的命令会被工具卡渲染成成功，模型也就看不出自己刚踩了什么。改前的形是整份文本一起进过滤器，于是「命令 `exit 3`、`filter` 只命中 stdout 一行」这条最常见的组合会把 `(exit code 3)` 与 stderr 一起吞掉；零命中更坏 —— 整份回执塌成一行占位，连命令本身怎么了都没了。次序仍是 **过滤 → 打标 → 汇总 → 外包装**，所以状态面在打标之前拼回：它既不进过滤器、也不打自己的过程档标，汇总行仍落在最末行。同族先例 = `tools/execute.mjs` 的 `ok && args.filter`（它选「失败径整段不过滤」）；本处多走一步，让失败径也能过滤，代价只是状态面多一段拼装。零命中的占位行同样只是 `body`，状态面照旧跟在后面。
+
+**端侧第二份副本已对齐（台账 `#244`）**：`thincoder-vscode/src/tools/shell.mjs` 同为两面返回 —— 10 处生产方（visible 出口 4 ∥ 子进程出口 6）各回 `{ body, status }`，由 `rejoin` 重组：过滤只作用输出面，终止状态面按**原位**拼回。
+
+与核端差两处，都是端侧形保真：① 端侧多一个 `statusFirst` 标记 —— visible 出口的 timeout/abort 面预存形是状态位在**首行**（子进程出口在末行），而核端没有 visible 出口、故无此分支；② 端侧 `collectedResult` 的截断注随状态面同行，与核端同一口径。
+
+后台警告的前导换行两端不同：端侧一个、核端两个。端侧改前就是单换行（`collectedResult(...) + "\n[background] …"`），本批以形保真为先，不跟核端补第二个。该字面在仓内共三处副本（核 `runBash` ∥ 端 `child.once("exit")` ∥ 本段），提取常量属另一件活。
+
+`body` 为空的 status-only 路径（超时 ∥ 中止 ∥ spawn 失败 ∥ `Error:` 面）跳过过滤 —— 失败必须可见。
+
+守卫契约：`thincoder-vscode/test/2026-12-14-vsc-bash-filter.test.mjs`（五例，含「位置即形」断言——状态位跑位就红）。
+
+**辅助 PowerShell 路径的宿主选择**：Windows 上运行期有三处「借 PowerShell 干活」的辅助路径——TUI 剪贴板（`thincoder-cli/src/tui/clipboard.mjs`）、进程 cmdline 枚举（`thincoder-core/process-probe-exec.mjs`）、浏览器进程列表（`thincoder-core/browser/launch.mjs`）；打包签名脚本（`thincoder-desktop/scripts/win-sign.mjs`）不在运行期，不在这条链上。
+
+它们**不读 `config.shell`**：那个键说的是 bash 工具的执行器，绑在一起会让 shell 设为 bash 的用户被拖去用 pwsh 跑剪贴板。它们问的是另一个问题——这台机器上有没有更新的 PowerShell 宿主。
+
+判定单源 = `thincoder-core/ps-host.mjs` 的 `resolvePowerShellHost()`：PATH 里的 `pwsh.exe` 优先、其次常见安装路径、最后回退 `powershell.exe`。理由是装了 PowerShell 7 的用户，主链跑 7 而这些命令跑 5.1，会话头写着 `Shell: PowerShell (pwsh)` 而实际行为来自 5.1。
+
+这是代码侧唯一指向「版本不一致」的地方，与 Gitee #IKX4TX 报告的现象相符；但报告者只给了截图，未见其具体界面与操作，因此**记为相符而非铁证**——若是别处另有版本分歧，需具体位置再定位。
+
+`agent-tools/ssh-vault.mjs` **不在这条链上**：它用 DPAPI 存 SSH 凭据，跨 PowerShell 版本的密文兼容未经实测，换宿主的代价是已存凭据可能全部失效。那一处固定 `powershell.exe`，是已知且有意的例外。
 
 ### 4.1 commit 携 path 的未跟踪预检
 
@@ -224,9 +244,9 @@ SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get �
 形态按认证面分工，两条互不通用：
 
 - **密钥 / agent 认证的主机**：走宿主后台任务（`bash` 的 `async` 形态），进程退出时 digest 自动开一轮，不占 ssh 会话。依据 `thincoder-core/prompts/knowledge/tool-bash.md`「- async：在后台运行（默认 false）—— 立即返回一个确认（bash#<id>、日志路径）；进程退出时结果以摘要送达。仅深度 0 可用。」
-- **密码认证的主机**：走 ssh 会话的一次长等待，`send` 带足够大的 `timeoutMs`，远端命令自带硬边界保证一定返回。这条形态靠两个既有事实成立：等待预算只夹下界、无上界（依据 `thincoder-core/agent-tools/ssh-transport.mjs`「const deadline = Date.now() + Math.max(1, Number(timeoutMs) || SSH_TIMEOUT_MS)」）；等待在设备转为等你输入时结束，一条安静下去的操作继续等而不半路交回（依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「就绪意味着设备在等你，不是输出停了：一个提示或应答提示（`--More--`、y/n、密码）结束等待，而一个安静下来的慢操作会继续等，而不是只返回一半输出。」）。
+- **密码认证的主机**：走 ssh 会话的一次长等待，`send` 带足够大的 `timeout`，远端命令自带硬边界保证一定返回。这条形态靠两个既有事实成立：等待预算只夹下界、无上界（依据 `thincoder-core/agent-tools/ssh-transport.mjs`「const deadline = Date.now() + Math.max(1, Number(timeoutMs) || SSH_TIMEOUT_MS)」）；等待在设备转为等你输入时结束，一条安静下去的操作继续等而不半路交回（依据 `thincoder-core/prompts/knowledge/tool-ssh.md`「就绪意味着设备在等你，不是输出停了：一个提示或应答提示（`--More--`、y/n、密码）结束等待，而一个安静下来的慢操作会继续等，而不是只返回一半输出。」）。
 
-后一条同时是这条形态的既有约束：`timeoutMs` 是上界、不是一段固定等待，所以远端命令必须自带硬边界——它安静下去就一直等，等到预算耗尽。
+后一条同时是这条形态的既有约束：`timeout` 是上界、不是一段固定等待，所以远端命令必须自带硬边界——它安静下去就一直等，等到预算耗尽。
 
 **密码认证的主机上不得用宿主 shell 直连 ssh。** 宿主 shell 没有终端，也没有会话的 askpass 包装档，密码提示无处作答，进程会卡住。此条的依据是 `writeAskpassWrapper` 的调用面只有会话面与传输面（`thincoder-core/agent-tools/ssh-transport.mjs` 导出，调用点不含 `bash`）。
 
@@ -272,7 +292,51 @@ SCP/SFTP 是单文件二进制通道；传输复用会话主机与凭据，get �
 
 路由表里「一次性命令 → `bash ssh host <command>`」一行同轮收窄：它只对密钥 / agent 主机成立，密码主机按 §6.2 走会话长等待。
 
-## 7. 专门工具
+### 6.6 远端取图挂在 `read_image` 上，不挂在 ssh 上
+
+会话主机上的图（截图、图表产物）可以一步进会话：`read_image` 收 `sshId` + `remotePath` 两参，先经传输面把文件拉到本地暂存点，再按同一条读图路径返回（`thincoder-core/tools/file.mjs` 的 `fetchRemoteImage`）。ssh 工具本身**一字未改**——它的动作面、校验、审批分类与回执形全部原样。
+
+挂在这里而不是给 `ssh` 加一个动作，理由是 `multimodal` 是**工具级**旗：`agent/dispatch-run.mjs` 按 `tool?.multimodal` 决定要不要跳过 `offloadToolResult`，挂上就等于让该工具**所有**回执都不再落盘——与图多大无关。`read_image` 本来就带这道旗（注入链现成），远端形只是多一个取字节的前段，零新旗、零 offload 回归。
+
+三个口径沿用而不新立：传输 = 既有 `transferSsh` 的 `get`（凭据判定 ∥ askpass 链 ∥ 硬超时 ∥ 半截档清理一条不重实现）；拉下的文件**不删**（与 `get` 同口径——落点是用户的盘，删它属于 `delete` 的活）；失败**返回**可读句（`tools/ssh.mjs` 档头契约），`fetchRemoteImage` 把 `res.error` 原样上抛，不包第二层。传输件动态 import（W8 契约②，`tools/ssh.mjs` 先例）——`agent-tools/ssh-session.mjs` 静态链达 `node:sqlite`，端壳静态闭包须保持零命中。
+
+暂存点 = `tmpdir()` 下带 pid 与毫秒戳的唯一名，因此 `overwrite` 恒为 `false` 也永不撞车；格式闸 ∥ 15MB 闸 ∥ 视觉闸 ∥ 编码全在那条既有路径上，远端与本地是同一套判据。
+
+### 6.7 屏捕挂在独立工具 `screen_capture` 上（台账 #277）
+
+把本地屏幕（或 `region` 指定区域）拍成 PNG 一步送进会话：`thincoder-core/tools/screen-capture.mjs` 的 `screenCaptureTool`。与 `read_image` 的分工：读**已存在的图文件**用 read_image，**产生**一张新图用 screen_capture。
+
+为什么是独立工具而不是 read_image 的第三个形：read_image 的形检以「取到一个路径」为轴（本地 path ∥ 远端 sshId+remotePath），屏捕不取任何输入路径——它的第一动作是调平台屏捕 API，再落到同一条编码路径。两种典型用法都是**本地屏捕**（2026-12-15 用户裁定「我要的就是截屏器，比如本地调试 thincoder TUI，或 ssh 远端跑 TUI」）：本地 TUI 直接截；ssh 远端 TUI 的画面画在本地终端里（ssh 只传文本流）——截本地屏幕就截到了远端 TUI，远端无需任何动作、无需 X11。
+
+四个口径沿用而不新立：`multimodal: true` 与回执 `{ text, images }` 与 read_image 同形（注入链同一条）；注册闸同 read_image（`specForModel(model).multimodal` 才挂——核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；非视觉模型显式拒（不毒化会话）；临时 PNG 落 `tmpdir()` 不删（落点是用户的盘）。平台实现：Windows = PowerShell `System.Drawing.CopyFromScreen` ∥ Linux = `import -window root`（区域 `-crop`，需 X11）∥ macOS = `screencapture -x`（区域 `-R`）。Windows 支在 `CopyFromScreen` 之后用 `GetCursorInfo` + `DrawIconEx` 把光标画进截图（GDI 屏捕不含光标；#308）。naked 白名单**不扩**——三件不变（#271 的裁定面是「靠 bash 实现不了」，扩不扩是用户裁量，本批未动）。
+
+### 6.8 桌面控制挂在独立工具 `desktop_control` 上（台账 #278）
+
+把光标移到屏幕上某个物理像素坐标并执行点击/滚轮，或往焦点窗口打字、发键/组合键、按标题提窗口到前台（#279 键盘面）——操作任意桌面 GUI 元素，无需该元素有 API、CLI 或 DOM。单源 = `thincoder-core/tools/desktop-control.mjs` 的 `desktopControlTool`。与 browser（DOM 级）、bash（命令行）分工：这是够到任意桌面软件的第三只手。
+
+为什么是独立工具：它不读图、不产图，动作是**移动光标 + 发键**——与 read_image（取路径）、screen_capture（产生图）三者职责互斥，没有共用执行体的理由。典型闭环是三段：`screen_capture` 看到界面 → `desktop_control` 动点 → `screen_capture` 回读。
+
+三个口径沿用而不新立：能力门同 read_image / screen_capture（`specForModel(model).multimodal` 才挂——坐标读自屏捕的图，看不到图就无从定位；核 `assembleBuiltinTools` 与端 `tool-table.mjs` 两处同门）；平台仅 Windows（win32 走 user32 `SetCursorPos` + `mouse_event`，进程声明 `SetProcessDPIAware` 后坐标无 DPI 偏移，与 `screen_capture` 的 `CopyFromScreen` 同一物理像素系——截图上量到的坐标可直接喂进来）；执行走 `execFileSync` argv 数组（PowerShell 脚本经 base64 + `-EncodedCommand`，与 screen_capture 同形；宿主经仓内单源 `ps-host.mjs`）。
+
+**本批有意不做的安全面（用户 2026-12-15 裁定「先有这个，再研究怎么做安全了，别一开始就为了安全损失功能」）**：无审批闸（每个动作直接执行，`readonly: true` 走 dispatch 免审批门）∥ 无坐标预检（不判 (x,y) 是否命中删除/发送/支付类控件）∥ 无撤销。已知副作用外溢面：`readonly: true` 让它经 `helpers.mjs` 的只读角色装配面自动进入子代理（子代理也能动点）——收安全面时改判，本批按裁定不接闸。
+
+**#279 键盘面（2026-12-15 用户裁定「不能操作键盘输入这个还差点意思」）**：同一工具扩四个动作——`type`（输文字）∥ `key`（单键）∥ `hotkey`（修饰键组合）∥ `focus`（按标题提窗口到前台；失配降级见 #281）；`x`/`y` 从全局必填降为鼠标动作条件必填。通道：`SendInput`——type 走 `KEYEVENTF_UNICODE` scan 通道（CJK 免键盘布局），key/hotkey 走 vk 通道（键名单源 `VK` 表 + `MOD_VK`，未知键显式拒不猜码）；focus 走 `FindWindowW` 精确匹配 + attach-thread 标准形（#281 起失配降级到标题子串匹配、多处命中 AMBIGUOUS 拒，attach-thread 门改为挂前台窗口线程——见下）。实测（探针 v3）：单进程 type "HELLO" → Ctrl+A ∥ Ctrl+C → 剪贴板回读 `HELLO` 精确命中；组合键同链验证。**跨进程焦点漂移是已测得的真实局限**：每次动作起新 PowerShell 进程，focus 与打字若分进程隔了窗口期，字可能打给别处——单进程内 focus+打字稳定（#281 起由焦点链在发键的同一次调用内重附、回执带 `foreground` 前后诊断；跨调用漂移仍是已知局限）。审批形态不变（安全后研沿用 #278 裁定）。评审第 1 轮复验裁决：松开事件旗值改为 `0x0004 -bor 0x0002`（UNICODE ∥ KEYEVENTF_KEYUP）后，单进程探针投出恰好一遍、剪贴板回读无重复——键事件按规范投递；同轮 vk 通道 `Send` 加返回值裁决（`r != 1` 即抛）、成功标记进入 `execute` 消费链（缺席即抛，不再伪装成功回执）。
+
+**#280 verify 回读（2026-12-15 用户裁定 B：「点完顺手看一眼」不合并工具，给操作动作加可选回读）**：`desktop_control` 加可选参数 `verify`（布尔，默认 false）——动作成功执行后复用 `screenCaptureTool.execute` 拍一张全屏图附进回执（`{ text, images }`），一个调用闭环「动作 + 看图」。不挂 verify 时回执仍是纯文本确认行。为什么旗是工具级而回读是动作级：`multimodal: true` 是工具级旗（与 screen_capture 同门），但**混合回执**面有 browser 先例（工具级 multimodal=true、纯文本动作经 `record-results.mjs` 的「可解析 JSON 无 images ⇒ 落普通面」回落）——verify 动作走注入链、非 verify 动作原样入史，两不伤害。回读复用而非重实现：格式闸 ∥ 15MB 闸 ∥ 暂存名随机段 ∥ 视觉闸全在 screen_capture 那条路径上；回读失败**不改判动作成败**（动作已发生），原因附在文字尾部如实上报。副作用顺序纪律：verify 的类型错在任何副作用之前拒（动作已发生再报参数错等于骗人）；`multimodal: true` 使 verify 动作的回执跳过 `offloadToolResult`（与 screen_capture 同判据——图像载体本就不该被文本 offload）。VSC 端零改动（两端都只 import core 的工具对象，参数面单源在 core）。实测（探针）：无 verify 纯文本 ∥ verify:true 携 PNG data-url（≈237KB，15MB 闸内）∥ 类型错先拒。
+
+**#281 引号与焦点修复（2026-12-15 用户报告记事本写小作文三连击后裁定修 P0×2 + P1×1）**：
+
+- **文本经 base64（UTF-16LE）通道进 PowerShell**：文本内容永不参与 PS 解析。原实现用 `csString` 把文本拼进 PS 双引号串——`\"` 在 PS 双引号串里不是转义而是「反斜杠 + 串终止」，含引号文本必 ParserError（写小作文首打即炸的根因）。`text` ∥ `window` 标题 ∥ `focusClass` 三处同走这条通道。
+- **INPUT 数组构建与 SendInput 移进 C# 静态方法 `TypeString`**：发送数校验在 C# 内（#283 起：`sent != expected` 即抛；#281 时为“返回值不等于 `text.Length * 2` 即抛”）。PS 侧 `New-Object List[INPUT]` → `ToArray()` 对 explicit-layout union 结构体封送为 0 事件（对照探针定性：PS 侧 0/98 ∥ C# 内正常）；`Marshal.SizeOf` 走 C# 静态字段（`[DK]::SizeOf` 的参数位被 PS 绑到错误重载）。
+- **focus fallback**：`FindWindowW` 精确标题失配时降级 `EnumWindows` 标题子串匹配（忽略大小写、只看可见窗口；命中多处 `hits.Count > 1` 即 AMBIGUOUS 拒）——未保存标记 `*` 打崩精确匹配的修法（实测 `*HELLO - Notepad`：精确 NOTFOUND → fallback FOCUSED）。
+- **焦点链**（#282 起以 HWND 为身份）：`focus` 成功解析出的窗口 HWND + class 记进模块级 `lastFocus`；后续 `type` ∥ `key` ∥ `hotkey` 在发键的同一次 PowerShell 进程内先重附它（HWND 仍有效 `IsWindow` 就按 HWND → `SetForegroundWindow`，失效再按 class 兑底 `FindWindowW`）再发键（`$refocus` 报 `ok` ∥ `miss` ∥ `denied`）；鼠标点击族（`click` ∥ `double` ∥ `right` ∥ `middle` ∥ `down` ∥ `up` ∥ `drag`）从 `CLICK-OK fg=<hwnd>|<class>` 回执武装新焦点目标（click→type 链）。
+- **焦点诊断**：脚本发键前后各记一次 `GetForegroundWindow`（`foreground=` ∥ `fgAfter=`）——不一致即回执附 `⚠ focus drift` 警示（警示并进 text 后仍继续 verify 回读分支）；键盘动作回执常带 `· fg=0x…`（#282）。`refocus=miss` / `refocus=denied` 另附⚠警示（目标窗口已消失 / 提不到前台）。`Fallback` 多处命中（`hits.Count > 1`）一律 `AMBIGUOUS` 拒，不静默取第一扇。
+- **#282 三项局限修复**（2026-12-15 用户裁定「修！」）：① click 族清空 `lastFocusClass` → 改为从点击回执（`CLICK-OK fg=<hwnd>|<class>`，DC 类 `FgInfo()` 取 `GetForegroundWindow` + `GetClassNameW`）武装 `lastFocus`，click→type 链有目标可重附；② 重附按 class 定位 → 改 HWND 身份（`lastFocus = { hwnd, cls }`，脚本先 `IsWindow(hwnd)` 命中就按 HWND，失效再 class 兑底；`focus` 脚本输出 `FOCUS-OK|<hwnd>|<class>`）；③ `readonly: true` 使 dispatch 并发批跑 → 模块级 promise 链 `serialize()` 把 execute 体按调用序串行（导出面 `desktopControlTool = { ...desktopControlCore, execute: (args, ctx) => serialize(...) }`，不动 dispatch 批规则）。实测（探针）：`CLICK-OK fg=3671046|Notepad` → `type … refocus=ok` ∥ `focus` 回执 `· class=Notepad` ∥ 键盘回执 `· fg=0x380406` ∥ `Promise.all([focus, type])` 串行命中 ∥ 错参拒后下一次调用照常。
+- **#283 type 换行修复**（2026-12-15 用户裁定「修吧」——#282 收口实测：`\n` 全挤在一行、行 1 列 204）：`\n` 走 UNICODE 字符通道只是码点 0x0A，目标控件不把它当换行 → `TypeString` 改为把 `\n` ∥ `\r\n`（折一）发 VK_RETURN（0x0D，scan 0x1C）按下+松开。**实测混编陷阱**：字符事件与 VK Enter 混在同一 SendInput 数组里顺序会乱（`\n\n空` 变成「空」后落一个换行）→ **分段发**：字符蓄满一批先 SendInput，再单独发 Enter 按下+松开。发送数校验改在 C# 内（`sent != expected` 即抛；PS 侧 `$n = $text.Length * 2` 去掉，`sent=` 字段改单值）。实测（真机）：`第一行\n第二行\n\n空行之后——…\n引号："你好，世界"` 剪贴板回读为 `第一行<CR><LF>第二行<CR><LF><CR><LF>空行之后——换行真的换行了。<CR><LF>引号："你好，世界"`。
+
+**#284 连续换行竞态**（2026-12-15 重启后实测：`\n\n` 丢一个换行 ∥ 错落到下一个字后——探针 4 轮 2 错）：无等待时连发 Enter 与后续字符会赛跑 → `TypeString` 每发一个 Enter 后 `Thread.Sleep(10)` settle（C5/C10/B10 各 4/4 通过，无等待 4 轮 2 错）；exec 超时预算随换行数伸缩（`10_000 + nlCount * 15`）——上限 2000 字符纯换行文本按固定 10s 预算会被掉。
+
+**#285 `drag` 动作（2026-12-15 用户裁定「修！」——Win11 画图实测：`down`/`move`/`up` 的 `SetCursorPos` 序列只画出起点一个点、画不出线）**：同一工具扩一个鼠标动作 `drag`——从 `(x, y)` 按下左键、经 `steps` 步插值移动到 `(toX, toY)`、松开。通道：**`SendInput` 的 `MOUSEEVENTF_MOVE|ABSOLUTE|VIRTUALDESK`**（绝对坐标按**虚拟桌面**归一成 0..65535：`SM_XVIRTUALSCREEN`/`SM_YVIRTUALSCREEN` 取原点、`SM_CXVIRTUALSCREEN`/`SM_CYVIRTUALSCREEN` 取宽高——左侧副屏的负坐标落点也准），整段拖拽在**一个 PowerShell 进程**内走完（移到起点 → 左键按下 → steps 步插值 → 松开）；`SetCursorPos` 生成的移动不被 Win11 画图当作拖笔（实测：同位置同流程、`SendInput` 拖笔画出了线）。`steps` 默认 10、钳 2–50，类型错显式拒（`x`/`y`/`toX`/`toY` 非整数同样显式拒）。回执形与点击族同形：`DRAG-OK fg=<hwnd>|<class>`（150ms settle 后取 FgInfo）——`drag` 也在 `MOUSE_FOCUS_CHANGERS` 里，焦点链照旧武装 `lastFocus`。实测（真机·画图）：直接导入新模块 `drag(600,300 → 820,300)` 在白底拖出黑色横线；先前的「没画出来」实为白铅笔在白画布上不可见（调色板当前色是白）——同一流程换黑色即可见。
 
 VERIFY-REDESIGN、CONTEXT-COMPACTION、BATCH-RECORD、LEDGER、DOC-CHECK、REPO-GRAPH、BROWSER-TOOL、GOAL 和各编辑专题文档负责其详细契约，本档不复制。
 
@@ -284,23 +348,23 @@ GOAL 专题（`docs/core/design/GOAL.md`）定 goal mode 的状态机、独立�
 
 `grep` · `glob` · `ls` · `tree` · `repo_graph(action="outline")` 五个检索与浏览入口带 `includeProcessDocs`；`doc_search` 与 `read` 不带。规则与语义（判据、取回、两处不排除）住 `docs/core/design/DOC-SYSTEM.md` §3.2，本节只定工具面的形态。
 
-grep 结果只供定位路径和行号。显示文本不是字节原文：特殊字符会显示成 `??`，不得当作 `edit` 的 `old_string`。要改的原文从 `read` 抄。`grep` 支持通过 `paths` 数组（或逗号分隔多目标回退）在单次调用中同时搜索多个指定文件/目录，并支持通过 `limit` 显式收窄命中上限（默认 200、封顶 200）；`tools/bash.mjs` 的 `isBashCodeFragmentCommand` 同步拦截 PowerShell `Select-String`/`sls`、括号包裹的 `(Get-Content ...)` 与枚举仓内源码/文档目录的 `Get-ChildItem`/`gci`/`ls`/`dir`（继续放行 `node_modules`/`.thincoder`/`traces`/`logs`/`tmp` 及测试命令），即时附带 `[hint:]` 并交规划步纠偏。
+grep 结果只供定位路径和行号。显示文本不是字节原文：特殊字符会显示成 `??`，不得当作 `edit` 的 `old_string`。要改的原文从 `read` 抄。`grep` 支持通过 `paths` 数组（或逗号分隔多目标回退）在单次调用中同时搜索多个指定文件/目录，并支持通过 `limit` 显式收窄命中上限（默认 200、封顶 200）；`tools/bash.mjs` 的 `isBashCodeFragmentCommand` 同步拦截 PowerShell `Select-String`/`sls`、括号包裹的 `(Get-Content ...)` 与枚举仓内源码/文档目录的 `Get-ChildItem`/`gci`/`ls`/`dir`（继续放行 `node_modules`/`.thincoder`/`traces`/`logs`/`tmp` 及测试命令），即时附带 `[hint:]` 并交规划步纠偏。**naked 档不附这条 hint**（台账 #272，2026-12-15 用户裁定）：hint 指向的 `read`/`grep`/`glob`/`repo_graph` 都不在 naked 工具白名单（`bash` ∥ `read_image` ∥ `websearch`，#271）内，指着不存在的工具说「改用它」是噪声——闸在 `bashTool.execute` 的 hints 数组，判据 `resolveWorkMode(ctx.agent?.config?.agent) === "naked"`，与提示词注入闸（`agent/setup-reminders.mjs` ∥ `helpers.mjs`）同按会话 mode 判。
 
 - 层标识的位置：`grep` · `glob` · `doc_search` 的档结果行以 `[<层键>]` 起首；`ls` 与 `tree` 的标识跟在条目标名之后（`DOC-SYSTEM.md [design]`），因为这两行的字形与列宽本身是结构。`ls` 与 `tree` 的目录行都不带标识。
 - 层标识**只标文档档**（`.md` 系）：代码档落不到任何 `docRoot` 根下是常态，给它们标 `[unlayered]` 等于把「正常」写成「未归层」——零信息，还容易被读成「这份档有问题」。判点单源 = `process-doc-mark.mjs` 的 `layerLabel`，五个输出面（`grep` / `glob` / `ls` / `tree` / `read`）共用；层判定本身仍走 `docLayerName`。
 - `grep` 行首已是既有过程档前缀时，层标识紧随其后：`[process doc: not a design basis] [design] path:line: text`。
 - 参数 `includeProcessDocs` 进这四个工具的 schema，**不写 `default` 键**：省略即排除是该规则的语义，不是代码替调用方选值。
 - `tree` 的排除按条目名过滤，不过滤目录节点；先过滤再排版，`├──` ∥ `└──` 的末项字形不会落在被排除的条目上。
-- `tree` 的摘要模式（`count: true`）只出目录行，右列是该目录的**递归**文件数，不列文件名。深度只限制**列出的目录层级**，计数始终递归到最底层：一个几千档的目录在 `depth` 内只占一行，200 条上限因此只吃目录行，形状不再被文件行挤掉。两种模式共用同一套过滤（点条目、`SKIP_DIRS`、二进制扩展名、过程档），同一个目录在两种模式下报同一个数；上限触发时收敛行照旧给出，根行总数按全量算、不因截断而变。摘要模式没有档行，报数行因此换指称：`[process docs: N files in these counts come from process docs — …]`，不沿用下面那两式的「of this output's rows」——一个只列目录的输出里没有那些行。
-- 摘要模式的数**含**本级档，所以父行的数不等于子行加总。本级有档时行尾附一句（根行 `database/  3323（含根级 4 个档）`、子目录 `bms/  1715（含本级 2 个档）`），没有就不加——否则读者会为差的那几个数去翻根目录。
+- `tree` 的摘要模式（`count: true`）只出目录行，右列是该目录的**递归**文件数，不列文件名。两种模式都进入被动图谱种子采集（判据与单次上限住 `agent/planning-graph-guardrail.mjs` 的 `MAX_TREE_SEED_FILES`），所以 `tree` 不只在当场给图列：非摘要模式取档行，`count` 模式取各目录行 `hub` 点名的枢纽档（沿字形前缀还原目录链，再拼 `hub` 的相对路径）——摘要模式不列档名，但它的 hub 列恰好指出「这棵树里最该读的那几个」。深度只限制**列出的目录层级**，计数始终递归到最底层：一个几千档的目录在 `depth` 内只占一行，200 条上限因此只吃目录行，形状不再被文件行挤掉。两种模式共用同一套过滤（点条目、`SKIP_DIRS`、二进制扩展名、过程档），同一个目录在两种模式下报同一个数；上限触发时收敛行照旧给出，根行总数按全量算、不因截断而变。摘要模式没有档行，报数行因此换指称：`[process docs: N files in these counts come from process docs — …]`，不沿用下面那两式的「of this output's rows」——一个只列目录的输出里没有那些行。
+- 摘要模式的数**含**本级档，所以父行的数不等于子行加总。本级有档时行尾附一句（根行 `db_a/  3323（含根级 4 个档）`、子目录 `db_b/  1715（含本级 2 个档）`），没有就不加——否则读者会为差的那几个数去翻根目录。
 - 摘要里 `0` 原本有两种含义（目录真的空 / 里面的档全是过程档被排掉），三个目录在输出里长得一模一样。修法是给每行再带一个按子树累加的被排除数（与 `total` 同一遍前序遍历、同一个过滤点，不是另建一套口径）：`batches/  0（另有 40 个过程档被排除）` 与 `modules/  0` 一眼可辨。根行两段并列（`3323（含根级 4 个档；另有 40 个过程档被排除）`）；`includeProcessDocs=true` 时无被排除数，后缀消失，总数相应变大。
-- 摘要模式的目录行在规模之后另带**图列**：`←N`（跨目录入边——只数从本目录子树**之外**打进来的 `imports` 边，同目录内部的边不算）、`hub <file>(N)`（子树内被依赖最多的那一个源码档，只给 Top1）、`⚠环 a↔b`（该子树内的目录级循环依赖，标在其公共祖先行上；公共祖先自身也在环里时记 `自身`）、`入口 N`（子树内没有任何仓内上游导入的源码档数）。零入边的目录写 `无入边`，根行写 `←—`（根本没有「目录之外」可数，写 `0` 会被读成「没人依赖它」）。聚合住 `doc-graph/dir-signals.mjs`，判据与 `repo_graph(overview)` 同一套（入边 `DISTINCT src,dst`、三色 DFS 找环、入口 = 无入边源码档）：同一条读数在两个工具里必须是同一个数——图列**只加不改**磁盘计数。
+- 摘要模式的目录行在规模之后另带**图列**：`←N`（跨目录入边——只数从本目录子树**之外**打进来的 `imports` 边，同目录内部的边不算）、`hub <file>(N)`（子树内被依赖最多的那一个源码档，只给 Top1；`<file>` 渲染为**相对该行目录的路径**、且与模型可见的 schema 描述一致—— hub 是子树聚合的结果，档可以在下面好几层，只给 basename 既拼不回路径也读不出它在哪）、`⚠环 a↔b`（该子树内的目录级循环依赖，标在其公共祖先行上；公共祖先自身也在环里时记 `自身`）、`入口 N`（子树内没有任何仓内上游导入的源码档数）。零入边的目录写 `无入边`，根行写 `←—`（根本没有「目录之外」可数，写 `0` 会被读成「没人依赖它」）。聚合住 `doc-graph/dir-signals.mjs`，判据与 `repo_graph(overview)` 同一套（入边 `DISTINCT src,dst`、三色 DFS 找环、入口 = 无入边源码档）：同一条读数在两个工具里必须是同一个数——图列**只加不改**磁盘计数。
 - 图不可用时图列齐齐标 `n/a`，输出顶部加一行说明原因（未找到 `PROJECT-MANIFEST.json` / 父工作区多仓 / 超过 2500 档的自动建图阈值 / 建图失败），**绝不写成 `0`**：「不知道」长得像「零」，比没有这一列更坏（与上一条 `0` 二义同一个原则）。
 - 排除在结果截断之前生效，被排除的档不占配额：`grep` 的命中上限、`glob` 与 `ls` 的条目上限、`tree` 的条目计数与 `…（更多项已省略）` 的触发点，都按留下来的条目算。否则只堆过程档的目录会把输出挤成空，而报数行还说着排除了多少。报数的 N 按本次输出被判为过程档的行（`grep`）或条目（`glob` · `ls` · `tree`）计。
 - 报数行在结果集内过程档行数大于零时追加，为零时不加行：
   - 排除模式：`[process docs: N of this output's rows come from process docs — excluded by default; pass includeProcessDocs=true to include them]`
   - 取回模式：`[process docs: N of this output's rows come from process docs — included by request]`
-- `ls` 的目录行注记把两个方向拆开写：`←N`（跨目录入边，与 `tree` 的 `←N` **同一个数**、同一次聚合 `doc-graph/dir-signals.mjs`）与 `⟳M`（该目录**内部**的 import 边数，原 `M internal import edges`）。`hubs:` 的名字后带入度（`case_main.sql(492)`），只给 Top2；同一目录里出现同名档时改用相对该目录的路径（否则两行一模一样，只能被读成重复计数）；递归计数与本级档数 `(9 at this level)` 在**默认清单与 `byDirectory` 清单里都**带（两处差异只在档行去不去，别无「模式」之名——本项目「模式」专指工作模式），与 `tree` 的「含本级 N 个档」同一个意思；子树里只有被默认排除的过程档时，目录行写 `no indexed files · <N> process docs excluded`（与 `tree count` 的「另有 N 个过程档被排除」同数）。目录行尺寸格写 `-`：目录没有字节大小，写 `0` 会与「空目录」撞车。两个方向必须分开报——内部边多 ≠ 被外部重用（实测 `bms_op` 内部 291 而入边 11、`bms_accounting` 内部 49 而入边 60），只拿前者排序会把钩子层排到核心库前面，模块重要性的结论整个反过来。
+- `ls` 的目录行注记把两个方向拆开写：`←N`（跨目录入边，与 `tree` 的 `←N` **同一个数**、同一次聚合 `doc-graph/dir-signals.mjs`）与 `⟳M`（该目录**内部**的 import 边数，原 `M internal import edges`）。`hubs:` 的名字后带入度（`main_table.sql(492)`），只给 Top2；同一目录里出现同名档时改用相对该目录的路径（否则两行一模一样，只能被读成重复计数）；递归计数与本级档数 `(9 at this level)` 在**默认清单与 `byDirectory` 清单里都**带（两处差异只在档行去不去，别无「模式」之名——本项目「模式」专指工作模式），与 `tree` 的「含本级 N 个档」同一个意思；子树里只有被默认排除的过程档时，目录行写 `no indexed files · <N> process docs excluded`（与 `tree count` 的「另有 N 个过程档被排除」同数）。目录行尺寸格写 `-`：目录没有字节大小，写 `0` 会与「空目录」撞车。两个方向必须分开报——内部边多 ≠ 被外部重用（实测 `hooks_a` 内部 291 而入边 11、`core_b` 内部 49 而入边 60），只拿前者排序会把钩子层排到核心库前面，模块重要性的结论整个反过来。
 - `ls` 的 `byDirectory` 没有档行可数，上面两式都不适用：该模式不加报数行，摘要里的计数本身已按入图档算。`tree` 的 `count` 同理，但它的报数行不省——那里过程档确实参与计数，只在指称上换成 `N files in these counts come from process docs`（见上条 `tree` 摘要模式）。
 - `glob` 与 `ls` 的过程档报数与上限提示均位于完整原始清单之后（`glob` 的 matched/orchestrators/contracts 汇总在清单**之前**，见 §7.1.1）；任何汇总、图谱注记与降级说明都不得把报数从清单上裁掉。
 - `doc_search` 不带该参数：文档索引的语料本身不含过程档，它没有可排除可取回的行。
@@ -310,7 +374,7 @@ grep 结果只供定位路径和行号。显示文本不是字节原文：特殊
 
 #### 7.1.1 检索工具的图谱增强
 
-grep 保留文件系统原始结果，把图谱信号**就地注在命中行上**：每一档的首条命中行尾缀 ` · ←N`（该档被多少个源码档 import，与 `ls` 文件行、`tree` hub 同一个数、同一套判据），本结果集里最大的那几个再缀 `（本结果集最多）`——比大小跳全部命中档、并列第一全部标注、只用「最多」不用「核心」（阈值是拍脑袋定的，最大值是算出来的）；有引用者时紧接一行缩进写 `↳ 引用者: a.sql · b.sql · c.sql … +40`（前 3 个文件名 + 总数，`←0` 不出这行——没有引用者 `←0` 已说清，只给文件名不做目录聚合），再下一行才是 `↳ 设计: … ｜ 直接导入测试: …`（该档展开出的设计/配对文档与直接导入它的测试；上游关联测试和文档覆盖测试不混入）。不删减、不重排原始命中：注解只缀行尾与插入缩进行，路径、行号、文本与次序一字不动。`rank 3`（上游调用方/同级/下游）不回注——它回答的不是「这个档的设计档是什么」，归 `repo_graph(context)`。回注过的推荐不再重复出现；剩下的（`rank 3` 与按搜索词展开、无归属锚点的）也不再另列。注记**没有开关**：`knowledge` 这类 on/off 参数不存在，模型也不需要选——注记是清单的一部分，与 `ls`/`tree`/`glob` 把图融进清单同一条理由。末尾不再列推荐：`rank 3` 上下游与按词展开的候选是半个 `repo_graph(context)`（三次文档搜索实测零命中价值；`bms_error` 一批 240 条候选里 232 条永远读不到），撑出的第二段被整段撤掉——要必读集就调 `repo_graph(context)`，那里给的是完整一份。文档锚点的 `↳` 组标签是 `相关文档:`（`doc-cites` 邻档，不是它的设计规格），代码锚点才是 `设计:` / `直接导入测试:`。schema 不写 `default` 键。
+grep 保留文件系统原始结果，把图谱信号**就地注在命中行上**：每一档的首条命中行尾缀 ` · ←N`（该档被多少个源码档 import，与 `ls` 文件行、`tree` hub 同一个数、同一套判据），本结果集里最大的那几个再缀 `（本结果集最多）`——比大小跳全部命中档、并列第一全部标注、只用「最多」不用「核心」（阈值是拍脑袋定的，最大值是算出来的）；有引用者时紧接一行缩进写 `↳ 引用者: a.sql · b.sql · c.sql … +40`（前 3 个文件名 + 总数，`←0` 不出这行——没有引用者 `←0` 已说清，只给文件名不做目录聚合），再下一行才是 `↳ 设计: … ｜ 直接导入测试: …`（该档展开出的设计/配对文档与直接导入它的测试；上游关联测试和文档覆盖测试不混入）。不删减、不重排原始命中：注解只缀行尾与插入缩进行，路径、行号、文本与次序一字不动。`rank 3`（上游调用方/同级/下游）不回注——它回答的不是「这个档的设计档是什么」，归 `repo_graph(context)`。回注过的推荐不再重复出现；剩下的（`rank 3` 与按搜索词展开、无归属锚点的）也不再另列。注记**没有开关**：`knowledge` 这类 on/off 参数不存在，模型也不需要选——注记是清单的一部分，与 `ls`/`tree`/`glob` 把图融进清单同一条理由。末尾不再列推荐：`rank 3` 上下游与按词展开的候选是半个 `repo_graph(context)`（三次文档搜索实测零命中价值；`svc_err` 一批 240 条候选里 232 条永远读不到），撑出的第二段被整段撤掉——要必读集就调 `repo_graph(context)`，那里给的是完整一份。文档锚点的 `↳` 组标签是 `相关文档:`（`doc-cites` 邻档，不是它的设计规格），代码锚点才是 `设计:` / `直接导入测试:`。schema 不写 `default` 键。
 
 为什么是就地注解而不是另起一段：一次 grep 常有几十上百条命中，行与行在眼里一模一样，读完清单就到了终点；而「还有哪些文档看起来相关」讲的是**另一批文件**，与「这个词在哪」不是一个问题，把它前移或压短都不解决。注解挂在它展开自的那个命中档下面，读那一行时就同时拿到了「它被几次 import」「它的设计档与测试在哪」。
 
@@ -318,7 +382,17 @@ grep 保留文件系统原始结果，把图谱信号**就地注在命中行上*
 
 推荐从搜索词与真实命中文件的需求/设计、配对文档、测试和高影响关系中产生，按此次序跨结果去重，并记住每条从哪个命中档展开——`rank ≤2` 的回注到那个锚点的首行下，`rank 3` 不回注也不另列（归 `repo_graph(context)`）。过程档不进入推荐。一次输出只有一个段：注记随命中行，降级说明随末尾，没有第二段推荐块。推荐不是已读回执，不写 `_graphReadingPack`。
 
-glob 与 ls 使用图原生工作图交互：完整文件系统清单始终完整（`glob` 在它之上另给汇总行，`ls` 把图融合**进清单**）且不再经通用 200K 截断，`glob` 不提供知识开关、翻页或深度参数，`ls` 提供 `recursive`（≤3 层，只展开目录）与 `byDirectory`（不列档行、目录行带递归计数）两个目录层参数——它们只改条目清单的层级与粒度，不改 500 条上限；`byDirectory` 的正常单项目摘要不再输出文件级 `Relations:` 区，汇总/图最多 6000 字符，所有折叠与降级只作用于汇总，不删减原始清单；达到 `glob` 1000 条或 `ls` 500 条上限时单独明示。`glob` 的清单行本身也融合了图谱信号：每行末尾 ` · ←N · →hits N`（`←N` 是被多少个源码档 import，与 `ls` 文件行的 `←` 同数；`→hits N` 是它导入了多少个同一次匹配集内的档；入图的源码档一律写数，含 `0`，未入图的档与 doc/test 行不写），行数、次序与路径文本一字不动。两者形态不同：`glob` 的汇总在清单**之上**——一到四行（命中数、编排者总数与样本、契约、簇），逐条边/簇内文件/契约明细不展开（要明细用 `repo_graph(context)`）；区块放在清单之后模型根本读不到，实测已证。`ls` 则把图融合进清单本身 —— 每个条目行在原有列后追加自己的直接依赖/调用方/直接导入测试（或子目录的内部边与枢纽）注记，跨条目才成立的关系（子目录概览、跨条目连接、目录外编排者、文档/测试、父工作区各子仓独立概览）收在紧随清单的 `Relations:` 区，全部无关系时不出该区，整个输出只有一个段。`glob` 仍是 shell 通配符而非正则；仅它开启无元字符裸词的任意深度文件名子串匹配与 `ignoreCase`，其他 glob 过滤调用方保持原方言。完整结构、判根与冷仓边界见 `REPO-GRAPH.md` §4.1。
+glob 与 ls 使用图原生工作图交互：完整文件系统清单始终完整（`glob` 在它之上另给汇总行，`ls` 把图融合**进清单**）且不再经通用 200K 截断，`glob` 不提供知识开关、翻页或深度参数，`ls` 提供 `recursive`（≤3 层，只展开目录）与 `byDirectory`（不列档行、目录行带递归计数）两个目录层参数——它们只改条目清单的层级与粒度，不改 500 条上限；`byDirectory` 的正常单项目摘要不再输出文件级 `Relations:` 区，汇总/图最多 6000 字符，所有折叠与降级只作用于汇总，不删减原始清单；达到 `glob` 1000 条或 `ls` 500 条上限时单独明示。
+
+`glob` 的清单行本身也融合了图谱信号：每行末尾 ` · ←N · →hits N`（`←N` 是被多少个源码档 import，与 `ls` 文件行的 `←` 同数；`→hits N` 是它导入了多少个同一次匹配集内的档；入图的源码档一律写数，含 `0`，未入图的档与 doc/test 行不写），行数、次序与路径文本一字不动。
+
+两者形态不同：`glob` 的汇总在清单**之上**——一到四行（命中数、编排者总数与样本、契约、簇），逐条边/簇内文件/契约明细不展开（要明细用 `repo_graph(context)`）；区块放在清单之后模型根本读不到，实测已证。
+
+`ls` 则把图融合进清单本身 —— 每个条目行在原有列后追加自己的直接依赖/调用方/直接导入测试（或子目录的内部边与枢纽）注记，跨条目才成立的关系（子目录概览、跨条目连接、目录外编排者、文档/测试、父工作区各子仓独立概览）收在紧随清单的 `Relations:` 区，全部无关系时不出该区，整个输出只有一个段。
+
+`glob` 仍是 shell 通配符而非正则；方言约定（2026-12-14 · #256）= 不含 `/` 的模式按文件名任意深度匹配、前导 `/` 锚定搜索根、含 `/` 的模式锚定全路径（全部 glob 过滤调用方同走）；仅它另开启无元字符裸词的任意深度文件名子串匹配与 `ignoreCase`。完整结构、判根与冷仓边界见 `REPO-GRAPH.md` §4.1。
+
+`doc_search` ∥ `code_search` 的命中文本同样一字不动，回执末尾追加一段 `[Knowledge · repo_graph]` 图谱归属（逐命中档：归属需求/设计 ∥ 同主题配对 ∥ 直接导入测试，仓内相对路径；文档命中给配对 ∥ 相关文档），判据与 `grep` 就地注记同一套（机制与落点 = `REPO-GRAPH.md` §4.2）；零命中与图不可用不加段或降级一行，均无开关。
 
 ### 7.2 轻量微循环工具面（`repo_graph`、`task` 与 `step`）
 
@@ -339,7 +413,15 @@ glob 与 ls 使用图原生工作图交互：完整文件系统清单始终完�
 - **多题表单形**：`{ questions: [{ question, options? }, ...] }`（1–4 题，每题同享 `<= 100` 字与 `<= 4` 选项的机械上限）；仅 1 题时直落单题通道免多余提交步；2–4 题时调用 `ctx.onQuestion(summary, [], { questions })`（前两参保留编号摘要与空选项作兼容降级，第三参 `meta.questions` 供 CLI / Desktop / VSC / Server 渲染表单卡或分步提问）。
 - **每题自由输入不变式**：无论单题还是多题表单，也无论是否给出预设选项，四端 UI 均为每道题提供自定义自由输入通道（GUI 核卡 `renderQuestionCard` 每题常驻 `.question-input`，CLI 选项表尾追加 `QUESTION_CUSTOM`「✍ Custom answer…」并在自由输入态支持 `Esc` 回退选项列表）。
 - **回传形稳定**：多题表单提交后统一按 `formatMultiQuestionAnswers` 格式化为逐题编号 Q&A 字符串（未填项记 `(skipped)`），沿既有 `answer: string | null` 回执契约返回（取消为 `null` / 空串），三端既有 IPC / Webview / Server 应答校验无需增新通道。
-- **跨模式提示词口径统一**：普通模式（`persona-normal.md`）、工程模式（`persona-engineering.md`）、工具路由（`knowledge/tool-operations.md`）、查文档规则（`knowledge/doc-lookup.md`）、提问知识面（`knowledge/tool-question.md`）与规划步（`planning-next-moves.md`）共享同一口径——有已确认范围内的可行默认时走不阻塞在飞提问；常规确认闸走普通文本；遇新范围、互斥路线取舍或无安全默认值的业务分叉（含子代理上抛待裁项）时，在主会话（`depth === 0`）用 `question` 单题或 `questions` 2–4 题表单盘中问清。
+- **跨模式提示词口径统一**：普通模式（`persona-normal.md`）、工程模式（`persona-engineering.md`）、工具路由（`knowledge/tool-operations.md`）、查文档规则（`knowledge/doc-lookup.md`）、提问知识面（`knowledge/tool-question.md`）与规划步（`planning-next-moves.md`）共享同一口径——有已确认范围内的可行默认时走不阻塞在飞提问；常规确认闸走普通文本；遇新范围、互斥路线取舍或无安全默认值的业务分叉（含子代理上抛待裁项）时，在主会话（`depth === 0`）用 `question` 单题或 `questions` 2–4 题表单盘中问清。已裁定的路径、命名、标题、编号与导航细节按最小保真默认直接决定，不问，也不因工具不可用而改用普通文本停等。
+
+### 7.4 timer 的未知参数键拒绝（台账 #300）
+
+`thincoder-core/agent-tools/timer.mjs` 在 `execute` 入口先判参数键：键集取自自身 schema（`timerTool.parameters.properties`），未知键即抛并点名它、列可用键（单键印 `timer: unknown argument: at0 — valid keys: …`，多键印 `timer: unknown arguments: at0, message0 — valid keys: …`）。
+
+判序先于形式解算：拼错的键名若被静默忽略，调用方只会收到「seconds is required … got none」的缺参报错，看不出该改哪个键名（141 号会话里 Qwen4-35B-A3B 连续 21 次传 `at0`/`message0` 全都撞在这句上）。拒时在途表零变动。
+
+**覆盖缺口（待修技术债）**：同一条守卫只有 `ledger-tools.mjs`（P2）、`team-ledger.mjs` 与 `timer.mjs` 三处有；其余工具（`bash`/`read`/`edit`/`ls` 等）仍对未知键静默忽略。需求档 §1 的契约按这个实际覆盖面写，不外推。
 
 ## 8. 验证
 

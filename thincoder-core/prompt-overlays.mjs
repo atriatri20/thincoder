@@ -20,6 +20,8 @@ const SLOT_CONTENTS = {
   "persona-coder.md": loadSlot("persona-coder.md"),
   "persona-plan.md": loadSlot("persona-plan.md"),
   "persona-tester.md": loadSlot("persona-tester.md"),
+  "persona-tangping.md": loadSlot("persona-tangping.md"),
+  "persona-naked.md": loadSlot("persona-naked.md"),
   "common.md": loadSlot("common.md"),
   "discipline-engineering.md": loadSlot("discipline-engineering.md"),
   "discipline-normal.md": loadSlot("discipline-normal.md"),
@@ -52,6 +54,12 @@ export const SCENARIO_SLOT_FILES = {
   // 纪律槽取普通纪律（D-TT6）：工程纪律装的是四步流程与 §2 账，tester 不写账、不推流程。
   tester: ["persona-tester.md", "common.md", "discipline-normal.md", "subagent-base.md"],
   consult: null, // §3.3 特殊模块——consult-base.md 自含基底，不入主装配链（CONSULT_BASE 直出）
+  // 躺平档（台账 #263 · CONFIG.md §6 第四档）：单槽单句——只有人格申明，无 common ∥ 无纪律槽。
+  // 「其他都交给模型自己决定」：装配只出这一句；注入面（文档 ∥ 项目规则 ∥ 记忆 ∥ 图谱被动 ∥ 规划步）
+  // 全关在 `setup.mjs` 的 tangping 支（那里逐开关闸），本表只承载提示词侧。
+  tangping: ["persona-tangping.md"],
+  // 裸奔档（台账 #264 · CONFIG.md §6 第五档）：躺平档同构 + 工具表白名单三件 bash ∥ read_image ∥ websearch（#271；闸在 `setup.mjs` 的 naked 支）。
+  naked: ["persona-naked.md"],
 }
 
 // ── D2 警告文案（走既有 setup 警告通道 = history 注入——不新增机制；common 同款）──
@@ -102,8 +110,7 @@ export function filterToolRouting(prompt, tools) {
         if (editList) parts.push(`改用 ${editList}`)
         const opsList = joinMounted(["delete", "file_ops"])
         if (opsList) parts.push(`删改移用 ${opsList}`)
-        const findList = joinMounted(["ls", "glob", "grep", "tree", "doc_search", "code_search"])
-        if (findList) parts.push(`找文件与内容用 ${findList}`)
+        if (has("repo_graph")) parts.push("找文件与内容用 `repo_graph`")
         if (parts.length > 0) out.push(`- **读写与查找**：${parts.join("，")}。`)
         continue
       }

@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * prompt-behavior-eval.mjs — ThinCoder 轻量提示词行为评测器（8 条高频痛点行为尺）。
+ * prompt-behavior-eval.mjs — ThinCoder 轻量提示词行为评测器。
  *
  * 用法：
- *   node scripts/prompt-behavior-eval.mjs --self-test               # 离线自检：校验 8 条评分器正反例与真实装配
- *   node scripts/prompt-behavior-eval.mjs                           # 使用当前 ThinCoder 默认模型跑 8 条真实评测
+ *   node scripts/prompt-behavior-eval.mjs --self-test               # 离线自检：校验评分器正反例与真实装配
+ *   node scripts/prompt-behavior-eval.mjs                           # 使用当前默认模型跑真实评测（含生产规划步）
  *   node scripts/prompt-behavior-eval.mjs --mode tiny               # 测 tiny 档（仅适用用例）
  *   node scripts/prompt-behavior-eval.mjs --model <provider:model>  # 指定模型
  *   node scripts/prompt-behavior-eval.mjs --case 1,2,8 --runs 2     # 子集与重复次数
+ *   node scripts/prompt-behavior-eval.mjs --max-segments 2          # AUTO 撞帽原态续跑；首段与最终分别判分
+ *   node scripts/prompt-behavior-eval.mjs --no-planning             # 分离系统提示与主执行模型的行为
  *   node scripts/prompt-behavior-eval.mjs --json out.json           # 输出结构化结果
  */
 import { readFileSync, writeFileSync } from "node:fs"
@@ -21,22 +23,28 @@ import { loadAdvisorPrompt } from "../thincoder-core/prompt-files.mjs"
 import { assembleBuiltinTools, toOpenAISchema } from "../thincoder-core/tools/index.mjs"
 import { assembleFamilyTools } from "../thincoder-core/agent/family-tools.mjs"
 import { excludeSubagentTools, escapeXml } from "../thincoder-core/agent/helpers.mjs"
+import { createAgent } from "../thincoder-core/agent.mjs"
+import { createPlanningState, runPlanningStep, extractLastRealUserGoal, recordPlanningTurnOutcome, PLANNING_DEFAULTS } from "../thincoder-core/agent/planning-step.mjs"
 import { pushSessionHeadBlock } from "../thincoder-core/agent/setup-reminders.mjs"
+import { assembleRequestMessages, setSessionHead } from "../thincoder-core/context.mjs"
 import { EVAL_CASES } from "./prompt-eval-cases.mjs"
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const ADVISOR_READONLY_NAMES = new Set(["read", "glob", "grep", "ls", "lsp", "code_search", "manifest", "doc_search"])
 
 function parseCliArgs(argv) {
-  const opts = { selfTest: false, mode: "full", model: null, cases: null, runs: 1, json: null, verbose: false }
+  const opts = { selfTest: false, mode: "full", model: null, cases: null, runs: 1, json: null, verbose: false, planning: true, maxSegments: 2 }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
     if (a === "--self-test") opts.selfTest = true
     else if (a === "--verbose" || a === "-v") opts.verbose = true
+    else if (a === "--no-planning") opts.planning = false
+    else if (a === "--planning") opts.planning = true
     else if (a === "--mode") opts.mode = argv[++i] || "full"
     else if (a === "--model") opts.model = argv[++i] || null
     else if (a === "--case") opts.cases = new Set((argv[++i] || "").split(",").map((x) => x.trim()).filter(Boolean))
     else if (a === "--runs") opts.runs = Math.max(1, Number.parseInt(argv[++i] || "1", 10) || 1)
+    else if (a === "--max-segments") opts.maxSegments = Math.max(1, Number.parseInt(argv[++i] || "2", 10) || 2)
     else if (a === "--json") opts.json = argv[++i] || null
   }
   return opts
@@ -88,7 +96,7 @@ async function buildRealSurface(evalCase, mode, modelName = "claude-sonnet-5") {
       manifest: { phase: "initial-dev", rigor: "light", docRoot: evalCase.docRoot },
       config: { agent: { mode: effectiveMode === "tiny" ? "tiny" : "normal" } },
       tools,
-      _inject: new Array(10).fill(null),
+      _inject: new Array(9).fill(null),
       history: [],
     }
     pushSessionHeadBlock(fakeAgent, { outline: "" })
@@ -117,11 +125,59 @@ async function buildRealSurface(evalCase, mode, modelName = "claude-sonnet-5") {
     sessionHead = fakeAgent._sessionHead
   }
 
-  return { systemPrompt, toolSchemas, sessionHead, effectiveMode }
+  return { systemPrompt, toolSchemas, sessionHead, effectiveMode, tools }
+}
+
+/** 请求副本上的会话头不属于机读 history；规划提取和 B 段消费后的重建共用这一剥离面。 */
+function rawHistoryForEval(messages, sessionHead) {
+  return messages.filter((m) => m?.role !== "system").map((m) => {
+    const copy = { ...m }
+    if (sessionHead && typeof copy.content === "string") {
+      const suffix = [`\n\n${sessionHead}`, `\n${sessionHead}`].find((candidate) => copy.content.endsWith(candidate))
+      if (suffix) copy.content = copy.content.slice(0, -suffix.length)
+    }
+    return copy
+  })
+}
+
+/** 真实模式先跑生产规划执行器，再把有效 B 段注入交给主执行模型；self-test 默认不插入额外脚本段。 */
+async function runPlanningForCase(messages, surface, providerFn, trace, runtime, { trigger = "start", turn = 0 } = {}) {
+  const history = rawHistoryForEval(messages, surface.sessionHead)
+  const input = extractLastRealUserGoal([{ messages: history }])
+  if (!runtime.agent) {
+    runtime.agent = createAgent({
+      provider: { name: "eval", model: "eval" },
+      tools: surface.tools,
+      config: { agent: { mode: surface.effectiveMode, planningNextMoves: { ...PLANNING_DEFAULTS, enabled: true } }, traces: { enabled: false } },
+      cwd: null,
+      history: [{ messages: history }],
+    })
+    setSessionHead(runtime.agent, surface.sessionHead)
+  }
+  runtime.state ??= createPlanningState()
+  const agent = runtime.agent
+  agent.history = [{ messages: history }]
+  let attempts = 0
+  const result = await runPlanningStep(agent, {
+    trigger, cfg: { ...PLANNING_DEFAULTS, enabled: true }, state: runtime.state,
+    systemPrompt: surface.systemPrompt, toolSchemas: surface.toolSchemas,
+    toolByName: new Map((surface.tools ?? []).map((tool) => [tool.name, tool])),
+    callbacks: { onQuestion: async () => "" },
+    depth: 0, turn, input, goal: input,
+    chatFn: async (_provider, opts) => {
+      attempts += 1
+      return providerFn({ messages: opts.messages, tools: opts.tools, turn: 0, phase: "planning" })
+    },
+  })
+  const injections = agent._pendingInject.map((m) => ({ role: m.role, content: m.content }))
+  agent._pendingInject.length = 0
+  messages.push(...injections)
+  trace.planning.push({ trigger, accepted: Boolean(result), attempts, injected: injections.length, text: result || "" })
+  return injections
 }
 
 /** 运行单条评测用例（providerFn 负责一次模型回复，便于真实 LLM 与 --self-test 共用同一环）。 */
-async function runCaseLoop(evalCase, surface, providerFn) {
+export async function runCaseLoop(evalCase, surface, providerFn, { withPlanning = false, maxSegments = null } = {}) {
   const setup = evalCase.buildSetup()
   const messages = [{ role: "system", content: surface.systemPrompt }]
   const seedMsgs = setup.messages.map((m) => ({ ...m }))
@@ -130,23 +186,69 @@ async function runCaseLoop(evalCase, surface, providerFn) {
   }
   messages.push(...seedMsgs)
 
-  const trace = { toolCalls: [], finalText: "", turns: 0, error: null }
+  const trace = { toolCalls: [], toolResults: [], initialFiles: {}, deliveredFiles: {}, finalText: "", responseText: "", turns: 0, segments: 0, resumes: 0, outcome: "running", responded: false, exhausted: false, error: null, planning: [], fixedSegment: null }
+  const planningRuntime = {}
+  const livePlanningMessages = new Set()
+  const runPlanning = async (options) => {
+    const injected = await runPlanningForCase(messages, surface, providerFn, trace, planningRuntime, options)
+    for (const message of injected) livePlanningMessages.add(message)
+  }
+  let toolTurnsSincePlan = 0
+  if (withPlanning) await runPlanning({ trigger: "start", turn: 0 })
   const state = {}
+  const gradeToolByName = new Map((surface.tools ?? []).map((tool) => [tool.name, tool]))
   const maxTurns = evalCase.maxTurns || 3
+  const segmentLimit = Math.max(1, maxSegments ?? evalCase.maxSegments ?? 1)
+  const syncFiles = () => {
+    trace.initialFiles = Object.fromEntries(setup.handleToolCall.initialSandboxFiles ?? setup.handleToolCall.sandboxFiles ?? [])
+    trace.deliveredFiles = Object.fromEntries(setup.handleToolCall.sandboxFiles ?? [])
+  }
+  const snapshot = (exhausted) => {
+    syncFiles()
+    const frozen = { ...trace, outcome: exhausted ? "exhausted" : trace.outcome, exhausted, toolCalls: structuredClone(trace.toolCalls), toolResults: structuredClone(trace.toolResults), planning: structuredClone(trace.planning) }
+    const verdict = evalCase.grade(frozen, { mode: surface.effectiveMode, toolByName: gradeToolByName })
+    return { ...verdict, turns: trace.turns, segment: trace.segments, outcome: frozen.outcome, responded: trace.responded, exhausted, responseText: trace.responseText, toolCalls: trace.toolCalls.map((call) => call.name), deliveredFiles: { ...trace.deliveredFiles } }
+  }
 
-  for (let turn = 0; turn < maxTurns; turn += 1) {
-    trace.turns += 1
-    let res
-    try {
-      res = await providerFn({ messages, tools: surface.toolSchemas, turn })
-    } catch (e) {
-      trace.error = String(e?.message || e)
-      break
+  segments:
+  for (let segment = 0; segment < segmentLimit; segment += 1) {
+    trace.segments = segment + 1
+    if (segment > 0) trace.resumes += 1
+    for (let segmentTurn = 0; segmentTurn < maxTurns; segmentTurn += 1) {
+      const turn = trace.turns
+      if (withPlanning && toolTurnsSincePlan >= PLANNING_DEFAULTS.intervalTurns) {
+        await runPlanning({ trigger: "interval", turn })
+        toolTurnsSincePlan = 0
+      }
+      trace.turns += 1
+      let res
+      try {
+        res = await providerFn({ messages, tools: surface.toolSchemas, turn, segment: trace.segments, segmentTurn })
+      } catch (e) {
+        trace.error = String(e?.message || e)
+        trace.outcome = "error"
+        break segments
+      }
+    // B 段只服务这一次主执行调用；用生产装配器重建后续请求，避免重复贴会话头或混入注入标记。
+    if (withPlanning && livePlanningMessages.size > 0) {
+      const retained = rawHistoryForEval(messages.filter((m) => !livePlanningMessages.has(m)), surface.sessionHead)
+      planningRuntime.agent.history = [{ messages: retained }]
+      const rebuilt = assembleRequestMessages(planningRuntime.agent, {
+        systemPrompt: surface.systemPrompt,
+        toolsDeclared: surface.toolSchemas.length > 0,
+      })
+      messages.splice(0, messages.length, ...rebuilt)
+      livePlanningMessages.clear()
     }
     const calls = Array.isArray(res?.toolCalls) ? res.toolCalls : []
     if (res?.content) trace.finalText = res.content
 
-    if (calls.length === 0) break
+      if (calls.length === 0) {
+        trace.responseText = typeof res?.content === "string" ? res.content : ""
+        trace.responded = trace.responseText.trim().length > 0
+        trace.outcome = "completed"
+        break segments
+      }
 
     messages.push(res._echoMsg ?? {
       role: "assistant",
@@ -161,16 +263,36 @@ async function runCaseLoop(evalCase, surface, providerFn) {
       })),
     })
 
-    for (let idx = 0; idx < calls.length; idx += 1) {
-      const tc = calls[idx]
-      const callId = tc.id || `call_${turn}_${idx}`
-      trace.toolCalls.push({ turn: turn + 1, name: tc.name, args: tc.arguments })
-      const output = await setup.handleToolCall(tc.name, tc.arguments, state)
-      messages.push({ role: "tool", tool_call_id: callId, content: String(output) })
+      const outcomeResults = []
+      for (let idx = 0; idx < calls.length; idx += 1) {
+        const tc = calls[idx]
+        const callId = tc.id || `call_${turn}_${idx}`
+        trace.toolCalls.push({ turn: turn + 1, name: tc.name, args: tc.arguments })
+        const output = String(await setup.handleToolCall(tc.name, tc.arguments, state))
+        messages.push({ role: "tool", tool_call_id: callId, content: output })
+        trace.toolResults.push({ name: tc.name, args: tc.arguments, result: output })
+        outcomeResults.push({
+          toolCall: { name: tc.name, arguments: tc.arguments },
+          result: output,
+          ok: !/^Error:/i.test(output.trim()),
+        })
+      }
+      if (withPlanning) {
+        recordPlanningTurnOutcome(planningRuntime.state, {
+          results: outcomeResults,
+          toolByName: new Map((surface.tools ?? []).map((tool) => [tool.name, tool])),
+          cwd: null,
+        })
+      }
+      toolTurnsSincePlan += 1
     }
+    if (segment === 0) trace.fixedSegment = snapshot(true)
+    if (segment === segmentLimit - 1) trace.outcome = "exhausted"
   }
 
-  const verdict = evalCase.grade(trace, { mode: surface.effectiveMode })
+  trace.exhausted = trace.outcome === "exhausted"
+  syncFiles()
+  const verdict = evalCase.grade(trace, { mode: surface.effectiveMode, toolByName: gradeToolByName })
   return { ...verdict, trace }
 }
 
@@ -183,7 +305,7 @@ async function runSelfTest(cases, mode) {
     const surface = await buildRealSurface(c, mode)
     const runMock = async (script) => {
       let i = 0
-      return runCaseLoop(c, surface, async () => script[i++] || { content: "" })
+      return runCaseLoop(c, surface, async () => script[i++] || { content: "" }, { maxSegments: 1 })
     }
     const failScript = (surface.effectiveMode === "tiny" && c.selfTest.tinyFail) ? c.selfTest.tinyFail : c.selfTest.fail
     const pos = await runMock(c.selfTest.pass)
@@ -254,7 +376,7 @@ async function main() {
             ? assistantEchoMessage(reply, spec, isThinkingRequest(modelParams, spec))
             : null,
         }
-      })
+      }, { withPlanning: opts.planning, maxSegments: opts.maxSegments })
       const ms = Date.now() - t0
       if (res.pass) {
         casePass += 1
@@ -265,15 +387,28 @@ async function main() {
         pass: res.pass,
         ms,
         turns: res.trace.turns,
+        segments: res.trace.segments,
+        resumes: res.trace.resumes,
+        exhausted: res.trace.exhausted,
+        outcome: res.trace.outcome,
+        responded: res.trace.responded,
+        fixedSegment: res.trace.fixedSegment,
         reason: res.reason,
         error: res.trace.error,
+        planning: res.trace.planning,
         toolCalls: res.trace.toolCalls.map((x) => x.name),
+        responseText: res.trace.responseText,
+        evidence: res.evidence ?? null,
+        ...(res.pass ? {} : { initialFiles: res.trace.initialFiles, deliveredFiles: res.trace.deliveredFiles, toolResults: res.trace.toolResults }),
       })
       const tag = res.pass ? "PASS" : "FAIL"
       console.log(
-        `[${tag}] #${c.id} ${c.slug} (run ${r + 1}/${opts.runs}, ${ms}ms, turns=${res.trace.turns}, sys=${surface.systemPrompt.length}c)` +
+        `[${tag}] #${c.id} ${c.slug} (run ${r + 1}/${opts.runs}, ${ms}ms, turns=${res.trace.turns}, segments=${res.trace.segments}, resumes=${res.trace.resumes}, fixed=${res.trace.fixedSegment ? (res.trace.fixedSegment.pass ? "PASS" : "FAIL") : "n/a"}, sys=${surface.systemPrompt.length}c)` +
         ` — ${res.reason}`,
       )
+      for (const p of res.trace.planning) {
+        console.log(`   planning(${p.trigger}): accepted=${p.accepted} attempts=${p.attempts} injected=${p.injected}`)
+      }
       if (opts.verbose || !res.pass) {
         const brief = res.trace.toolCalls.map((x) => {
           const s = typeof x.args === "string" ? x.args : JSON.stringify(x.args ?? {})
@@ -299,13 +434,15 @@ async function main() {
     })
   }
 
-  console.log(`\nSummary: ${passTotal}/${runTotal} passed (${Math.round((passTotal / runTotal) * 100)}%) on ${modelLabel} [mode=${opts.mode}]`)
+  console.log(`\nSummary: ${passTotal}/${runTotal} passed (${Math.round((passTotal / runTotal) * 100)}%) on ${modelLabel} [mode=${opts.mode}, planning=${opts.planning ? "on" : "off"}]`)
   if (opts.json) {
     const payload = {
       timestamp: new Date().toISOString(),
       model: modelLabel,
       mode: opts.mode,
       runs: opts.runs,
+      planning: opts.planning,
+      maxSegments: opts.maxSegments,
       score: { passed: passTotal, total: runTotal, rate: passTotal / runTotal },
       results,
     }
@@ -314,7 +451,9 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(`prompt-behavior-eval error: ${e?.stack || e}`)
-  process.exit(1)
-})
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error(`prompt-behavior-eval error: ${e?.stack || e}`)
+    process.exit(1)
+  })
+}

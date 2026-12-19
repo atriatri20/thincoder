@@ -48,11 +48,11 @@ export const STATUS_KEYS = Object.freeze({
 
 /** 六态允许迁移表（值域——逐字对齐 `thincoder-server/src/ledger/items.mjs` `ALLOWED_MIGRATIONS`；单测档机检两处相等）。 */
 export const ALLOWED_MIGRATIONS = Object.freeze({
-  [V.discuss]: Object.freeze([V.design, V.withdrawn]),
+  [V.discuss]: Object.freeze([V.design, V.inflight, V.withdrawn]),
   [V.design]: Object.freeze([V.inflight, V.withdrawn]),
-  [V.inflight]: Object.freeze([V.closeout, V.withdrawn]),
-  [V.closeout]: Object.freeze([V.closed, V.withdrawn]),
-  [V.closed]: Object.freeze([V.withdrawn]),
+  [V.inflight]: Object.freeze([V.closeout, V.discuss, V.withdrawn]),
+  [V.closeout]: Object.freeze([V.closed, V.inflight, V.discuss, V.withdrawn]),
+  [V.closed]: Object.freeze([]),
   [V.withdrawn]: Object.freeze([]),
 })
 

@@ -15,7 +15,7 @@ import { segmentCJK } from "../fts-text.mjs"
 export { segmentCJK } from "../fts-text.mjs"
 
 export const VALID_TYPES = new Set(["rule", "knowledge", "decision", "pattern"])
-export const SCHEMA_VERSION = 10
+export const SCHEMA_VERSION = 11
 export const SQLITE_BUSY_TIMEOUT = 3000
 /** WAL 回收后的文件截断上界（§6.12 修法①——防复胀；实测曾达 587 MB）。 */
 export const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024
@@ -51,6 +51,13 @@ export { SKIP_DIRS, SKIP_DIRS_FOLD, SKIP_DIR_PREFIXES } from "../skip-dirs.mjs"
 export const MAX_CODE_FILE_BYTES = 1024 * 1024   // 1 MB
 export const MAX_DOC_FILE_BYTES  = 512 * 1024    // 512 KB
 export const BIG_FILE_LINES = 2000
+
+/**
+ * 嵌入正文预算（2026-12-12 批 #229 住此单源）：定义自 `memory/core.mjs` 移来 ——
+ * 分块器（`code-index.mjs`，切超预算节）与迁移（下方 v11，按同值清存量长块）都要读它，
+ * 而 schema 不能反向引 core（成环）。消费方旧入口不变：`memory/core.mjs` re-export 保名。
+ */
+export const EMBED_TEXT_MAX_LEN = 2000
 
 /**
  * Open/initialize the memory store. dbPath is auto-created if missing.
@@ -452,6 +459,16 @@ export function migrate(db) {
       CREATE INDEX IF NOT EXISTS doc_chunks_embedding_null ON doc_chunks(embedding) WHERE embedding IS NULL;
     `)
     db.exec(`PRAGMA user_version = 10`)
+  }
+  if (version < 11) {
+    // v11（2026-12-12 批 #229 方向二）：超嵌入预算的长节按段落切子块 —— 存量长块必须清一次：
+    // `docSync` 按 mtime 增量跳未变档，不清则存量索引永远用旧形（长节后半段对向量通道不可见）。
+    // **只清超预算长块**：预算内的块保留既有 embedding，避免全量重嵌（成本 ∝ 长节数，不是全库）。
+    // 刻度差注记（评审 #1）：SQLite `length(X)` 对文本按**码点**计（官方 lang_corefunc），而分块器与
+    // `safeSliceUTF16` 按 UTF-16 **码元**刻度 —— 含星平面字符时长块边界有极轻微不一致（码元数 ≥ 码点数，
+    // 故只会多清不会漏清）；迁移属启发式清理，BMP CJK 下两者相等，接受该差、不改判据。
+    db.exec(`DELETE FROM doc_chunks WHERE length(content) > ${EMBED_TEXT_MAX_LEN}`)
+    db.exec(`PRAGMA user_version = 11`)
   }
   db.exec("COMMIT")
   } catch (err) {

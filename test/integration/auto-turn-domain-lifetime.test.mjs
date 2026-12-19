@@ -147,7 +147,7 @@ const countOf = (raw, text) => String(raw).split(text).length - 1
 
 // ---------- 故事 65 行 65-1 ----------
 
-test("CLI 65-1 自动回合的域文本只活一个请求、端 overlay 整个 run 在场；上行族投 0 条时第 1 个请求即不带基座", { timeout: 180_000 }, async (t) => {
+test("CLI 65-1 自动回合的域文本落线后留在历史、端 overlay 整个 run 在场；上行族投 0 条时第 1 个请求即不带基座", { timeout: 180_000 }, async (t) => {
   // —— ① 消化与 timer 两族：第 1 个请求带本族基座句，第 2 个请求不带；overlay 第 1 个请求恰一次、之后仍在场 ——
   const families = [
     { name: "消化", opts: { autoTurn: true }, domain: AUTO_TURN_DIGEST_DOMAIN },
@@ -165,8 +165,8 @@ test("CLI 65-1 自动回合的域文本只活一个请求、端 overlay 整个 r
     assert.equal(countOf(stub.requests[0], VSC_TURN_OVERLAY), 1,
       `${family.name}族：第 1 个请求体里探针 overlay 句恰出现一次（拼进基座 + 另写一遍就会是两次）`)
     stub.requests.slice(1).forEach((raw, i) => {
-      assert.equal(carries(raw, family.domain), false,
-        `${family.name}族：第 ${i + 2} 个请求体里检索不到本族域文本基座句（修前此处为真——投递物已离场，域文本还在）`)
+      assert.equal(carries(raw, family.domain), true,
+        `${family.name}族：第 ${i + 2} 个请求体里本族域文本基座句仍在——落线（#325）后它随历史留在请求里`)
       assert.equal(carries(raw, VSC_TURN_OVERLAY), true,
         `${family.name}族：第 ${i + 2} 个请求体里探针 overlay 句仍在场（「run-overlay」格没有清格方）`)
     })
@@ -182,8 +182,8 @@ test("CLI 65-1 自动回合的域文本只活一个请求、端 overlay 整个 r
     assert.equal(carries(stub.requests[0], UPSTREAM_TURN_DOMAIN), true, "上行族：第 1 个请求体里有本族域文本基座句（drain 投到了）")
     assert.equal(countOf(stub.requests[0], VSC_TURN_OVERLAY), 1, "上行族：第 1 个请求体里探针 overlay 句恰出现一次")
     stub.requests.slice(1).forEach((raw, i) => {
-      assert.equal(carries(raw, UPSTREAM_TURN_DOMAIN), false,
-        `上行族：第 ${i + 2} 个请求体里检索不到本族域文本基座句（修前此处为真）`)
+      assert.equal(carries(raw, UPSTREAM_TURN_DOMAIN), true,
+        `上行族：第 ${i + 2} 个请求体里本族域文本基座句仍在——落线（#325）后它随历史留在请求里`)
     })
     stub.requests.forEach((raw, i) => {
       assert.equal(carries(raw, VSC_TURN_OVERLAY), true, `上行族：第 ${i + 1} 个请求体里探针 overlay 句仍在场`)
@@ -207,7 +207,7 @@ test("CLI 65-1 自动回合的域文本只活一个请求、端 overlay 整个 r
 
 // ---------- 故事 65 行 65-2 ----------
 
-test("CLI 65-2 撞帽续跑出的第二段不取消化基座、端 overlay 仍在场", { timeout: 180_000 }, async (t) => {
+test("CLI 65-2 撞帽续跑出的第二段域文本仍在（落线进历史）、端 overlay 仍在场", { timeout: 180_000 }, async (t) => {
   const { agent, stub } = await session(t)
 
   // 第一段：帽值 1 ⇒ 只跑 1 个请求；判据一按段内 `turn` 判，从未清格，格内仍是基座
@@ -223,8 +223,8 @@ test("CLI 65-2 撞帽续跑出的第二段不取消化基座、端 overlay 仍�
   const segment2 = stub.requests.slice(1)
   assert.ok(segment2.length >= 1, `续跑段至少发一个请求，实读 ${segment2.length}`)
   segment2.forEach((raw, i) => {
-    assert.equal(carries(raw, AUTO_TURN_DIGEST_DOMAIN), false,
-      `续跑段第 ${i + 1} 个请求体里检索不到消化基座（续跑段把 turn-domain 显式写 null；不写就会继承上一段的基座）`)
+    assert.equal(carries(raw, AUTO_TURN_DIGEST_DOMAIN), true,
+      `续跑段第 ${i + 1} 个请求体里消化基座仍在——落线（#325）后第一段落线的块随历史留在请求里`)
     assert.equal(carries(raw, VSC_TURN_OVERLAY), true,
       `续跑段第 ${i + 1} 个请求体里探针 overlay 句仍在场（run-overlay 无条件写）`)
   })

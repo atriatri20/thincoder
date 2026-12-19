@@ -13,7 +13,7 @@
  * ∥ F-4 (IKCDMR)：removeProviderFlow 级联清理悬挂引用（consultModels ∕ subagentModels ∕ advisor.provider）。
  * 2026-10-07 三端对齐批（#1027）：添加流两支 +走 proxy 问句（写同一键 `providers[].proxy`）；
  * 三端探针目标构造收敛核 `probeTargetOf`（③′）。
- * 2026-10-23（`PROVIDER.md` §6.15 写面 · R31）：旧键 `providers[].context`（K）的编辑流退役
+ * 2026-10-23（`PROVIDER.md` §6 窗口解析链：五层 写面 · R31）：旧键 `providers[].context`（K）的编辑流退役
  * （本端不再写旧键）；同批替代 = `setModelContextFlow`——按模型写 `providers[].modelContext`
  * （**该替代已于 2026-12-03 退役**——窗口声明搬出渠道条目，见下行 2026-12-03 段），
  * 单位仍是 K（输入 ∥ 存储 ∥ 提示 ∥ 回显四处同口径；端侧零 ×1024——唯一乘点在核）。
@@ -28,9 +28,9 @@ import { hasKey } from "@thincoder/core/model-ref.mjs"
 import { probeTargetOf } from "@thincoder/core/provider-flows.mjs"
 import { probeChannelModels, getProviderModels, modelListFailureText } from "./model-catalog.mjs"
 
-/** 派生条目隐藏判据（TEAM.md §2.4 ∥ PROVIDER.md §6.25）：`derived === true` ∧ 无 key ⇒ 列表/候选面
+/** 派生条目隐藏判据（TEAM.md §2.4 ∥ PROVIDER.md §7 模型选择）：`derived === true` ∧ 无 key ⇒ 列表/候选面
  *  隐藏（四消费面各一处过滤——CLI 模型候选 ∥ CLI provider-admin ∥ VSC ∥ 桌面）；登录态（有 key）在场。
- *  「持 key」判据单源 = 核 `model-ref.mjs` `hasKey`（PROVIDER.md §6.22——trim 非空）。 */
+ *  「持 key」判据单源 = 核 `model-ref.mjs` `hasKey`（PROVIDER.md §7——trim 非空）。 */
 export function isDerivedProviderHidden(provider) {
   return provider?.derived === true && !hasKey(provider)
 }

@@ -5,6 +5,8 @@
 import { isAbsolute, posix, relative, resolve, win32 } from "node:path"
 
 import { clusterGraph } from "./clusters.mjs"
+import { layerTableOf, pairedDocPath } from "./doc-types.mjs"
+import { docLayers, loadProjectDeclaration } from "../declaration.mjs"
 import { processDocPredicate } from "./process-docs.mjs"
 import { resolveProjectRootForFile, resolveQueryRoot } from "./roots.mjs"
 import { syncGraph } from "./store.mjs"
@@ -15,6 +17,20 @@ export const pathKey = (p) => process.platform === "win32"
   ? slash(win32.resolve(p)).toLowerCase()
   : posix.resolve(p)
 export const edgeText = (symbols) => symbols.length > 0 ? symbols.slice(0, 6).join(", ") : "side-effect import"
+
+/** 层上下文（`docRoot` 声明投影）：`{ layerTable, layers }`；无声明 / 读失败 ⇒ `null`（下游回落）。
+ *  本档静态引 `store.mjs` 已在 `node:sqlite` 闭包内，故可静态引 `declaration.mjs`。
+ *  导出供 `ls-work-graph.mjs` 复用（ls 是同一配对机制的第四个消费面，不能各写一份）。 */
+export function layerContextFor(root) {
+  try {
+    const decl = loadProjectDeclaration(root)
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return layerTable ? { layerTable, layers } : null
+  } catch {
+    return null
+  }
+}
 
 function rootsForHits(args, ctx, hitPaths) {
   const cwd = resolve(String(ctx.cwd ?? ctx.agent?.cwd ?? "."))
@@ -87,18 +103,16 @@ export function sectionIndex(db) {
   return index
 }
 
-function pairedDocumentPath(path, byPath) {
-  const peer = path.includes("/design/")
-    ? path.replace("/design/", "/requirements/")
-    : path.includes("/requirements/") ? path.replace("/requirements/", "/design/") : ""
-  return peer && byPath.has(peer) ? peer : ""
+function pairedDocumentPath(path, byPath, layerContext = null) {
+  const peer = pairedDocPath(path, { layerTable: layerContext?.layerTable ?? null, layers: layerContext?.layers ?? null, has: (p) => byPath.has(p) })
+  return peer || ""
 }
 
-function documentLine(doc, sections, byPath) {
+function documentLine(doc, sections, byPath, layerContext = null) {
   const line = Math.min(...doc.lines)
   const section = (sections.get(doc.path) ?? []).filter((item) => item.line <= line).at(-1)
   const location = section ? `${doc.path} §${section.title}:L${line}` : `${doc.path}:L${line}`
-  const peer = pairedDocumentPath(doc.path, byPath)
+  const peer = pairedDocumentPath(doc.path, byPath, layerContext)
   return `  - ${location}${peer ? ` — paired: ${peer}` : ""} · covers ${doc.seeds.size} matched file${doc.seeds.size === 1 ? "" : "s"}`
 }
 
@@ -106,7 +120,7 @@ export function addKnowledgeLines(lines, model, sharedOnly = false) {
   const docs = sharedOnly ? model.docs.filter((doc) => doc.seeds.size >= 2) : model.docs
   const tests = sharedOnly ? model.tests.filter((test) => test.seeds.size >= 2) : model.tests
   if (docs.length > 0) {
-    lines.push("Contracts:", ...docs.slice(0, 4).map((doc) => documentLine(doc, model.sections, model.byPath)))
+    lines.push("Contracts:", ...docs.slice(0, 4).map((doc) => documentLine(doc, model.sections, model.byPath, model.layerContext)))
     if (docs.length > 4) lines.push(`  … ${docs.length - 4} contract documents omitted`)
   }
   if (tests.length > 0) {
@@ -139,7 +153,7 @@ function contractCells(model, sharedOnly) {
   const cells = docs.slice(0, 4).map((doc) => {
     const line = Math.min(...doc.lines)
     const section = (model.sections.get(doc.path) ?? []).filter((item) => item.line <= line).at(-1)
-    const peer = pairedDocumentPath(doc.path, model.byPath)
+    const peer = pairedDocumentPath(doc.path, model.byPath, model.layerContext)
     return `${doc.path}${section ? ` §${section.title}` : ""}${peer ? ` — paired: ${peer}` : ""} covers ${doc.seeds.size}`
   })
   return { total: docs.length, line: `${cells.join(" · ")}${docs.length > 4 ? ` … ${docs.length - 4} omitted` : ""}` }
@@ -208,8 +222,14 @@ export function capGlobWorkGraph(text, maxChars = GLOB_WORK_GRAPH_BUDGET) {
 }
 
 function buildRootGraph(root, absoluteHits, sync, sink = null, base = null) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: 2500 })
-  if (skippedCold || !db) return `[graph] Cold graph skipped: ${fileCount} files exceed 2500; match list unchanged. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.`
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: 2500 })
+  // 项目闸（批 #245）：**静默** —— 本档是被动通道，无开关、每次 glob 都跑，而非项目目录是常态不是故障。
+  // 清单本来就是完整交付物，图只是它的注记；欠一段讲座不如不给。拒因只给显式调用六动作。
+  // 同族先例：`read` 的图谱头对落 `unlayered` 的文档档就是静默不出头。
+  if (skippedCold || !db) {
+    if (notProject) return ""
+    return `[graph] Cold graph skipped: ${fileCount} files exceed 2500; match list unchanged. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.`
+  }
   try {
     const files = db.prepare("SELECT path, kind FROM files").all()
     const byPath = new Map(files.map((file) => [file.path, file]))
@@ -234,7 +254,7 @@ function buildRootGraph(root, absoluteHits, sync, sink = null, base = null) {
       connectorOmitted: connectorSelection.omitted,
       docs: directDocuments(db, seeds, byPath, isProc),
       tests: directTests(imports, seeds, byPath, isProc),
-      sections: sectionIndex(db), byPath,
+      sections: sectionIndex(db), byPath, layerContext: layerContextFor(root),
     }
     return renderSeedGraph(model)
   } finally {

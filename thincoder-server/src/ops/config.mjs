@@ -3,7 +3,10 @@
  * （`autoUpdate` 档位 §5.4(b) ∥ `trustProxy` ∥ `usageRetentionDays` ∥ `tls` 段六键 ∥ `rateLimits` 段三键） ∥ 启动校验（fail-closed）。
  *
  * 校验不过 ⇒ 抛（入口转非零退出 + 明确报错）；告警（如 host = 0.0.0.0 ∥ 代理两条 ∥ 嵌入未配置）逐条返回，入口打印。
- * 归一出参：`{ config, warnings, baseDir, configPath }`——`config.db` 已按配置档所在目录解析为绝对路径。
+ * 归一出参：`{ config, warnings, baseDir, configPath, configSource }`——`config.db` 已按配置档所在目录解析为绝对路径。
+ * `configPath` = 本次载入的那份配置档的绝对路径（显式 `--config` ⇒ 该档；省略 ⇒ `<cwd>/config.json`）。
+ * `configSource` = `"file"`（显式档 ∥ 省略且默认路径在场）∥ `"defaults"`（省略且默认路径不在场）——
+ * 该值驱动控制台的 `allowDefaults`（`"defaults"` ⇒ ENOENT 回落内置缺省；否则仍 500）。
  * provider 条目校验单源 = `validateProviderEntry`/`validateProviderEntries`（三径：配置载入 ∥ 启动构建/种子 ∥
  * 控制台保存——gateway/API.md §2.2）；模型设置同源 = `validateProviderSettings`（v4 `settings`——未知子字段 ∥
  * 非法值 ⇒ 拒／400）；上游代理同源 = `validateProxyConfig`（顶层 `proxy` 段——KD-SV-55：非对象 ∥ uri 非法 ∥
@@ -11,12 +14,16 @@
  * 模型别名（`models` 条目两形——KD-SV-59）：形判归 `normalizeModelEntry`（别名非空 ∥ 不含斜杠 ∥ 无首尾空白——
  * 缺省/`null`/`""` ⇒ 归一无别名）；**别名全服唯一** = `assertAliasesUnique`（单条内 ∥ 全量批量 ∥ 保存径对既有集三面同助手）。
  */
-import { readFileSync } from "node:fs"
+import { lstatSync, readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { expandProviderEntry } from "./presets.mjs"
 
 export const DEFAULT_PORT = 8787
 export const DEFAULT_DB = "data/gateway.db"
+/** 无配置档启动的监听地址（2026-12-08 用户裁定：局域网可访问——启动打 `0.0.0.0` 警告）。 */
+export const DEFAULT_HOST = "0.0.0.0"
+/** 无配置档启动时的默认写回路径名（控制台保存配置用；相对当前工作目录）。 */
+export const DEFAULT_CONFIG_NAME = "config.json"
 export const MIN_PASSWORD_LENGTH = 8
 export const DEFAULT_AUTO_UPDATE = "notify" // 更新档位缺省（可见不越权——§5.4(b)）
 export const UPDATE_MODES = Object.freeze([false, "notify", "auto"])
@@ -29,32 +36,22 @@ export const RATE_LIMIT_MAX_PER_MIN = 10000 // 每分钟阈值上限（两档同
 export const SETTINGS_SUB_FIELDS = Object.freeze(["rpm", "tpm", "costIn", "costOut", "note", "quotaTokens"]) // 模型设置子字段（v4 + 配额批 quotaTokens——gateway/API.md §2.2）
 export const SETTINGS_NOTE_MAX = 200 // 「说明」字符上限（≤200 字——§2.2 D 组手填）
 
-/** 读配置档 → env 解析 → 校验 → 返回归一出参（任何一步不过 ⇒ 抛）。 */
-export function loadConfig(configPath, { env = process.env } = {}) {
-  if (typeof configPath !== "string" || configPath.trim() === "") {
-    throw new Error("缺少配置档路径（--config <配置档>）")
+/** 内置缺省配置档内容（无配置档启动的有效值来源；控制台保存时作为合并基底）。
+ *  **须含 `host`**——否则控制台生成的文件用 `--config` 载入会被 `validateConfig` 拒启。 */
+export function defaultConfigObject() {
+  return {
+    host: DEFAULT_HOST,
+    port: DEFAULT_PORT,
+    db: DEFAULT_DB,
+    autoUpdate: DEFAULT_AUTO_UPDATE,
+    trustProxy: false,
+    usageRetentionDays: DEFAULT_USAGE_RETENTION_DAYS,
+    rateLimits: { ...DEFAULT_RATE_LIMITS },
   }
-  const configPathAbs = resolve(configPath)
-  let text
-  try {
-    text = readFileSync(configPathAbs, "utf8")
-  } catch (e) {
-    throw new Error(`配置档不可读：${configPathAbs}（${e.message}）`)
-  }
-  let raw
-  try {
-    raw = JSON.parse(text)
-  } catch (e) {
-    throw new Error(`配置档非合法 JSON：${configPathAbs}（${e.message}）`)
-  }
-  const baseDir = dirname(configPathAbs)
-  const config = validateConfig(resolveEnvRefs(raw, env))
-  config.db = resolveDatabasePath(config.db, baseDir)
-  if (config.tls !== null) {
-    // 证书 ∥ 私钥路径相对 = 配置档所在目录（同 `db` 口径）；绝对路径原样
-    if (config.tls.certPath !== null) config.tls.certPath = resolve(baseDir, config.tls.certPath)
-    if (config.tls.keyPath !== null) config.tls.keyPath = resolve(baseDir, config.tls.keyPath)
-  }
+}
+
+/** 启动告警（两径共用：文件态 ∥ 内置缺省态——同口径，不因来源不同而少报）。 */
+function configWarnings(config) {
   const warnings = []
   if (config.host === "0.0.0.0") warnings.push("host = 0.0.0.0：监听全部接口（仅单接口机可接受——ops/OPS.md §1）")
   // 零 embedding = 允许态（§8 KD-SV-57——2026-10-09 embed 解耦批）：嵌入面禁用 + 警告一条；服务照常起。
@@ -66,7 +63,57 @@ export function loadConfig(configPath, { env = process.env } = {}) {
   if (config.proxy === null && config.providers.some((entry) => entry.proxy === true)) {
     warnings.push("条目 proxy: true 而顶层 uri 缺位——该渠直连（旗未生效）")
   }
-  return { config, warnings, baseDir, configPath: configPathAbs }
+  return warnings
+}
+
+/** 读一个配置档并解析 JSON（两径共用：显式路径 ∥ 默认路径在场）。读不到/非合法 JSON 均抛。 */
+function readConfigFileAt(configPathAbs) {
+  let text
+  try {
+    text = readFileSync(configPathAbs, "utf8")
+  } catch (e) {
+    throw new Error(`配置档不可读：${configPathAbs}（${e.message}）`)
+  }
+  try {
+    return JSON.parse(text)
+  } catch (e) {
+    throw new Error(`配置档非合法 JSON：${configPathAbs}（${e.message}）`)
+  }
+}
+
+/** 默认配置档「是否在场」的三分判：在场 ⇒ `true`；`ENOENT` ⇒ `false`；
+ *  其它 stat 失败（权限、悬空链接等）⇒ **抛**——不静默当「不在场」。
+ *  用 `existsSync` 会把「条目在场但 stat 失败」也当成不在场，于是以 `0.0.0.0` + 新建空库静默起服务，
+ *  正是本批要避免的「以为配置生效了而实际没有」。 */
+function defaultConfigPathPresent(configPathAbs) {
+  try {
+    lstatSync(configPathAbs)
+    return true
+  } catch (e) {
+    if (e?.code === "ENOENT") return false
+    throw new Error(`默认配置档无法访问：${configPathAbs}（${e?.code ?? e.message}）——请修好该条目，或显式给 --config <配置档>`)
+  }
+}
+
+/** 读配置档 → env 解析 → 校验 → 返回归一出参（任何一步不过 ⇒ 抛）。
+ *  **`configPath` 缺省 ⇒ 只认 `<cwd>/config.json`**（2026-12-08 用户裁定：在场就读它、不在场用内置缺省；
+ *  不搜索其它任何位置）。控制台保存也写这个路径，故「保存 → 重启」即生效。
+ *  该档**在场但不可读/非合法 JSON ⇒ 拒启**——静默回落会让用户以为配置生效了而实际没有。
+ *  显式路径径行为逐字不变（优先级最高，不受 `<cwd>/config.json` 影响）。 */
+export function loadConfig(configPath, { env = process.env } = {}) {
+  const absent = configPath === undefined || configPath === null || String(configPath).trim() === ""
+  const configPathAbs = absent ? resolve(process.cwd(), DEFAULT_CONFIG_NAME) : resolve(configPath)
+  const baseDir = dirname(configPathAbs)
+  const useDefaults = absent && !defaultConfigPathPresent(configPathAbs)
+  const raw = useDefaults ? defaultConfigObject() : readConfigFileAt(configPathAbs)
+  const config = validateConfig(resolveEnvRefs(raw, env))
+  config.db = resolveDatabasePath(config.db, baseDir)
+  if (config.tls !== null) {
+    // 证书 ∥ 私钥路径相对 = 配置档所在目录（同 `db` 口径）；绝对路径原样
+    if (config.tls.certPath !== null) config.tls.certPath = resolve(baseDir, config.tls.certPath)
+    if (config.tls.keyPath !== null) config.tls.keyPath = resolve(baseDir, config.tls.keyPath)
+  }
+  return { config, warnings: configWarnings(config), baseDir, configPath: configPathAbs, configSource: useDefaults ? "defaults" : "file" }
 }
 
 /** 字符串值支持 `env:变量名` 前缀（递归全树解析；变量缺位 ⇒ 抛——真实 key 可只住环境变量）。

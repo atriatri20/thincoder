@@ -307,15 +307,26 @@ export function launchAsyncAdvisor(parent, ctx, launch) {
         // 唤醒 waiter）统一走共享 helper。族特有 hook = settleAdvisorRun 记账（fix #2/#4——
         // 陈旧判定/轮次/token D1 落盘——settle 分支输出写回 entry.report，digest 原样进）；
         // cancelled/parent-aborted 不调（不消费预算——settleAdvisorRun 自己的早退语义等价）。
-        settleAsyncEntry(parent, entry, {
-          pool: parent._asyncAdvisors,
-          ctx,
-          onAccounting: () => {
-            const settled = settleAdvisorRun(parent, entry)
-            // fix B：settle 分支输出（清洗/未签发提示）写回 entry.report——digest 原样进。
-            if (settled.report != null) entry.report = settled.report
-          },
-        })
+        // Gitee #IKVWMV（2026-12-07）：这一段是**块体箭头回调**，抛出无人持有 ⇒ unhandledRejection
+        // ⇒ 全局致命处理器 100ms 后 `process.exit(1)`，在跑的评审与已产出未投递的报告一起丢。
+        // 触发面真实存在：批档缺 `## §3` 节头时 `appendLineToSection` throw（发起前的同类判据已加在
+        // `advisor.mjs` 的 `batchMissingSection`，这里兜的是「评审期间档被改」那一类）。
+        // 兜住并记账：错误进 entry.error 与日志，条目照常醒到终态——不静默，也不穿透。
+        try {
+          settleAsyncEntry(parent, entry, {
+            pool: parent._asyncAdvisors,
+            ctx,
+            onAccounting: () => {
+              const settled = settleAdvisorRun(parent, entry)
+              // fix B：settle 分支输出（清洗/未签发提示）写回 entry.report——digest 原样进。
+              if (settled.report != null) entry.report = settled.report
+            },
+          })
+        } catch (e) {
+          logEvent("advisor:error", { id: `advisor#${id}`, err: `settle threw: ${e?.message ?? String(e)}` })
+          if (entry.error == null) entry.error = deathLine(e, entry.controller?.signal)
+          try { entry._settle?.() } catch { /* 唤醒失败不掩盖原始错误 */ }
+        }
       })
   }
   // ED-5（§6.21）入池键守卫：同 id 二次入池 = 覆写（静默丢报告 + status/cancel 错址）⇒ 抛错。

@@ -165,12 +165,21 @@ test("settings:agent 的 agent.mode 只写新会话默认值，旧 engineering �
 })
 
 
-test("新建会话播种 agent.mode；无模式旧槽页读沿用同一配置默认", async () => {
+test("新建会话播种 agent.mode；无模式旧槽页读回 normal（槽权威，不吃配置默认）", async () => {
+  // 两面分治（权威源 = docs/core/requirements/SESSION.md §6）：
+  //   ① 新会话 = 播种配置默认（`agent.mode` 只决定新会话默认值 —— 桌面 SETTINGS.md §19 同调）；
+  //   ② 旧槽恢复 = 槽字段权威，缺 mode 时先看槽内旧 engineering 布尔，二者都缺 ⇒ normal——
+  //     「不取配置默认」，故本槽虽在配置 = tiny 下仍读 normal。
   assert.equal(settingsAgent({ patch: { "agent.mode": "tiny" } }).ok, true)
   const slot = await newSession(cwd)
-  assert.equal(loadSlotFile(cwd, slot).mode, "tiny")
+  assert.equal(loadSlotFile(cwd, slot).mode, "tiny", "新会话播种 = 配置默认")
   saveSlot(slot + 100, {})
-  assert.equal(pageHistory(cwd, { key: String(slot + 100), before: null }).flags.mode, "tiny")
+  assert.equal(pageHistory(cwd, { key: String(slot + 100), before: null }).flags.mode, "normal", "空槽（无 mode 无 engineering）⇒ normal，不吃配置默认")
+  // 正对照：槽有 mode ⇒ 取槽值（锁住「槽权威」而非「恒 normal」）；槽只带旧布尔 ⇒ 按布尔迁移。
+  saveSlot(slot + 200, { mode: "tiny" })
+  assert.equal(pageHistory(cwd, { key: String(slot + 200), before: null }).flags.mode, "tiny", "槽有 mode ⇒ 槽值优先")
+  saveSlot(slot + 300, { engineering: true })
+  assert.equal(pageHistory(cwd, { key: String(slot + 300), before: null }).flags.mode, "engineering", "缺 mode 但槽带旧布尔 ⇒ 按布尔迁移")
 })
 
 test("无活代理时写后规范 flags 回执与发布（slotFlags 兜底，成功回执恒携 flags）", () => {

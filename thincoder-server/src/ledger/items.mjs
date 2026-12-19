@@ -13,6 +13,7 @@
  * 零 import 本机台账模块（KD-SV-145/D-TL2——上送 = agent 两步显式动作，零跨账代码路径）。
  */
 import { recordAudit } from "../accounts/audit.mjs"
+import { contentHashOf, contentHashOfTeamRow } from "./content-hash.mjs"
 import { capabilitiesOf, listVisibleProjects, normalizeAddress, normalizeUsername } from "../project/projects.mjs"
 import { HttpError } from "../gateway/errors.mjs"
 import { newUid } from "../store/uuid.mjs"
@@ -26,21 +27,23 @@ export const PENDING_STATUSES = Object.freeze(["待讨论", "待设计", "在途
 /** 归档态（终态——再动 ⇒ 400；§4「终态」）。 */
 export const ARCHIVED_STATUSES = Object.freeze(["已核销", "已废弃"])
 
-/** 六态允许迁移表（沿本机台账 `ALLOWED_MIGRATIONS` 逐字——KD-SV-141）。表内「已核销 → 已废弃」被终态门
- *  先行拦下（团队账：归档 = 不再动——撤回须先于归档）。
+/** 六态允许迁移表（**与本机台账 `ALLOWED_MIGRATIONS` 同边集**——KD-SV-141；2026-12-08 用户裁定：团队账
+ *  的状态机对齐本机账）。`待讨论 → 在途` 是建档点火边；`在途 / 待核销 → 待讨论` 是未完成行的退回边；
+ *  `待核销 → 在途` 是重开或手工回退边——团队账作同步的写入目标，本机账行驱动这些跳变，故边必须在。
+ *  `已核销 / 已废弃` 都是终态、无出边（与本机账同）。本机账表里 `已核销` 无出边，因此团队账此前那条
+ *  `已核销 → 已废弃`（本就被终态门先行拦下、不可达）随之删除——两表出边集合严格相等。
  */
 export const ALLOWED_MIGRATIONS = Object.freeze({
-  "待讨论": ["待设计", "已废弃"],
+  "待讨论": ["待设计", "在途", "已废弃"],
   "待设计": ["在途", "已废弃"],
-  "在途": ["待核销", "已废弃"],
-  "待核销": ["已核销", "已废弃"],
-  "已核销": ["已废弃"],
+  "在途": ["待核销", "待讨论", "已废弃"],
+  "待核销": ["已核销", "在途", "待讨论", "已废弃"],
+  "已核销": [],
   "已废弃": [],
 })
 
-/** 形上限（§3 列面：标题 ≤200 ∥ 正文 ≤4000）。 */
-export const TITLE_MAX = 200
-export const DETAIL_MAX = 4000
+/** UUIDv7 文本形（`uid` 入参严判——2026-12-08 两账同步；`store/uuid.mjs` 铸值同形）。 */
+const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /** 老化阈值（天——沿本机台账 `AGING_DAYS`）。 */
 export const AGING_DAYS = 30
@@ -68,25 +71,36 @@ function badRequest(fn) {
 const normalizeRepo = (raw) => badRequest(() => normalizeAddress(raw))
 const normalizeOwner = (raw) => badRequest(() => normalizeUsername(raw))
 
-/** 标题归一（trim 非空 ∥ ≤200）。 */
+/** 标题归一（trim 非空）。
+ *  **无长度上限**（2026-12-11 用户裁定——两账字段定义一致化，server 参考客户端）：本机账 `title` 只判非空，
+ *  团队账再设一道就成了「本机合法、团队必拒」——长标题上送即 400，而投影不该比源更严。
+ *  空值语义不变：trim 非空，否则 400。 */
 function normalizeTitle(raw) {
   const title = typeof raw === "string" ? raw.trim() : ""
   if (title === "") throw new HttpError("invalid_request_error", "标题不可为空（非空字符串）")
-  if (title.length > TITLE_MAX) throw new HttpError("invalid_request_error", `标题超长（≤ ${TITLE_MAX} 字符；实长 ${title.length}）`)
   return title
 }
 
-/** 正文归一（可空 ∥ ≤4000；缺省 / `null` / 空串 ⇒ `null`——「未提供」与「清空」同判）。 */
+/** 正文归一（可空；缺省 / `null` / 空串 ⇒ `null`——「未提供」与「清空」同判）。
+ *  **无长度上限**（同 `normalizeTitle`）：设限的那段时间里，超长本机行每轮上送都落 `failed`、
+ *  且永远同步不过去（内容不变 ⇒ 指纹不变 ⇒ 每轮重推同一行、每次同一条拒）。 */
 function normalizeDetail(raw) {
   if (raw === undefined || raw === null) return null
   const detail = String(raw)
-  if (detail.length > DETAIL_MAX) throw new HttpError("invalid_request_error", `正文超长（≤ ${DETAIL_MAX} 字符；实长 ${detail.length}）`)
   return detail === "" ? null : detail
 }
 
 /** 负责人归一（trim 非空 ∥ ≤64 ∥ 无 `/`——沿 B2 用户名形；不要求现存账号——KD-SV-116）。 */
 function normalizeOwnerOrDefault(raw, member) {
   if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return member.username
+  return normalizeOwner(raw)
+}
+
+/** 负责人归一·**保留现值**形（既有行用）：入参缺席 / `null` / 全空白 ⇒ **保留行现值**（不落调用者）。
+ *  与 `normalizeOwnerOrDefault` 的差别正是「更新」与「新建」的差别：更新一行时省略 `owner` 不该把
+ *  别人已设的负责人改写成调用者（`normalizeOwnerOrDefault` 的缺省 = 自己只对**新建**成立）。 */
+function normalizeOwnerKeeping(raw, fallback) {
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return fallback
   return normalizeOwner(raw)
 }
 
@@ -124,6 +138,8 @@ export function itemView(row, { canWrite, now = Date.now() }) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     closedAt: row.closed_at,
+    // 内容指纹（两账同步「相等即跳过」判据——`content-hash.mjs`）：列有值就出列值，旧行（NULL）当场算。
+    contentHash: row.content_hash ?? contentHashOfTeamRow(row),
     aged: agedOf(row.status, row.updated_at, row.created_at, now),
     canWrite: Boolean(canWrite),
   }
@@ -149,6 +165,13 @@ export function itemOr404(db, member, uid) {
 /** 写权门（403 人话——可见而后判写；不可见面已由 404 拦下）。 */
 function requireWrite(caps) {
   if (!caps.can.write) throw new HttpError("forbidden", WRITE_FORBIDDEN_MESSAGE)
+}
+
+/** 核销拒文的出路句（对齐本机账后按现态分支——2026-12-08）：同一件事实（核销只自 `待核销` 出），
+ *  出路按现态给——`待讨论` 可直接到 `在途`（该边已存在），一步；`待设计` / `在途` 须先到 `待核销`。 */
+function closeExitSentence(status) {
+  if (status === "待讨论") return "先 PATCH 推进到 在途，再 PATCH 推进到 待核销，最后收口"
+  return "先 PATCH 推进到 待核销，再收口"
 }
 
 /** 三筛归一（§5）：`repo` 归一后精确匹配（形错 ⇒ 400）∥ `status` 枚举外 ⇒ 400 ∥ `owner` 用户名精确匹配
@@ -205,12 +228,30 @@ export function visibleRepos(db, member) {
 }
 
 /**
- * 建（§4 写路径——直写 ∥ 零门槛）：`{ repo, title, detail?, owner? }` ⇒ 行落库（`status` 恒 `待讨论`）。
+ * 建（§4 写路径——直写 ∥ 零门槛）：`{ repo, title, detail?, owner?, uid? }` ⇒ 行落库（`status` 恒 `待讨论`）。
  * 仓三态（父裁 2026-10-13——沿 KD-SV-143 ∥ B2 §2.9 口径）：仓**不存** ⇒ 400 人话（加仓 = admin 专属，
  * AC-44①）∥ 仓存而**无 `can.view`** ⇒ **404 不辨**（不探存在性——措辞同 B2 项目面）∥ 可见而**无 `can.write`**
  * ⇒ 403。`owner` 缺省 = 创建者（`created_by` / `created_at` 服务端填）。出 = 行（raw——出参视图归调用面）。
+ *
+ * **`uid`（2026-12-08 用户裁定——两账同步；`ledger/LEDGER.md` §3）**：端侧上送本机账行时可携本机 `uid`
+ * （UUIDv7 文本形）——两账 `uid` 同形，携值即让团队账行与本机账行**同身份**（行身份设计之初即为此关联字段）。
+ * 缺席 ⇒ 服务端自铸（控制台面上送路径零变）。携值时：
+ *   - 形非法（非 UUIDv7 文本形）⇒ 400 人话；
+ *   - uid 已存在同仓行 ⇒ **改该行**（同一行，`created:false`）——走与 `updateItem` 同一道状态机：终态门 +
+ *     迁移表判（非法迁移 / 归档行再动 ⇒ 400）。**不直写状态**：团队账行的状态仍受本账状态机约束；同步撞上
+ *     既有行时，这道判定就是防线；
+ *   - uid 已存在**别仓**行 ⇒ 400（行身份跨仓唯一——静默改写会把别仓的行搬到本仓）。
+ * `status` 缺席 ⇒ `待讨论`（控制台建面零变）；**在场非法 ⇒ 400**（在场字段的非法值是失败，不是缺省）。
+ * 返回 `created` 标志（true = 新建 ∥ false = 改既有），供端侧同步回执区分两径。
+ *
+ * **`projection`（2026-12-08 用户裁定——同步是投影，`ledger/LEDGER.md` §3）**：`sync` 上送带此旗时，
+ * 同仓同 uid 的既有行**直写** `status` / `title` / `detail` / `closed_at` / `content_hash`，**跳过迁移表与
+ * 终态门**。理由：本机账是源，该行已经走完本机账自己的状态门；团队账只负责把这份数据**存下来**，不是人
+ * 在改账。`projection` 只由端侧 `POST /api/client/ledger` 透传（控制台面不传 ⇒ 人工入口的门原样保留）。
+ * 直写径仍保留 `uid` 严判与别仓拒——那是行身份约束，不是流程门。
+ * 投影携 `closedAt`（本机 `closed_at` 原值）时按原值落库，使两侧 `content_hash` 一轮即相等；缺席则按状态推。
  */
-export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
+export function createItem(db, { member, input = {}, now = Date.now(), projection = false } = {}) {
   const body = input !== null && typeof input === "object" && !Array.isArray(input) ? input : {}
   if (!Object.hasOwn(body, "repo")) throw new HttpError("invalid_request_error", "建条目须携 repo（仓标记——端侧自动派生 ∥ 控制台选自可见项目）")
   const repo = normalizeRepo(body.repo)
@@ -221,22 +262,74 @@ export function createItem(db, { member, input = {}, now = Date.now() } = {}) {
   if (!caps.can.write) throw new HttpError("forbidden", WRITE_FORBIDDEN_MESSAGE)
   const title = normalizeTitle(body.title)
   const detail = normalizeDetail(body.detail)
-  const owner = normalizeOwnerOrDefault(body.owner, member)
   const at = new Date(now).toISOString()
-  const uid = newUid()
-  db.prepare(`INSERT INTO team_ledger_items (uid, repo, status, title, detail, owner, created_by, created_at, updated_at, closed_at)
-      VALUES (?, ?, '待讨论', ?, ?, ?, ?, ?, ?, NULL)`)
-    .run(uid, repo, title, detail, owner, member.username, at, at)
-  return db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(uid)
+  // 客户端 `uid`（缺省 ⇒ 自铸）：形严判；已存在 ⇒ 走既有行的状态机（同仓 update ∥ 别仓拒）。
+  let uid = newUid()
+  let created = true
+  let existing = null
+  if (Object.hasOwn(body, "uid")) {
+    const given = body.uid
+    if (typeof given !== "string" || !UUID_V7_RE.test(given.trim())) {
+      throw new HttpError("invalid_request_error", `uid 形非法（须为 UUIDv7 文本形）：${JSON.stringify(given ?? null)}`)
+    }
+    uid = given.trim()
+    existing = db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(uid) ?? null
+    if (existing) {
+      if (existing.repo !== repo) throw new HttpError("invalid_request_error", `uid ${uid} 已属于另一仓（${existing.repo}）——行身份跨仓唯一，不静默改仓`)
+      created = false
+    }
+  }
+  // 负责人：**新建**行缺省 = 调用者（`normalizeOwnerOrDefault`）；**既有**行缺省 = 保留行现值
+  // （`normalizeOwnerKeeping`）——更新一行时省略 `owner` 不该把别人已设的负责人改写成调用者。
+  const owner = existing ? normalizeOwnerKeeping(body.owner, existing.owner) : normalizeOwnerOrDefault(body.owner, member)
+  // 状态：缺席 ⇒ `待讨论`（控制台建面零变）；**在场非法 ⇒ 400**（不静默兜默认——在场字段的非法值是失败，不是缺省）。
+  let status = "待讨论"
+  if (Object.hasOwn(body, "status")) {
+    if (!STATUSES.includes(body.status)) {
+      throw new HttpError("invalid_request_error", `状态非法：${JSON.stringify(body.status ?? null)}（取值 ∈ ${STATUSES.join(" ∥ ")}）`)
+    }
+    status = body.status
+  }
+  let closedAt = ARCHIVED_STATUSES.includes(status) ? at : null
+  if (projection === true) {
+    // 投影直写（新行 ∥ 既有行同判）：本机账是源，`closed_at` 按原值落库，两侧指纹一轮即相等。
+    // **不判**迁移表与终态门——那不是流程门，是「人在改账」的约束（见函数头注）。
+    // 回退 `existing?.closed_at ?? at` 的用途：投影目标为归档态却没携 `closedAt` 时（已发布的客户端恒携，
+    // 故当前无真实路径——F2-7），服务端只能取「首次得知该行已归档的时刻」。**不落 `null`**：归档行没有
+    // 收口时刻会让指纹在中途抖动一轮。若将来客户端改为不携 `closedAt`，这条回退就是唯一语义来源。
+    const given = body.closedAt
+    closedAt = typeof given === "string" && given.trim() !== "" ? given : ARCHIVED_STATUSES.includes(status) ? existing?.closed_at ?? at : null
+  } else if (existing) {
+    // 非投影的既有行 ⇒ 走**本账状态机**：终态门 + 迁移表判——同 `updateItem` 口径，不直写。
+    // 人工面（控制台 ∥ 端侧 add/update/close）撞上既有行时，这里的判定就是「团队账行不得被非法/不可逆改动」的防线。
+    if (ARCHIVED_STATUSES.includes(existing.status)) {
+      throw new HttpError("invalid_request_error", `条目已归档（${existing.status}）——不可再改（行保留；撤回须先于归档）`)
+    }
+    if (existing.status !== status && !(ALLOWED_MIGRATIONS[existing.status] ?? []).includes(status)) {
+      throw new HttpError("invalid_request_error", `非法状态迁移：${existing.status} → ${status}（不在允许迁移表）`)
+    }
+    closedAt = ARCHIVED_STATUSES.includes(status) ? existing.closed_at ?? at : existing.closed_at // 首次收口时刻不被重复上送重盖
+  }
+  if (existing) {
+    db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
+      .run(status, title, detail, owner, at, closedAt, contentHashOf({ status, title, detail, closedAt }), uid)
+  } else {
+    db.prepare(`INSERT INTO team_ledger_items (uid, repo, status, title, detail, owner, created_by, created_at, updated_at, closed_at, content_hash)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(uid, repo, status, title, detail, owner, member.username, at, at, closedAt, contentHashOf({ status, title, detail, closedAt }))
+  }
+  const row = db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(uid)
+  return { row, created }
 }
 
 /**
  * 改（§4）：`{ title?, detail?, owner?, status? }` 至少一件；`status` 值域 = 迁移表合法后继（非法 ⇒ 400 人话）；
  * 仓不可改（记账键——§4）；归档行再动 ⇒ 400（终态）；`updated_at` 随写（迁归档态同拍 `closed_at`）。
+ * `在途` / `待核销` 无咬合要求（团队账无 `task_book` 列——本机账那条 DDL 咬合是账本地的机制，不搬到团队账）。
  * 出 = 行（raw）。
  */
-export function updateItem(db, { member, id, input = {}, now = Date.now() } = {}) {
-  const { row, caps } = itemOr404(db, member, id)
+export function updateItem(db, { member, uid, input = {}, now = Date.now() } = {}) {
+  const { row, caps } = itemOr404(db, member, uid)
   requireWrite(caps)
   if (ARCHIVED_STATUSES.includes(row.status)) throw new HttpError("invalid_request_error", `条目已归档（${row.status}）——不可再改（行保留；撤回须先于归档）`)
   const body = input !== null && typeof input === "object" && !Array.isArray(input) ? input : {}
@@ -260,13 +353,14 @@ export function updateItem(db, { member, id, input = {}, now = Date.now() } = {}
   const owner = Object.hasOwn(body, "owner") ? normalizeOwner(body.owner) : row.owner // 改面无「缺省 = 自己」（建面专属）——空 ⇒ 400 人话
   const at = new Date(now).toISOString()
   const closedAt = ARCHIVED_STATUSES.includes(nextStatus) ? row.closed_at ?? at : row.closed_at
-  db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ? WHERE uid = ?").run(
+  db.prepare("UPDATE team_ledger_items SET status = ?, title = ?, detail = ?, owner = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?").run(
     nextStatus,
     title,
     detail,
     owner,
     at,
     closedAt,
+    contentHashOf({ status: nextStatus, title, detail, closedAt }),
     row.uid,
   )
   return db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(row.uid)
@@ -274,24 +368,26 @@ export function updateItem(db, { member, id, input = {}, now = Date.now() } = {}
 
 /**
  * 收口 / 撤回（§4）：`{ status ∈ 已核销 ∥ 已废弃 }`——`已核销` **只自 `待核销`**（勾销）；其余现态
- * （`待讨论` / `待设计` / `在途`）⇒ 400 人话（点名现态 + 出路句）。本面无 `待讨论 → 在途` 边，故出路统一写作
- * 「先 PATCH 推进到 待核销」——三态都成立，不另造一句。`已废弃` = 任意未归档态（软删除——行保留）。
+ * （`待讨论` / `待设计` / `在途`）⇒ 400 人话（点名现态 + 出路句）。出路句按现态分支：`待讨论` 可直接
+ * update 到 `在途`（2026-12-08 对齐本机账后该边已存在），故其出路一步；`待设计` / `在途` 仍须先到
+ * `待核销`。`已废弃` = 任意未归档态（软删除——行保留）。
  * 归档行 ⇒ 400（终态）。出 = 行（raw）。
  */
-export function closeItem(db, { member, id, input = {}, now = Date.now() } = {}) {
+export function closeItem(db, { member, uid, input = {}, now = Date.now() } = {}) {
   const body = input !== null && typeof input === "object" && !Array.isArray(input) ? input : {}
   const target = body.status
   if (target !== "已核销" && target !== "已废弃") {
     throw new HttpError("invalid_request_error", `目标态须为 已核销 ∥ 已废弃（收到 ${JSON.stringify(target ?? null)}）`)
   }
-  const { row, caps } = itemOr404(db, member, id)
+  const { row, caps } = itemOr404(db, member, uid)
   requireWrite(caps)
   if (ARCHIVED_STATUSES.includes(row.status)) throw new HttpError("invalid_request_error", `条目已归档（${row.status}）——不可再动（行保留）`)
   if (target === "已核销" && row.status !== "待核销") {
-    throw new HttpError("invalid_request_error", `核销仅限 待核销（现态 ${row.status}）：先 PATCH 推进到 待核销，再收口`)
+    throw new HttpError("invalid_request_error", `核销仅限 待核销（现态 ${row.status}）：${closeExitSentence(row.status)}`)
   }
   const at = new Date(now).toISOString()
-  db.prepare("UPDATE team_ledger_items SET status = ?, updated_at = ?, closed_at = ? WHERE uid = ?").run(target, at, at, row.uid)
+  db.prepare("UPDATE team_ledger_items SET status = ?, updated_at = ?, closed_at = ?, content_hash = ? WHERE uid = ?")
+    .run(target, at, at, contentHashOf({ status: target, title: row.title, detail: row.detail, closedAt: at }), row.uid)
   return db.prepare("SELECT * FROM team_ledger_items WHERE uid = ?").get(row.uid)
 }
 

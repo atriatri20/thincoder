@@ -34,7 +34,8 @@ const vsix = resolve(arg ?? join(ROOT, `${PKG.name}-${PKG.version}.vsix`))
 if (!existsSync(vsix)) { console.error(`✘ vsix 不存在：${vsix}（先 \`npm run package\`）`); process.exit(1) }
 const IN_VSIX = "extension/node_modules/@thincoder/core/"
 const IN_VSIX_RC = "extension/node_modules/@thincoder/render-core/"
-const EXPECT = { prompts: 18, "tool-docs": 69 } // 档数口径（T-C7 / `CORE-UNIFICATION.md` §2.8——计数规则：枚举工具 N ∥ 描述档目录 N+1，prompts 18 单独计；2026-11-27 新增 `planning-next-moves.md` +1 ⇒ 18；2026-11-28 `repo_graph` 统一图谱与大纲批：`doc_graph`/`doc_graph-read` 更名为 `repo_graph`/`repo_graph-read`，退场 `peek.md` 与 `repo_outline.md`（-2 ⇒ 69）；此前 71 = 新增 `peek.md`、`step.md`）
+const EXPECT = { prompts: 20, "tool-docs": 71 } // 档数口径（T-C7 / `CORE-UNIFICATION.md` §2 —— 包与加载契约）——计数规则：tool-docs = 枚举工具描述档 + 目录档；prompts 根档 = 人格/槽位档实数，随批收正不设推导式；2026-12-15 收正为 20 = tangping/naked 工作模式批（台账 #263 ∥ #264）：新增 `persona-tangping.md` ∥ `persona-naked.md` +2 ⇒ 18 + 2 = 20（实施当刻实读）；2026-11-27 新增 `planning-next-moves.md` +1 ⇒ 18；2026-11-28 `repo_graph` 统一图谱与大纲批：`doc_graph`/`doc_graph-read` 更名为 `repo_graph`/`repo_graph-read`，退场 `peek.md` 与 `repo_outline.md`（-2 ⇒ 69）；此前 71 = 新增 `peek.md`、`step.md`）
+// 2026-12-15 收正为 71 = desktop_control ∥ screen_capture 工具批（台账 #278 ∥ #277）：新增工具描述档 `desktop_control.md` ∥ `screen_capture.md` +2 ⇒ 69 + 2 = 71（实施当刻实读 71）。
 // 2026-10-22 收正为 54 = manifest-read 批（台账 #1738）：新增工具描述档 `manifest-read.md` +1 ⇒ 实施当刻实读 54（eng-coder 落笔 · 可 revert）。
 // 2026-11-09 收正为 55 = doc-anchor-graph 批（台账 #2236）：新增工具描述档 `doc_graph.md` +1 ⇒ 实施当刻实读 55（eng-coder 落笔 · 可 revert）。
 // 2026-11-10 收正为 68 = p1-1 工具按角色收窄批（台账 #2286）：本批新增 11 份描述档（四族只读变体 + 三角色 `batch` 变体 + 历史变体）⇒ 实施当刻 `node` 计目录实读 68（eng-coder 落笔 · 可 revert）。
@@ -106,7 +107,7 @@ for (const dir of ["prompts", "tool-docs", "knowledge"]) {
   const missing = [...repo.keys()].filter((k) => !packed.has(k))
   const extra = [...packed.keys()].filter((k) => !repo.has(k))
   const differs = [...repo.keys()].filter((k) => packed.has(k) && packed.get(k) !== repo.get(k))
-  // prompts 的 17 是根档口径；knowledge 目录只按递归全集与逐档 hash 约束，不设易漂移的档数常量。
+  // prompts 根档数硬等 EXPECT 口径（随批收正）；knowledge 目录只按递归全集与逐档 hash 约束，不设易漂移的档数常量。
   const count = dir === "prompts" ? [...repo.keys()].filter((k) => !k.includes("/")).length : repo.size
   const expected = EXPECT[dir] ?? null
   const label = `断言 D/${dir}（仓内 ${repo.size} 档 · ${expected === null ? "递归全集" : `${dir === "prompts" ? "根档 " : ""}口径 ${expected}`}）`

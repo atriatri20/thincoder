@@ -1,7 +1,7 @@
 /**
  * agent-tools/doc-graph.mjs — `repo_graph` 工具面（Context Graph v2，统一项目知识与架构图谱）。
  *
- * 六动作全只读、按 mtime 自动懒增量同步，无需手工 `scan`、不强绑 `PROJECT-MANIFEST.json`：
+ * 六动作全只读、按 mtime 自动懒增量同步，无需手工 `scan`；项目根判据 = `PROJECT-MANIFEST.json`（批 #245 闸）——不在任何项目里的目录不建图、显式六动作回可见拒因：
  *  - `context`：按文件路径/符号名/文档/关键词一键生成「动笔前必读上下文包」（需求/设计档 + 上游调用方 + 同级兄弟 + 下游依赖 + 关联测试 + 每档行数），并将核心必读清单记入 `agent._graphReadingPack` 供 Planning next moves 对账；
  *  - `impact`：改签名/删文件/重构前的 1–4 跳全仓反向影响面（源码 + 文档 + 测试）；
  *  - `overview`：全仓架构骨架（语言统计 + Top Hub + 目录依赖 + 入口文件）；
@@ -10,13 +10,38 @@
  *  - `symbol`：单个导出符号的定义档与全部引用方（按边 kind 分组），便于查「这个符号还有谁在用」。
  *
  * 导出 `repoGraphTool` / `repoGraphReadTool` 及向后兼容别名 `docGraphTool` / `docGraphReadTool`（同体全只读）。
- * W8 契约②：本档仅动态 import `../doc-graph.mjs` 与 `../doc-graph/outline.mjs`，端壳静态闭包零命中 `node:sqlite`。
+ * W8 契约②：本档仅动态 import `../doc-graph.mjs`、`../doc-graph/outline.mjs` 与 `../memory.mjs`（context 落空
+ * 语义候选兜底段，§4），端壳静态闭包零命中 `node:sqlite`。
  */
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve } from "node:path"
 import { DESC, firstAbsoluteGlobPattern, absoluteGlobRejection, looksLikeGlob } from "../tools/shared.mjs"
+// 项目闸拒因文本单源（`format.mjs` 零依赖纯函数档，静态引不破 W8 契约②）。
+import { notProjectText } from "../doc-graph/format.mjs"
 
 const ACTIONS = ["context", "impact", "overview", "outline", "refs", "symbol"]
+
+/**
+ * `context` 落空时的语义候选兜底段（需求 §3「落空语义兜底」∥ 设计 §4 · 2026-12-12）。
+ * 图谱本体仍零向量；这段答的是「图谱确无此目标，这里语义相近的有这些」—— 段尾显式声明
+ * 非图谱关系。无句柄 / 语义零命中 ⇒ 空串；取回抛错 ⇒ 一行降级说明（失败 ≠ 零命中）。
+ */
+async function semanticCandidates(memory, q) {
+  if (!memory?.db) return ""
+  try {
+    const { docSearch } = await import("../memory.mjs")
+    const hits = await docSearch(memory, q, { limit: 5 })
+    if (!Array.isArray(hits) || hits.length === 0) return ""
+    // 每行带 origin（2026-12-15 · 台账 #260）：`docSearch` 每行已盖 origin（作用域 = 会话锚项目 ∥ 声明的
+    // publicRepos），但旧打印只取 path —— 本仓档与别仓档在输出里同形，读者无从分辨。跨 origin 候选
+    // **不滤除**（滤除要新通管道且丢真线索），点名它属于哪个 origin 即可。
+    const rows = hits.map((r) => `  - ${r.origin ? `[${r.origin}] ` : ""}${String(r.path ?? "").replace(/\\/g, "/")} (L${r.line_start ?? 0}-L${r.line_end ?? 0})`)
+    return ["[语义候选 · 非图谱 · doc_search 同源]", ...rows, "图谱面确无此目标；以上为语义检索候选，未参与任何边计算。"].join("\n")
+  } catch (error) {
+    // 降级可见（设计 §4）：兜底段自身取回失败 ≠ 语义零命中，两者在输出上不得同形。
+    return `[语义候选 · 非图谱] 取回失败：${error?.message || String(error)}（图谱面落空结论不变）`
+  }
+}
 
 function resolveTargetInput(args, ctx) {
   const anchor = ctx?.agent?.cwd ?? ctx?.cwd
@@ -43,6 +68,9 @@ function resolveQueryRootFanout(targetAbs, action, mod) {
   const r = mod.resolveQueryRoot(targetAbs)
   if (r.ok) return { root: r.root }
   if (r.reason === "missing") throw new Error(`repo_graph：target 不存在：${r.abs}`)
+  // 项目闸（批 #245）：非项目目录不扇出也不建图 —— 交各动作入口自己回拒因文本（与门面同一份措辞）。
+  // `notProject` 旗给不过图谱库的 `outline` 用（评审轮次 1 🟡#4：F3 要求六动作都回可见拒因）。
+  if (r.reason === "no-manifest") return { root: r.abs, notProject: true }
   if (action === "overview") return { root: r.abs }
   return { fanout: true, candidates: r.candidates }
 }
@@ -74,7 +102,7 @@ function rebaseWorkspacePath(value, name) {
  * 单仓查询抛错捕获为该组一行错误、不中断其余仓；全部空仓回一行汇总。
  * `context` 的 `ambiguous`（多候选需精化）不算空仓——它给候选清单，仍收录。
  */
-async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutlineImpl) {
+async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutlineImpl, ctx = null) {
   // outline 的 paths/glob/query 三者全空是「调用方用法错」，与具体哪个仓无关——进扇出循环前一次性抛出原生报错，
   // 不降级成 N 段「该子仓查询失败」。queryOutline 不走图谱库、零输入在扫盘前即抛，成本低。
   if (action === "outline") {
@@ -82,8 +110,8 @@ async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutline
     const hasGlob = typeof args?.glob === "string" && args.glob.trim() !== ""
     const hasQuery = typeof args?.query === "string" && args.query.trim() !== ""
     if (!hasPaths && !hasGlob && !hasQuery) await queryOutlineImpl(candidates[0].root, {})
-    // 绝对 glob 同理是与具体哪个仓无关的「调用方用法错」：它一律命中不了任何 rel，先抛一次，
-    // 不降级成 N 段「该子仓查询失败」再让模型从重复行里自己拼出原因。
+    // 绝对 glob 同理是与具体哪个仓无关的「调用方用法错」：根扫描调用方拒一切绝对形（`/` 与盘符跨平台判），
+    // 先抛一次，不降级成 N 段「该子仓查询失败」再让模型从重复行里自己拼出原因。
     // glob 形的 `query` 会被 `outline.mjs` 的便捷路由当成 `effectiveGlob`（无 paths、无 glob 时），
     // 所以这条预检必须一并盖住它 —— 否则它绕过这里，同样退化成 N 段重复行。
     if (hasGlob || (!hasPaths && hasQuery && looksLikeGlob(args.query))) {
@@ -142,7 +170,10 @@ async function runWorkspaceFanout(action, candidates, q, args, mod, queryOutline
     const baseNote = action === "outline"
       ? "`paths`/`glob`/`query` 按各子仓根解析；从会话锚写的 `<子仓名>/...` 会落到它点名的那个子仓。"
       : "`query` 按各子仓根解析。"
-    return `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查，或用 target 指名子仓配合 overview 定位。`
+    const summary = `repo_graph(${action})：在父工作区各子仓均未命中 ${JSON.stringify(target)}（已查 ${candidates.length} 个子仓：${shown}）。${baseNote}可换关键词重查；不确定答案在哪个子仓时继续不传 \`target\`，只有确知在某子仓才用 \`target\` 指过去。回执只有子仓个数、没有每仓命中数，无法据它区分「该子仓没有」与「关键词没命中」。`
+    if (action !== "context") return summary
+    const semantic = await semanticCandidates(ctx?.agent?.memory, q)
+    return semantic ? `${summary}\n\n${semantic}` : summary
   }
   return sections.join("\n\n")
 }
@@ -171,11 +202,11 @@ function makeRepoGraphTool(docName) {
         },
         glob: {
           type: "string",
-          description: "For `outline`: glob pattern for batch inspection (e.g. `docs/core/design/*.md`, supports `**`, `{a,b}`, `!exclude`). Resolved against `target` (defaults to the session cwd).",
+          description: "For `outline`: glob pattern for batch inspection (e.g. `docs/core/design/*.md`, supports `**`, `{a,b}`, `!exclude`; a pattern without a slash matches the file name at any depth, a pattern containing / stays anchored to the root). Resolved against `target` (defaults to the session cwd).",
         },
         target: {
           type: "string",
-          description: "High-leverage — one call replaces many rounds of grep/read. Optional project root directory (defaults to the current session cwd). Works at any level — a multi-project workspace needs no special handling.",
+          description: "High-leverage — one call replaces many rounds of grep/read. Optional project root directory (defaults to the current session cwd). **On a first look, omit it**: no `target` means the whole workspace in one call, while a guess at one sub-project silently drops everything outside it — omit first, narrow only when the answer is known to live there. Works at any level — a multi-project workspace needs no special handling.",
         },
         depth: {
           type: "number",
@@ -221,10 +252,12 @@ function makeRepoGraphTool(docName) {
         }
         if (explicitTarget) {
           if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, "", args, mod, queryOutline)
+          if (dr.notProject) return notProjectText(dr.root, "outline")
           return queryOutline(dr.root, outlineArgs)
         }
         const d = resolveQueryRootFanout(targetAbs, action, mod)
         if (d.fanout) return runWorkspaceFanout(action, d.candidates, "", args, mod, queryOutline)
+        if (d.notProject) return notProjectText(d.root, "outline")
         return queryOutline(d.root, outlineArgs)
       }
 
@@ -253,13 +286,22 @@ function makeRepoGraphTool(docName) {
 
       if (action === "context") {
         if (explicitTarget) {
-          if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, q, args, mod, null)
+          if (dr.fanout) return runWorkspaceFanout(action, dr.candidates, q, args, mod, null, ctx)
         } else if (effectiveRoot === targetAbs) {
           const d = resolveQueryRootFanout(targetAbs, action, mod)
-          if (d.fanout) return runWorkspaceFanout(action, d.candidates, q, args, mod, null)
+          if (d.fanout) return runWorkspaceFanout(action, d.candidates, q, args, mod, null, ctx)
           effectiveRoot = d.root
         }
         const res = await mod.queryContextPack(effectiveRoot, q)
+        // 项目闸（批 #245）：门面回的是结构化拒，工具入口映射成与其余动作同一份措辞（不让空串出去）。
+        if (res?.notProject) return notProjectText(effectiveRoot, "context")
+        // 落空兜底（需求 §3 ∥ 设计 §4）：单仓 missing ⇒ 原文案后附语义候选段；
+        // ambiguous / 冷仓跳过不兜（前者该被精化重查，后者的降级说明已给 overview 出口）。
+        // path-miss 不附语义候选（2026-12-15 · 台账 #260）：路径写错时语义候选是噪音，同名候选已在回执里。
+        if (!res?.ok && !res?.ambiguous && !res?.skippedCold && !res?.pathMiss) {
+          const semantic = await semanticCandidates(ctx?.agent?.memory, q)
+          if (semantic) return `${res.text ?? ""}\n\n${semantic}`
+        }
         if (res?.ok && Array.isArray(res.readingPack) && ctx?.agent) {
           if (!Array.isArray(ctx.agent._graphReadingPack)) ctx.agent._graphReadingPack = []
           for (const item of res.readingPack) {

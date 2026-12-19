@@ -33,8 +33,8 @@ export async function assembleFamilyTools({
   // 台账统一入口（2026-10-05 统一入口批——台账 #923）：全量变体 = depth-0 段 ∥ 只读变体 = 全部
   // depth>0 段。动态 import——ledger 链静态达 node:sqlite（W8 契约②）；两变体同名单对象、schema 窄化。
   const { ledgerTool, ledgerReadTool } = await import("../ledger.mjs")
-  // 团队台账核工具（2026-10-13 team-ledger 批——TEAM-LEDGER.md §2.5）：全量五 action = depth-0 段 ∥ 只读
-  // 变体（query/count）= 全部 depth>0 段（写三 schema 级不可达——D-TL5）。动态 import 同律（沿上条）。
+  // 团队台账核工具（2026-10-13 team-ledger 批——TEAM-LEDGER.md §2.5）：全量 action（六枚）= depth-0 段 ∥ 只读
+  // 变体（query/count）= 全部 depth>0 段（写 action 与 sync 于只读变体 schema 级不可达——D-TL5）。动态 import 同律（沿上条）。
   const { teamLedgerTool, teamLedgerReadTool } = await import("../team-ledger.mjs")
 
   // withPool: decorate the consult_start description with the CURRENT candidate pool
@@ -85,6 +85,12 @@ export async function assembleFamilyTools({
           : subagentTool.parameters.properties.action,
       },
     },
+    // AGENT-LOOP-SUBAGENT.md §2.1（2026-12-04 批 eng-dispatch-async，台账 #149）：工程模式 depth-0 派单
+    // **恒异步**——eng-designer / eng-coder 撞帽须走父侧检查点（父收到上行 ask 才能裁决续轮；同步族撞帽
+    // 按用户卡、父收不到）。`async` 必填化（`ad5b1d93`）后由变体自己声明固定值，而不是给模型留一个缺省
+    // ——缺省就是替调用方拿主意（同 `engChildSubagent` 对 depth>0 通道固定 `async:false` 的先例，方向相反：
+    // 父侧恒异步、子侧恒同步）。调用方仍可显式传 `async`，本固定值只兜未传。
+    ...(engineering ? { execute: (args, ctx) => subagentTool.execute({ ...args, async: true }, ctx) } : {}),
   } : subagentTool
 
   // AGENT-LOOP-SUBAGENT.md §6.7.6 D-E3 + ENGINEERING-MODE.md §2.15 D（第 2 批——参数化复用，不并列第二个 IIFE）：
@@ -164,7 +170,7 @@ export async function assembleFamilyTools({
       ...consultTools,
       // 台账全量变体（五 action——仅主 agent 装配；fail-closed：子代理段只挂读变体 = 写面机械不可达）
       ledgerTool,
-      // 团队台账全量变体（五 action——同律：子代理段只挂读变体；登录态门在工具内）
+      // 团队台账全量变体（六 action——同律：子代理段只挂读变体；登录态门在工具内）
       teamLedgerTool,
       // manifest 工具（`MANIFEST.md` §2.10 · 2026-10-08 · 台账 #1098）：主 agent 读写出口——
       // **两模式同挂**（需求未设模式门）；全量变体仅 depth-0——子代理各角色段挂只读变体（见下 depth>0 各段）。

@@ -112,6 +112,20 @@ function queryPageOf(rows, cursor, echo) {
   return { page, tail: `共 ${total} 行 · ${span}· 下一页：ledger({action:"query"${echo}, cursor:"${pageSortKeyOf(last)}|${last.id}"})` }
 }
 
+/** 族范围分页（2026-12-04 ledger-family-scope 批 · 台账 #144）：每项取首页，尾行**只报读数**——
+ *  绝不产出 `cursor` 命令。理由：族模式拒 `cursor`（跨项目无单一 keyset 序），若尾行给出
+ *  `cursor` 命令，照抄那行要么丢掉 `scope:"family"`（`QUERY_ECHO_KEYS` 不含 `scope` ⇒ 静默降成单项目读，
+ *  工作区锚下直接抛无根）、要么补回 `scope` 后当场被拒 —— 两条路都坏。故族模式超出首页的行只以读数呈现。 */
+function familyPageOf(rows) {
+  const ordered = [...rows].sort(pageSortDesc)
+  const total = ordered.length
+  const page = ordered.slice(0, QUERY_PAGE_SIZE)
+  if (page.length === 0) return { page, tail: `共 0 行` }
+  const span = `第 1 页（第 1–${page.length} 行，按 updated_at 倒序）`
+  if (page.length >= total) return { page, tail: `共 ${total} 行 · ${span}· 已到末页` }
+  return { page, tail: `共 ${total} 行 · ${span}· 本页为首 ${page.length} 行（族范围不支持翻页；要读完请改用 scope:"project" 并对该项目分页）` }
+}
+
 // ── 工具层参数守卫（设计档 §3.2 · 2026-09-27 快车道修复 · Gitee #IKIQGK / 台账 #472） ──
 
 /** 值预览（P1–P5 文案的 `<预览>`——设计档 §3.2）：`JSON.stringify`，超 80 字符截断加 `…`
@@ -194,6 +208,9 @@ const READ_ACTIONS = ["query", "count"]
 /** cwd 参数描述（五前身声明同文——文本单点）。 */
 const CWD_DESC = "The action's target path. The project root is the nearest ancestor directory holding a `PROJECT-MANIFEST.json`. A ledger file on disk does not make a project. A workspace with several roots and no project directory is reported with the candidates. The search never descends into a sub-project. The ledger is stored per project root in the user data directory, outside the work tree. A relative path resolves against the session anchor; no project is attached outside that boundary. Default: the session anchor"
 
+/** scope 参数描述（`query` / `count` 两 action 同文——2026-12-04 ledger-family-scope 批 · 台账 #144）。 */
+const SCOPE_DESC = "Range to read. `project` (default) = the single project owning the session anchor (or the explicit `cwd`); a workspace root with no project is reported with the candidates, not guessed. `family` = every project discovered around the anchor (`discoverFamily` order) in one call — the workspace-wide view. In `family` scope the tool returns `{ projects, skipped }`: `projects` lists each readable project's rows/count, `skipped` names projects it could not read or that fall outside the anchor boundary. `cursor` is not supported with `family` (no single cross-project order) — passing it is refused."
+
 /** 各 action 声明条目（= 前身旧工具 `parameters` 逐字；伪工具对象守卫 + 弃用壳共用单源）。
  *  `parameters` 内的键 = 交模型 / provider 的那一份声明；**组判据两键（`oneOfRequired` / `whenPresent`）
  *  居本条条目顶层、不入 `parameters`**——自定义键不随声明外泄（provider 面零风险），守卫仍只读声明。 */
@@ -260,6 +277,7 @@ const ACTION_SPECS = {
       type: "object",
       properties: {
         cwd: { type: "string", description: CWD_DESC },
+        scope: { type: "string", enum: ["project", "family"], description: SCOPE_DESC },
         status: { type: "string", enum: ["待讨论", "待设计", "在途", "待核销", "已核销", "已废弃"], description: "Filter by one state. Omitted ⇒ the four live states only (待讨论 · 待设计 · 在途 · 待核销); archived rows (已核销 · 已废弃) are excluded unless you pass includeArchived:true or name one here. An explicit status always wins — includeArchived has no effect when this is set." },
         includeArchived: { type: "boolean", description: "Return archived rows too (已核销 · 已废弃). Default false ⇒ the four live states only. Only meaningful when `status` is omitted; an explicit status wins." },
         kind: { type: "string", enum: ["requirement", "tech_todo"], description: "Filter by kind." },
@@ -276,6 +294,7 @@ const ACTION_SPECS = {
       type: "object",
       properties: {
         cwd: { type: "string", description: CWD_DESC },
+        scope: { type: "string", enum: ["project", "family"], description: SCOPE_DESC },
         task_book: { type: "string", description: "Filter by task-book pointer (exact value)." },
       },
       additionalProperties: false,
@@ -290,6 +309,7 @@ const UNION_PARAMETERS = {
   properties: {
     action: { type: "string", enum: FULL_ACTIONS, description: "" }, // 变体构造时填描述
     cwd: { type: "string", description: CWD_DESC },
+    scope: { type: "string", enum: ["project", "family"], description: SCOPE_DESC },
     kind: { type: "string", enum: ["requirement", "tech_todo"], description: "Kind — required on add, a filter on query; omitted ⇒ no filter." },
     title: { type: "string", description: "Row title — required on add, changeable on update. Empty or whitespace-only is refused." },
     board: { type: "string", description: "Owning board — a requirements document name: optional on add, unchanged when omitted on update, a filter on query." },
@@ -383,6 +403,19 @@ function makeLedgerTool(actions, { readonly = false, writeFace = false } = {}) {
         case "query": {
           // 分页（§7.2）：游标形判先落（非法游标零库动作）→ 核取全量行 → 工具面排序切片 + 尾行。
           const target = startOf(ctx, anchor, rest.cwd, rest.task_book)
+          // 族范围（2026-12-04 ledger-family-scope 批 · 台账 #144）：跨项目一次读全——动态 import 后端（避环，
+          // 见 `ledger-read.mjs` 档头）；族内逐项已按锚界自判，故**不走** `assertLedgerStart`（无根不是拒因）；
+          // 跨项目无单一 keyset 序 ⇒ 拒 `cursor`；每项取首页，尾行只报读数（`familyPageOf`，绝不产出 cursor 命令）。
+          if (rest.scope === "family") {
+            if (rest.cursor != null) throw new Error('ledger(query)：scope:"family" 不支持 cursor（跨项目无单一分页序）——请省略 cursor，或改用 scope:"project" 分页')
+            const { ledgerQueryFamily } = await import("./ledger-read.mjs")
+            const { projects, skipped } = ledgerQueryFamily({ cwd: target, boundary: anchor, status: statusFilterOf(rest), kind: rest.kind, board: rest.board, trigger: rest.trigger, task_book: rest.task_book })
+            const out = projects.map((p) => {
+              const { page, tail } = familyPageOf(p.rows)
+              return { root: p.root, name: p.name, rows: page, tail }
+            })
+            return JSON.stringify({ projects: out, skipped }, null, 2)
+          }
           const cursor = rest.cursor == null ? null : parseQueryCursor(rest.cursor)
           assertLedgerStart(target, anchor)
           const rows = ledgerQuery({ cwd: target, boundary: anchor, status: statusFilterOf(rest), kind: rest.kind, board: rest.board, trigger: rest.trigger, task_book: rest.task_book })
@@ -391,6 +424,14 @@ function makeLedgerTool(actions, { readonly = false, writeFace = false } = {}) {
         }
         case "count": {
           const target = startOf(ctx, anchor, rest.cwd, rest.task_book)
+          if (rest.scope === "family") {
+            const { ledgerCountFamily } = await import("./ledger-read.mjs")
+            const { projects, skipped } = ledgerCountFamily({ cwd: target, boundary: anchor, task_book: rest.task_book })
+            const total = projects.reduce((acc, p) => ({
+              count: acc.count + p.count, overdue: acc.overdue + p.overdue, evidenceTooLong: acc.evidenceTooLong + p.evidenceTooLong,
+            }), { count: 0, overdue: 0, evidenceTooLong: 0 })
+            return JSON.stringify({ projects, skipped, total })
+          }
           assertLedgerStart(target, anchor)
           return JSON.stringify({ ...ledgerCount({ cwd: target, boundary: anchor, task_book: rest.task_book }) })
         }

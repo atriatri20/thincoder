@@ -20,7 +20,7 @@
 import { existsSync } from "node:fs"
 // §6.17：显式键 `agent.compactThreshold` 永不被改写；auto 派生线在读数上现算，本档不缓存它。
 import { bindProviderContextPolicy, resolveSessionWorkMode, setConfigWorkMode } from "./config.mjs"
-// 槽面判据单源（#841 KD-841-2：槽渠道 key 门 + 模型面序——PROVIDER.md §6.22）。
+// 槽面判据单源（#841 KD-841-2：槽渠道 key 门 + 模型面序——PROVIDER.md §7）。
 import { hasKey, resolveChannelModel, resolveProviderPlan } from "./model-ref.mjs"
 // 旧线补来源（AGENT-LOOP.md §5.5.4 补行）：槽 `activeProvider` 是非空字符串且与运行态不同时，给无标记的 assistant 消息补会话级来源。
 import { fillOriginFromSlot } from "./origin-guard.mjs"
@@ -48,7 +48,7 @@ import { normalizeCheckpoint, normalizeSlotTurns } from "./agent/turn-projection
 import { historyPercent, restoreTokenSample, sampleRatio } from "./token-window.mjs"
 import { scheduleSessionGC } from "./session-gc.mjs"
 import { restoreEngTokens, tokenExpired } from "./token-ttl.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：`slot:new` 走核日志单一通道。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：`slot:new` 走核日志单一通道。
 import { logEvent } from "./log.mjs"
 import { clearPlanMode } from "./agent-tools/plan.mjs"
 import { bindRecordStore, unbindRecordStore, RECORD_WINDOW_MESSAGES } from "./session-store.mjs"
@@ -172,6 +172,11 @@ export function applySession(agent, data, opts = {}) {
   // 压缩状态随槽播种（`compactCheckpoint` 播回；保留窗起点与覆盖条数不播种——按外层结构现读）。
   seedCompressionState(agent, data)
   agent._turnLedger = null
+  // GH#35 用量聚合随槽回来（评审 #1）：不恢复会出现两种错——① 重启后首次保存把槽与清单的 `tokens`
+  // 覆写成本次 run 的读数（累计缩水）；② `/session N` 切槽时旧累计值留在 agent 上、被写进新槽（串账）。
+  // 老槽没有这个键 ⇒ `null`（回写时 `saveSession` 不落键——与「从未拿到 usage」同义，不回填 0）。
+  const storedUsage = data.usageTotals
+  agent._usageTotals = storedUsage && typeof storedUsage === "object" && !Array.isArray(storedUsage) ? storedUsage : null
   agent.title = data.title ?? ""
   agent.tasks = data.tasks ?? []
   agent.planMode = data.planMode ?? false
@@ -184,6 +189,7 @@ export function applySession(agent, data, opts = {}) {
   agent._inject = []
   agent._retained = []
   setSessionHead(agent, "")
+  agent._committedTurnBlock = null
   // 清场之后只播种**这个槽自己**的压缩摘要（不是上一个会话遗留的那份——上面已清）：重开一个压过的会话，
   // 首条请求仍带着「前面已被摘要」的框定，否则模型看到的是从中间开始的对话。
   if (agent._compactCheckpoint?.compactionSummary) {
@@ -234,7 +240,7 @@ export function applySession(agent, data, opts = {}) {
   // ── MODEL-MERGE-SESSION 恢复（F-4——两支；#841：槽面判据单源 = 统一解析第 1 步）──
   // 槽渠道（`activeProvider` 在册 ∧ 持 key）⇒ 槽值设；槽无 key ∥ 不在册 ⇒ 跳过（落 config 链——
   // 不把不可运行渠道钉进运行态；**跳过不写槽**——原槽值保留（D-S3 / KD-841-2））。判定 + 模型面
-  // 同源 = `resolveProviderPlan`（PROVIDER.md §6.22——零第二判据）。
+  // 同源 = `resolveProviderPlan`（PROVIDER.md §7——零第二判据）。
   const slotPlan = resolveProviderPlan({
     providers: agent.providers,
     defaultModel: agent.config?.defaultModel,
@@ -261,17 +267,37 @@ export function applySession(agent, data, opts = {}) {
     // 三端共用本施加面）：`"off"` 记号 ⇒ 该模型有 off 路径才设关思考形（effort 族该形为 `null`
     // ⇒ 另置 `reasoningEffort: "none"`——§16.4 载荷门，单源 = `think-off.mjs`）；枚举字面 ⇒ 直置；
     // `null` / 缺键 / 表外串 ⇒ 不动（边界表第 1–3 行：老槽零行为变更，表外不静默改写）。
-    if (data.effort != null) {
+    // 键在即施加（2026-12-08 · 台账 #184）：原判 `data.effort != null` 把「显式选中性档（＝开）」与
+    // 「老槽无此键」并成一件事——前者本该清掉上一个会话／模型残留的关思考形，却什么都不做，
+    // 于是「先选关闭、再选开」的用户仍被残留关着。键缺失仍不动（老槽零回归）。
+    if (Object.hasOwn(data, "effort")) {
       // 非串 model（外端脏载 / 手工档）按未登记归一——本块不因类型脏载抛（同 `resolveEffortPatch` 口径）
       const spec = specForModel(typeof agent.provider.model === "string" ? agent.provider.model : "")
       // 2026-12-03 批（台账 #133）：槽的 effort 恢复写**设置层会话视图**（`agent.modelParams`）——
       // 不再是 `agent.provider` 上的字段（用户裁定「不应该有任何 provider 级别的模型参数」）。
-      agent.modelParams ??= {}
-      if (data.effort === "off") {
+      // 先断开与 `config.modelParams` 的别名（`createAgent` 已拷贝；其它裸建面/端壳仍可能共享）。
+      // 本支会删旧档位与关形，不能就地删到配置层对象上（#184 评审）。
+      agent.modelParams = { ...(agent.modelParams ?? {}) }
+      if (data.effort == null) {
+        // 显式「未设」＝ 用户选了中性档（交给服务端默认）——必须清掉残留的关形与旧档位，
+        // 否则上个会话的 `thinking:null`／旧 `reasoningEffort` 会跟着过来继续关（#184）。
+        // 只清**关形**：别的 thinking 形由别的写面（如 `/think on`）设，不在本支处置范围。
+        delete agent.modelParams.reasoningEffort
+        if (agent.modelParams.thinking === null || agent.modelParams.thinking?.type === "disabled") {
+          delete agent.modelParams.thinking
+        }
+      } else if (data.effort === "off") {
         if (thinkOffPath(spec)) {
           const shape = thinkOffShape(spec)
           agent.modelParams.thinking = shape
-          if (shape === null) agent.modelParams.reasoningEffort = "none"
+          // 与 `cmd-think.mjs` 的关闭路径同一套：effort 族的关形是 `null` + `reasoning_effort:"none"`；
+          // `thinkOffVia: "enableThinking"` 族靠宿主侧 `enable_thinking:false` 关，残留的 `reasoningEffort`
+          // （切槽前那档可能是 `"high"`）会被 `resolveEnableThinking` 的首支读成「显式要思考」赢在 `null` 之前——
+          // 那会把关变成开，所以必须删掉而不是留着。
+          if (shape === null) {
+            if (spec.thinkApi === "effort") agent.modelParams.reasoningEffort = "none"
+            else delete agent.modelParams.reasoningEffort
+          }
         }
       } else if (spec?.reasoningEffortEnum?.includes(data.effort)) {
         agent.modelParams.reasoningEffort = data.effort
@@ -417,11 +443,14 @@ export function resetSessionState(agent) {
   // §6.17 估算自校准：新会话无样本（比 = 1）——跨会话不继承旧模型的估算偏差
   agent._tok = null
   agent._tokRatio = 1
+  // GH#35：新会话从零开始累计（评审 #1）——`/new` 与切槽时旧会话的用量不得跟过去。
+  agent._usageTotals = null
   agent.planMode = false
   agent.goal = null
   agent._pendingInject = []
   agent._inject = []
   agent._retained = []
+  agent._committedTurnBlock = null
   agent._slot = null
   agent._slotMtime = null
   agent._slotEffort = null // 新会话无档位（§6.21 判据句 5：全新槽规范形 = `effort: null`）

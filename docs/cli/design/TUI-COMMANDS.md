@@ -14,7 +14,9 @@ SLASH_COMMANDS/SLASH_ALIASES/HANDLERS 是注册面。非 busy 直接执行，bus
 
 ## 2. 选择与向导
 
-picker 支持过滤、鼠标、栈和位置；wizard 与 question 保留各自流程，但环绕、选中可见和 Esc 语义一致。
+picker 支持过滤、鼠标、栈和位置；wizard 与 question 保留各自流程，但环绕、选中可见和 Esc 语义一致。picker 标题栏无过滤时带 `type to filter` 与 Esc 退出提示，有过滤时回显过滤串；主菜单长列表按域插分组 header（header 行不可选中、不参与过滤计数）。
+
+`/config` 保存回执带该项的生效时机注（单源词表 `config-helpers.mjs` `applyTiming`——键 ⇒ 时机，读数 = 该键真实消费点）：数值键不再一律标「restart to apply」，也没有任何数值键真需重启——`traces.retentionHours` 下次清理起生效（启动 ∥ 轨迹写入每写 prune 两条路径都现读），其余数值键下条消息 ∥ 下轮 ∥ 下个 spawn ∥ 下次会诊生效。向导 Custom 文本步显式提示 Esc 取消整个向导。Custom 文本步另带「← 上一步」回退行（团队步同款焦点形：↑ 聚焦 ∥ Enter 确认 ∥ ↓ 回输入框）——逆链 `WIZARD_PREV` 与 `WIZARD_NEXT` 同构，回退时输入框预填该步已存值；回退行聚焦时其余键归回退行（与团队步同口径），但 Esc 仍取消整个向导（两面同判：焦点不改变 Esc 语义）。模型拉取期占位行的 Enter 给一行原因（按行型归因：拉取占位 ∥ 空态行 ∥ 其余不可选），不静默。
 
 showPicker 在校验 entries 是数组后才改变栈；Promise 输入给 await 提示。
 

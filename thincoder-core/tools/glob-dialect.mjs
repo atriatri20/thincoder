@@ -17,6 +17,7 @@
  */
 
 import { isAbsolute } from "node:path"
+import { isAbsolute as isPosixAbsolute } from "node:path/posix"
 
 const BRACE_OPEN = "\u0003", BRACE_SEP = "\u0004", BRACE_CLOSE = "\u0005"
 const EXT_GLOB_RE = /[@?+*!]\(/
@@ -116,7 +117,7 @@ export function splitGlobPatterns(expr) {
  *  carries no path separator and does not start with `.` (so `.gitignore` stays an exact
  *  name). Callers that opt in (`opts.bareWord`) treat it as "any path whose name
  *  contains this word" — equivalent to the recursive star form with the word between
- *  two single-stars — so `case_field_acl` finds `v2_cfg_case_field_acl_delete.sql`
+ *  two single-stars — so `job_step` finds `batch_job_step_run.sql`
  *  without the caller having to spell the wildcards. */
 export function isBareWordPattern(part) {
   const s = String(part)
@@ -125,13 +126,17 @@ export function isBareWordPattern(part) {
 }
 
 /** First ABSOLUTE pattern among the whitespace-split parts (leading "!" stripped), or `null`.
- *  Glob matching runs against root-relative paths, so an absolute pattern can never match
- *  anything — every caller that scans a root must REJECT it instead of reporting a silent
- *  zero-match. Two callers share this one predicate (the `repo_graph` tool face and
+ *  Absolute = leading "/" or a drive letter, judged on BOTH platforms — `D:/x` counts as
+ *  absolute only under win32's isAbsolute, so a single-platform check would let the other
+ *  platform's drive form fall into the silent zero-match this predicate exists to prevent
+ *  (2026-12-14 · #256). The dialect's leading-"/" root-anchor meaning lives on the glob/grep
+ *  filter faces (they never consult this predicate); root-SCANNING callers still reject
+ *  every absolute form — for them an absolute pattern names a locator mistake, the answer
+ *  is `paths`. Two callers share this one predicate (the `repo_graph` tool face and
  *  `doc-graph/outline.mjs`); writing it once here keeps the judgement from drifting into two
  *  copies with the same error sentence. */
 export function firstAbsoluteGlobPattern(expr) {
-  return splitGlobPatterns(expr).map((p) => p.replace(/^!/, "")).find((p) => isAbsolute(p)) || null
+  return splitGlobPatterns(expr).map((p) => p.replace(/^!/, "")).find((p) => isAbsolute(p) || isPosixAbsolute(p)) || null
 }
 
 /** Canonical rejection for an absolute glob pattern handed to a root-scanning caller.
@@ -156,7 +161,16 @@ export function looksLikeGlob(s) {
  *  part runs the full brace/error dialect through globToRegex (excludes too).
  *  `opts` — `{ ignoreCase }` compiles every part with the `i` flag; `{ bareWord }`
  *  rewrites metacharacter-free includes and excludes into the recursive contains-word
- *  form. Both default off, so every existing caller keeps its behavior. */
+ *  form. Both default off, so the bareWord convenience stays opt-in per caller.
+ *
+ *  2026-12-14 (台账 #256) — ripgrep/git convention, dialect-wide: a part WITHOUT a
+ *  path separator matches the file NAME at any depth (`*.mjs` finds nested .mjs),
+ *  and a LEADING "/" anchors the part to the search root. Previously every part was
+ *  an anchored full match, so a bare "*.mjs" silently matched only the search root's
+ *  top level — the reported "glob filter kills hits" symptom (the tool's own
+ *  knowledge doc used '*.mjs' as its example, training the wrong intuition).
+ *  Parts containing "/" keep the anchored full match they always had; the bareWord
+ *  rewrite injects a separator of its own, so it is unaffected by either branch. */
 export function compileGlobMatchers(parts, opts = {}) {
   const flags = opts.ignoreCase === true ? "i" : ""
   const includes = []
@@ -166,7 +180,10 @@ export function compileGlobMatchers(parts, opts = {}) {
     if (part.startsWith("!")) excludes.push(part.slice(1))
     else if (part !== "") includes.push(part)
   }
-  const compile = (p) => globToRegex(p, flags)
+  const compile = (p) => {
+    if (p.startsWith("/")) return globToRegex(p.slice(1), flags)
+    return globToRegex(p.includes("/") ? p : `**/${p}`, flags)
+  }
   const include = includes.map((p) =>
     opts.bareWord === true && isBareWordPattern(p) ? compile(`**/*${p}*`) : compile(p))
   // Excludes speak the same dialect: a bare-word exclude that stayed an exact name would never exclude

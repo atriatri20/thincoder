@@ -144,11 +144,22 @@ function parseKnowledgeAnchorKey(line, keySegment) {
   return value
 }
 
-/** Expand the shared master for full mode; tiny keeps every standalone anchor line verbatim. */
-export function expandKnowledgeTopics(text, { tiny = false } = {}) {
+/** Expand the shared master for full mode; tiny keeps every standalone anchor line verbatim;
+ *  naked removes every standalone anchor line and never inlines the topic body (the assembled
+ *  text keeps only its resident face). */
+export function expandKnowledgeTopics(text, { tiny = false, naked = false } = {}) {
   const seen = new Set()
   const kept = new Set()
   const result = text.replace(KNOWLEDGE_ANCHOR_LINE_RE, (line, id, keySegment, terminator) => {
+    // naked 档（TOOLS 设计档 §1 · 2026-12-15 用户裁定）：锚行整行删去、主题正文不内联。
+    // 重复标识仍判：一份描述里同名锚写两次是作者错误，与档位无关。
+    // 键段在此不校验是设计后果：本档不内联任何主题正文，坏键段（如 `expand=on-demand`）
+    // 在 naked 档静默消失、切回完整档才抛——不是漏检（评审 #3）。
+    if (naked) {
+      if (seen.has(id)) throw new Error(`prompt knowledge anchor duplicated: ${id}`)
+      seen.add(id)
+      return ""
+    }
     // 键段先解析，再照旧解析主题与重复标识。极简档整条跳过键段校验：它不展开主题正文，锚行原样交回。
     const lazy = !tiny && parseKnowledgeAnchorKey(line, keySegment) === "lazy"
     if (seen.has(id)) throw new Error(`prompt knowledge anchor duplicated: ${id}`)
@@ -166,13 +177,16 @@ export function expandKnowledgeTopics(text, { tiny = false } = {}) {
     if (tiny || lazy) { kept.add(line.trim()); return line }
     return body + terminator
   })
-  // Tiny hands every anchor line back, so scanning there would judge each kept line a broken anchor and
-  // fail the whole tier; the scan exists for the anchors full mode left behind. A standalone line whose id
-  // breaks the anchor grammar stays verbatim in tiny mode, unremarked — the tier's accepted cost.
-  if (!tiny) {
+  // Tiny hands every anchor line back and naked consumes every anchor line, so neither leaves a
+  // leftover worth judging; the scan exists for the anchors full mode left behind. A standalone line
+  // whose id breaks the anchor grammar stays verbatim in tiny mode, unremarked — the tier's accepted cost.
+  if (!tiny && !naked) {
     const leftover = (result.match(KNOWLEDGE_ANCHOR_RESIDUAL_LINE_RE) ?? []).filter((marker) => !kept.has(marker.trim()))
     if (leftover.length) throw new Error(`prompt knowledge anchor cannot be resolved: ${leftover[0].trim()}`)
   }
+  // naked 档（TOOLS 设计档 §1）：主文法之外的残锚行（id 不合锚文法的那种）也整行删去——
+  // 这一档不内联任何主题正文，删不掉的锚只剩字面噪音；带 `<>` 的模板占位行不是锚，原样保留。
+  if (naked) return result.replace(KNOWLEDGE_ANCHOR_RESIDUAL_LINE_RE, "").replace(/\s+$/, "")
   return result
 }
 

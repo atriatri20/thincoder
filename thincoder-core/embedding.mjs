@@ -112,7 +112,7 @@ async function requestWithRetry(embedder, input, signal) {
       response = await fetch(`${embedder.baseURL}/embeddings`, {
         method: "POST",
         headers: {
-          ...withUserAgent(), // 产品标识头（embedding 无定制头字段——PROVIDER.md §6.17）
+          ...withUserAgent(), // 产品标识头（embedding 无定制头字段——PROVIDER.md §8 请求头）
           "Content-Type": "application/json",
           Authorization: `Bearer ${embedder.apiKey}`,
         },

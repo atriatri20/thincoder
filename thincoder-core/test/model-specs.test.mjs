@@ -21,6 +21,7 @@ import {
 } from "../model-specs.mjs"
 import { requestBudget } from "../window-policy.mjs"
 import { isNonVisionModel } from "../attachments.mjs"
+import { recordListedContext, recordObservedContext, _resetModelContextForTest } from "../model-context.mjs"
 
 /** 每用例前清空覆写表（模块级单写者——用例间不得互相污染）。 */
 const clearOverrides = () => setModelOverrides({})
@@ -205,4 +206,32 @@ test("cherry-pick 锁：gemini 3.7 ∕ 3.8 flash 行（上游 #1198 · 1M ∕ 64
   // 表缺口在册：上游 #1198 只补 3.7 ∕ 3.8 两行 ⇒ `gemini-3.5-flash` 仍落 DEFAULT_SPEC（用户可经
   // `modelOverrides` 自救——模型参数能力的用例）。
   assert.equal(specMatch("gemini-3.5-flash").matched, false, "3.5-flash 仍是表缺口（未随上游补行）")
+})
+
+test("0.12.7 重植：六层窗口序 L1 modelContext > L1.5 override > L1b observed > L2 list > L3 spec > L4 default", () => {
+  clearOverrides()
+  _resetModelContextForTest()
+  const baseURL = "http://127.0.0.1:19999/v1"
+  const provider = { name: "test", baseURL, model: "glm-5.3" } // 内置表 1_000_000
+  recordListedContext(baseURL, new Map([["glm-5.3", 400_000]]))
+  recordObservedContext(baseURL, "glm-5.3", 512_000)
+
+  // L3/L4 baseline: 无覆写、有 L2 与 L1b ⇒ L1b (observed) 胜出 L2 (list)
+  const obs = providerSpecResolution(provider)
+  assert.equal(obs.source, "observed")
+  assert.equal(obs.spec.context, 512_000)
+
+  // L1.5 override 覆写 context ⇒ 胜出 L1b (observed)
+  setModelOverrides({ "glm-5.3": { context: 800_000 } })
+  const ov = providerSpecResolution(provider)
+  assert.equal(ov.source, "override")
+  assert.equal(ov.spec.context, 800_000)
+
+  // L1 config.modelContext ⇒ 最高优先
+  const manual = providerSpecResolution(provider, { modelContext: { "glm-5.3": 768 } })
+  assert.equal(manual.source, "modelContext")
+  assert.equal(manual.spec.context, 768 * 1024)
+
+  clearOverrides()
+  _resetModelContextForTest()
 })

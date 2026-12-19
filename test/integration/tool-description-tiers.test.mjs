@@ -21,6 +21,8 @@ import { removeTempDirBestEffort } from "../teardown.mjs"
 import { createAgent, runAgent } from "../../thincoder-core/agent.mjs"
 import { assembleBuiltinTools } from "../../thincoder-core/tools/index.mjs"
 import { expandToolDescription } from "../../thincoder-core/tools/shared.mjs"
+// 执行器身份行同源（台账 #273）：期望值在锚处套用与真实装配同一替换，替换值 = 实测身份行。
+import { resolveShellIdentity, shellVersionLine } from "../../thincoder-core/shell-identity.mjs"
 import { LEDGER_PARAM_DESC, PROJECT_PARAM_DESC } from "../../thincoder-core/tools/write-gate-params.mjs"
 import { loadKnowledgeTopic, loadToolDoc } from "../../thincoder-core/prompt-files.mjs"
 import { _setSessionsDirForTest, _resetSessionsDirForTest } from "../../thincoder-core/session-slots.mjs"
@@ -40,7 +42,7 @@ const WRITE_GATE_TOOLS = {
   insert_after: ["path", "content"],
   apply_patch: ["patch"],
   delete: ["path"],
-  hashline_edit: ["path", "old_hashes", "new_content"],
+  hashline_edit: ["path", "old_hashes", "new_string"],
   file_ops: ["action", "source", "dest"],
   bash: ["command"],
   execute: [],
@@ -167,7 +169,14 @@ test("CLI 50-4 极简档看不到展开面、get 取回同一份正文、完整�
 
   const firstRun = await runAndCollect(agent, "What does the bash tool do?")
   const fullBody = firstRun.at(-1)
-  assert.equal(descriptionOf(fullBody, "bash"), fullBash, "完整档的 bash 描述 = 常驻面与展开面在锚处拼成的整份描述")
+  // 期望侧的身份行与拼合形——在首跑之后取（版本缓存已由 prepareRun 结算）：两侧同源同值。
+  const identityLine = shellVersionLine(resolveShellIdentity(null))
+  const withIdentity = (text) => text.replace("{{identity:shell-line}}", () => identityLine)
+  const fullBashAssembled = withIdentity(fullBash)
+  const tinyBashAssembled = withIdentity(tinyBash)
+  assert.ok(!fullBashAssembled.includes("{{identity:shell-line}}"), "装配后期望值里锚已替换为实测身份行")
+  assert.ok(fullBashAssembled.includes(`Actual executor: ${identityLine}`), "身份行在期望值里在场")
+  assert.equal(descriptionOf(fullBody, "bash"), fullBashAssembled, "完整档的 bash 描述 = 常驻面与展开面在锚处拼成、身份锚替换为实测执行器行的整份描述")
   const fullToolCount = toolsOf(fullBody).length
 
   // ── ② 真 CLI 命令切到极简档：下一轮只发常驻面 ─────────────────────────────────
@@ -175,7 +184,7 @@ test("CLI 50-4 极简档看不到展开面、get 取回同一份正文、完整�
   assert.equal(agent.config.agent.mode, "tiny", "命令把会话档位落到 tiny")
   const tinyRun = await runAndCollect(agent, "And in tiny mode?")
   const tinyBody = tinyRun[0]
-  assert.equal(descriptionOf(tinyBody, "bash"), tinyBash, "极简档 = 母版留锚、展开面正文不内联的目标文本")
+  assert.equal(descriptionOf(tinyBody, "bash"), tinyBashAssembled, "极简档 = 母版留锚、展开面正文不内联、身份锚已替换的目标文本")
   assert.ok(descriptionOf(tinyBody, "bash").includes("Execute a shell command and return stdout+stderr."), "常驻面（一句用途）仍在——不是把描述删空")
   assert.ok(!descriptionOf(tinyBody, "bash").includes("输出格式："), "极简档里看不到展开面正文（输出块）")
   assert.ok(!descriptionOf(tinyBody, "bash").includes("这里**没有** TTY"), "极简档里看不到展开面正文（TTY 背景）")
@@ -202,7 +211,7 @@ test("CLI 50-4 极简档看不到展开面、get 取回同一份正文、完整�
   await handleNormalCommand(ctx)
   assert.equal(agent.config.agent.mode, "normal", "命令把会话档位切回 normal")
   const backRun = await runAndCollect(agent, "Back to normal?")
-  assert.equal(descriptionOf(backRun.at(-1), "bash"), fullBash, "换档后的下一轮用新档，回到完整档拼合")
+  assert.equal(descriptionOf(backRun.at(-1), "bash"), fullBashAssembled, "换档后的下一轮用新档，回到完整档拼合")
 
   // ── ⑤ 极简会话内起一次 consult 子代理：它的工具描述取完整档 ─────────────────────
   const consultEndpoint = await fakeAnthropic({ calls: [{ id: "consult", name: "consult_start", input: { problem: "Does the consult base carry full tool descriptions?" } }] })

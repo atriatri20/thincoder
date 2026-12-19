@@ -1,19 +1,24 @@
 /**
  * browser/actions.mjs — 基线八动作实现（navigate / snapshot / click / type / evaluate / wait / screenshot / close）
+ * + shot（单段式截图——台账 #274：图像经多模态回传链直接进会话；screenshot 仍落盘返路径、KD-6 不变）
  * （BROWSER-TOOL.md §2.2 ∥ §2.4；KD-10：click / type 内部选型**不迁** Input 域——对外语义零回归）。
  *
  * 会话能力一律经句柄取（`h.call` / `h.evalRaw` / `h.takeSnapshot` / `h.ensureSession` / `h.pageError` /
  * `h.step` / `h.sleep` …）——本档不 import `session.mjs`（DAG 单向，§5 拆分决定）。
- * 硬超时（§2.9）：wait 的谓词帽（`timeoutMs`：缺省 30s · 上限 120s）语义零变——动作预算 = 谓词帽 + 15s
+ * 硬超时（§2.9）：wait 的谓词帽（`timeout`：缺省 30s · 上限 120s）语义零变——动作预算 = 谓词帽 + 15s
  * 余量（`queue.mjs` 预算表）；轮询循环标 `wait poll` 步名（卡点可诊断——N-BT10）。
  */
 import { DEFAULT_MAX, clickExpression, typeExpression, truncateText, waitExpression } from "./snapshot.mjs"
+import { specForModel } from "../config.mjs"
 
 export const WAIT_TIMEOUT_DEFAULT = 30_000
 export const WAIT_TIMEOUT_MAX = 120_000
 export const WAIT_POLL_MS = 150
 export const NETWORK_QUIET_MS = 500
 export const MAX_EVAL_CHARS = 8_000
+// 内联图字节上限（评审 #1，台账 #274 第 1 轮）：与 `tools/file.mjs` 的 `MAX_IMAGE_BYTES` 同值同单位——
+// 图进会话有体积闸是两条多模态回传链的共同前提；fullPage 长页 PNG 可超限，拒在注入之前。
+const MAX_INLINE_IMAGE_BYTES = 15_000_000
 
 function normalizeHttpUrl(value) {
   const raw = String(value ?? "")
@@ -115,7 +120,7 @@ function waitPredicate(args) {
 async function actWait(args, ctx, h) {
   await h.ensureSession(args)
   const pred = waitPredicate(args)
-  const wanted = Number(args.timeoutMs)
+  const wanted = Number(args.timeout)
   const timeoutMs = Math.max(1, Math.min(Number.isFinite(wanted) && wanted > 0 ? wanted : WAIT_TIMEOUT_DEFAULT, WAIT_TIMEOUT_MAX))
   const started = Date.now()
   return h.step("wait poll", async () => {
@@ -141,6 +146,37 @@ async function actScreenshot(args, ctx, h) {
   if (typeof shot?.data !== "string") throw new Error("screenshot failed: the browser returned no image data")
   const saved = await h.saveShot(Buffer.from(shot.data, "base64"))
   return `[screenshot] ${saved.path} (${saved.bytes} bytes)`
+}
+
+/** shot（§2.2 ∥ KD-31 ——台账 #274 用户裁定）：单段式截图——图像经 { text, images } 多模态回传链直接进会话
+ *  （与 read_image 同链：record-results 的 multimodal 分支把 images 注入为多模态 user 消息）。
+ *  非视觉模型显式拒（read_image 同闸同句形：图部进史会在每次后续请求 400 ——宁拒不毒化），
+ *  指路 screenshot（落盘面）。不落盘：要文件用 screenshot。async 拒收在门面 validateArgs（回执含 base64，
+ *  后台摘要会把它整块转义注入——单段式的意义就是同步即见）。 */
+async function actShot(args, ctx, h) {
+  const model = ctx?.agent?.provider?.model
+  if (model && !specForModel(model).multimodal) {
+    throw new Error(
+      `Model "${model}" does not support image input — shot injects the image into the conversation and needs a vision-capable model. ` +
+      `Use screenshot instead (it saves a PNG and returns its path; view it with read_image).\n` +
+      `当前模型不支持图像——shot 会把图像注入会话，需要视觉模型；改用 screenshot 落盘后取路径。`
+    )
+  }
+  await h.ensureSession(args)
+  const shot = await h.call("Page.captureScreenshot", {
+    format: "png",
+    ...(args.fullPage === true ? { captureBeyondViewport: true } : {}),
+  })
+  if (typeof shot?.data !== "string") throw new Error("shot failed: the browser returned no image data")
+  const buf = Buffer.from(shot.data, "base64")
+  if (buf.length > MAX_INLINE_IMAGE_BYTES) {
+    throw new Error(`Image too large: ${Math.round(buf.length / 1_000_000)}MB (max 15MB) — narrow the capture (omit fullPage) or use screenshot, which saves the PNG to disk without size limit`)
+  }
+  const url = (await h.pageInfo().catch(() => null))?.url ?? "(unknown url)"
+  return JSON.stringify({
+    text: `[shot] ${url} (image/png, ${buf.length} bytes) — the image is injected into the conversation (not saved to disk — use screenshot when you need a file).`,
+    images: [{ type: "image_url", image_url: { url: `data:image/png;base64,${buf.toString("base64")}` } }],
+  })
 }
 
 /** close（§2.2 ∥ §12）：幂等——无会话 ⇒ `[close] no browser session`（成功态）。
@@ -169,5 +205,6 @@ export const ACTIONS = {
   evaluate: actEvaluate,
   wait: actWait,
   screenshot: actScreenshot,
+  shot: actShot,
   close: actClose,
 }

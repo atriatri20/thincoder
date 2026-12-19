@@ -39,7 +39,11 @@ import { refuseSecretInput } from "./tui/secret-prompt.mjs"
 
 const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
 
-/** Config is "configured" when the active provider has a resolvable API key (providers[].apiKey only). */
+/** Config is "configured" when the active provider has a resolvable API key (providers[].apiKey only).
+ *  2026-12-07（台账 #176）：**这里故意不看 model**。曾加过 `&& provider.model`，但那把判据变成了
+ *  「整条通道可用」——`session/load` / `session/list` / `session/new` / slot 族全被拒，连
+ *  「建会话 → 客户端调 `set_config_option(model)` 选模型 → 再发」这条正路都堵死。
+ *  模型缺失只在**发送面**拦：`requirePromptModel`（仅 `session/prompt` 用）。 */
 export function defaultIsConfigured() {
   try {
     return !!loadConfig().provider?.apiKey?.trim()
@@ -48,20 +52,26 @@ export function defaultIsConfigured() {
   }
 }
 
-/** 姐妹探针（§11.5「判据拆分」· 评审 #1）：与 `defaultIsConfigured` 同源同式，另区分
- *  「无 key」与「key 在位但 defaultModel 不可解析」——`keyPresent` **不经**
- *  `resolveRuntimeProvider`（defaultModel 不可解析时仍为真）；`reason` 复用 config 单源文案
- *  `providerInvalidReason`（defaultModel 未设时逐字含 "defaultModel"），不新增文案。 */
+/** 姐妹探针（判据拆分，见 `docs/cli/design/ACP-CLIENT.md` §2 认证门）：`keyPresent` **不经** `resolveRuntimeProvider`（defaultModel
+ *  不可解析时仍为真）；`model` 单报当前解析出的模型（供 initialize 提示«已配渠道但未定模型»）；
+ *  `reason` 取 `providerStateReason`——**不取** `providerInvalidReason`：后者是三元式，`fallback` 态
+ *  （`provider.name` 在场）取 `null`（`config.mjs` 的 `merged.providerInvalidReason = … ? null : …`），
+ *  不含 "defaultModel"，与 `ACP-CLIENT.md` §2「② 必点名 defaultModel」相悖。2026-12-07（台账 #176）
+ *  修正；前文误写作「渠道名」——那是三元式另一支的情形。 */
 export function defaultProviderStatus() {
   try {
     const cfg = loadConfig()
+    const keyPresent = !!(cfg.provider?.apiKey?.trim())
+    // 2026-12-07（台账 #176）：`ok` 回到「只看 key」——模型缺失属**发送面**条件，不是通道可用性
+    // （见 `defaultIsConfigured` 头注）。模型状态由 `model` 字段单独报，供 initialize 提示用。
     return {
-      ok: !!cfg.provider?.apiKey?.trim(),
+      ok: keyPresent,
       keyPresent: Array.isArray(cfg.providers) && cfg.providers.some((p) => !!p?.apiKey?.trim()),
-      reason: cfg.providerInvalidReason ?? null,
+      model: cfg.provider?.model ?? null,
+      reason: keyPresent ? (cfg.provider?.model ? null : (cfg.providerStateReason ?? null)) : null,
     }
   } catch {
-    return { ok: false, keyPresent: false, reason: null }
+    return { ok: false, keyPresent: false, model: null, reason: null }
   }
 }
 
@@ -114,7 +124,7 @@ export function buildAcpHandlers({
     requestRef,
     // 能力位按「session/new 时刻取值」注入每个会话（§11.4——会话生命周期内不变）
     createSession: (opts) => createSession({ ...opts, clientCaps: clientCaps.current }),
-    // 门助手由入口建一次、按引用传（§11.5——`session/new` 是门链首个触点）
+     // 门助手由入口建一次、按引用传（`ACP-CLIENT.md` §2——`session/new` 是门链首个触点）
     requireConfigured: createRequireConfigured({ isConfigured, providerStatus }),
     // 认领释放单点由入口建一次、按引用传（§2.4——close ∥ load 替换 ∥ resume 替换同源）
     releaseClosedSlot: createSlotReleaser({ getCwd: cwd, sessions }),

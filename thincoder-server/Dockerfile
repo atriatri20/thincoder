@@ -2,7 +2,10 @@
 # 版本身份 = npm 包（`@thincoder/server`——镜像 tag 不承担版本语义）；构建期以上下文包体预装（npm pack ⇒ 前缀——
 # 上下文双包本地 tgz 直装；`@thincoder/core` 不在上下文 ⇒ 须 registry（非离线））；运行期由壳引导按 TC_SERVER_VERSION 收敛（§5.4(d)）。
 # 构建（上下文 = 仓根——console-chat-align 批起）：docker build -f thincoder-server/Dockerfile -t <registry>/thincoder-server:<tag> .
-# 双包（同批）：上下文含两包（`thincoder-server` + `thincoder-render-core`）——构建期一次装两包（`@thincoder/render-core` 的 `^0.1.0` 由本地 tgz 满足；`thincoder-server` 的 `@thincoder/core` 依赖须 registry）。
+# 双包（同批）：上下文含两包（`thincoder-server` + `thincoder-render-core`）——构建期一次装两包（`@thincoder/render-core`
+# 由上下文本地 tgz 满足——**其 caret 区间须与源树 `thincoder-render-core/package.json` 同号**，否则 npm 转向 registry
+# 拉取（该包自 2026-12-14 轮已入 npm——RELEASE.md §5.5；本地 tgz 仍是 Docker 路的首选面，免网络）；
+# `thincoder-server` 的 `@thincoder/core` 依赖须 registry）。
 # 升级/回滚 = 改 TC_SERVER_VERSION + docker compose up -d（重跑壳收敛——§5.4(e)）；重建镜像 = 换 Node 基座/壳时。
 FROM node:24-slim
 

@@ -53,7 +53,7 @@ export function resetRunState(agent) {
   agent._lastEngState = false // eng 进出重通知语义——每 runAgent 重通知（现重建行为逐字对齐）
   agent._pendingInject = []
   // A 段（当前状态）**不每 run 清**：它的格位由各自的写入方覆盖——`time` 每回合、`peer` 每回合、`mode` 由 AUTO 提醒守着，
-  // `compaction-summary` ∥ `tasks` ∥ `plan` ∥ `work-state` 在压缩那一刻写。
+  // `compaction-summary` ∥ `plan` ∥ `work-state` 在压缩那一刻写。
   // 会话内恒定的八项不在 A 段：它们住 `agent._sessionHead` 一个字符串，由 run 起点与压缩后各重写一次（会话头块）。
   // 每 run 清空会让压缩摘要从第二个 run 起永远缺位（它的写入方不会重写）。
   // 换会话（`applySlotSessionState` 的 restore 支）才清，并与核 `applySession` 同处置（含头块一并清）。
@@ -130,7 +130,7 @@ export function applySlotSessionState(agent, { slot, engState, planModeOverride 
     // `ctx?.agent?.config?.browser?.allowDomains`——缺段 ⇒ 白名单恒空（用户在 config.json 里配的
     // allowDomains 在 VSC 端完全失效）。直呼/旧 cfgBag（缺 browser）→ DEFAULTS.browser（空 = 不设限）。
     browser: cfg.browser ? { ...cfg.browser } : { ...DEFAULTS.browser },
-    // 顶层 defaultModel（PROVIDER.md §6.16 M3）：核读点 = `session-lifecycle.mjs` 的
+    // 顶层 defaultModel（PROVIDER.md §7 模型选择）：核读点 = `session-lifecycle.mjs` 的
     // `agent.config?.defaultModel`（会话恢复的模型面）——缺键 ⇒ 该段恒 undefined。
     defaultModel: cfg.defaultModel ?? null,
   }

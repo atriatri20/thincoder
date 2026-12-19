@@ -30,7 +30,7 @@
 
 - 始终禁止递归 `step`，以及父会话专属控制/交互工具：`question`、`subagent`、`advisor`、`eng`、`plan`。
 - 禁止 `batch` 的生命周期写动作：`create`、`close`、`supersede`（保留只读与记录追加）。
-- 当 `readonly: true` 时，对一切 `!tool.readonly && !isReadonlyAction(name, args)` 的调用返回明确拒绝信息。
+- 当 `readonly: true` 时，对一切 `!tool.readonly && !isReadonlyAction(name, args)` 的调用返回明确拒绝信息。**`bash` 与 `execute` 一律被拦**：两者 `tool.readonly = false`，且 `isReadonlyAction` 名单里都没有它们的动作级分支 —— 故只读 step 内**无任何 shell/脚本通道**，也**不做命令级白名单**（命令组合、管道、一次性脚本写不完边界，白名单不可行）。可用的是本就只读的工具（`read`/`grep`/`glob`/`repo_graph`/`code_search`/`doc_search`）与自带动作级只读分类的工具（`git` 的 `log`/`diff`/`status`/`show`/`blame` 等、`memory search/list`、`settings get`、`manifest read`、`batch read/check`、`process list`）。**因此「需要跑命令/脚本的查探」是否派只读 step，必须在派单前由主 agent 判断** —— 要跑代码/脚本的活不派只读 step（自己做，或派 `readonly: false` 的 step，代价是串行 + 过写审批）。
 
 ### 2.3 悬空 `tool_calls` 以 `role: "tool"` 闭合，绝不追加 `role: "user"`
 主会话 `turn-loop.mjs` 在调用 `executeToolCalls` 前，已把当轮含 `tool_calls` 的 `assistant` 消息写入 `parent.history.at(-1).messages`。分叉克隆 `parent.history` 后，对这条悬空 `assistant` 消息中的每一个 `tool_call_id` 补齐对应的 `role: "tool"` 消息：
@@ -38,7 +38,7 @@
 - 命中当前 `ctx._toolCallId` 的条目写入 `[step fork active]` 执行指令（含 `goal`、`readonly`、`verify`、`maxTurns`）。
 - 同轮并列的其他 `tool_call_id` 写入简短占位 `[deferred to parent turn — focus only on your active step]`，保证严格配对校验的 Provider 合法通过。
 
-**关键根因**：`context-push.mjs` 的 `assembleRequestMessages` 会把 A 段其余 9 格（`turnBlock`）附加在 `line.findLastIndex(m => m?.role === "user")` 处。若分叉在尾部追加一条新的 `role: "user"` 消息，`turnAt` 会后移，导致原主会话最后一条 user 消息的文本发生变化，从而提前击穿整条前缀缓存。以 `role: "tool"` 承载分叉指令使 `headAt` 与 `turnAt` 索引恒定不变。
+**关键根因**：`context-push.mjs` 的 `assembleRequestMessages` 把 A 段其余 8 格（`turnBlock`）并成一块、作为末尾独立一条 user 消息追加（`CONTEXT-COMPACTION.md` §1「注入贴在哪一条消息上」）。若分叉在尾部追加一条新的 `role: "user"` 消息，它会排进对话段、改写请求后缀而击穿整条前缀缓存。以 `role: "tool"` 承载分叉指令使既有对话字节与 `headAt` 索引恒定不变。
 
 ### 2.4 冻结三段注入且跨分钟不覆写 `time` 格
 分叉浅拷贝主会话当刻的 `_sessionHead`、`_retained`、`_inject`，并置 `_forkedStep = true` 与空 `_pendingInject`。`agent/run-stages.mjs` 的 `injectTurnReminders` 在 `agent._forkedStep === true` 时跳过 `syncPlanSlot(agent)` 与 `pushTimeReminder(agent)`，避免分叉运行修改 `_inject["plan"]` 或 `_inject["time"]` 槽位而击穿前缀缓存；同时分叉不借用 `planMode: true`。
@@ -47,9 +47,7 @@
 
 分叉是同一段对话的延续，压缩在分叉里必须看到与主会话同一份状态。`buildForkedAgent` 因此另继承九个字段：`tasks` ∥ `goal` ∥ `_turns` ∥ `_compactCheckpoint` ∥ `_tok` ∥ `_tokRatio` ∥ `_slot` ∥ `_logId` ∥ `_sessionStart`。
 
-**为什么必须继承 `tasks`**：分叉不走 `createAgent` 的构造初值、不走 `session-lifecycle.mjs` 的槽装回、也不走 `task` 工具——三条赋值面一条都不经过它，所以分叉的 `tasks` 恒缺。读面已由 `Array.isArray(agent.tasks) ? agent.tasks : []` 守卫（`CONTEXT-COMPACTION.md` §6.1），缺字段不再抛；继承的理由是**分叉与主会话看到同一份任务表**：压缩后的任务表回注块在分叉里必须贴出主会话那张表，否则模型在分叉内压过一次之后丢掉任务清单。
-
-**改动前的实测形态**（本批修复的缺陷，留作回归判据）：守卫与继承都缺位时，分叉内每一次成功的摘要都会在切完线之后抛 `TypeError: Cannot read properties of undefined (reading 'length')`，被 `compressIfNeeded` 读成「摘要失败」，再走一遍 `compressFallback`：第二次切同一条线，并把刚写好的摘要换成降级文本——第二次切时 `_usageAt` 还停在切前的线上，于是抛 `flatIndexOf: invalid msg …`。
+**为什么必须继承 `tasks`**：分叉不走 `createAgent` 的构造初值、不走 `session-lifecycle.mjs` 的槽装回、也不走 `task` 工具——三条赋值面一条都不经过它，所以分叉的 `tasks` 恒缺。读面已由 `Array.isArray(agent.tasks) ? agent.tasks : []` 守卫（`CONTEXT-COMPACTION.md` §6.1），缺字段不再抛；继承的理由是**分叉与主会话看到同一份任务表**：压缩时并入压缩摘要正文的任务表快照在分叉里必须取主会话那张表，否则模型在分叉内压过一次之后丢掉任务清单。
 
 **为什么必须继承 `_compactCheckpoint`**：分叉的第一次压缩会传 `previousSummary: null`，合并摘要丢掉主会话此前压出来的全部事实（`CONTEXT-COMPACTION.md` §6.2）。缺 `_tok` ∥ `_tokRatio` 让估算退回中性值 1，压缩判定比主会话偏晚。缺 `_slot` ∥ `_logId` ∥ `_sessionStart` 则让分叉压缩后重写的会话头块少掉 `· slot: <值>` 一项、压缩轨迹丢掉 child ∥ session 关联。
 
@@ -70,5 +68,5 @@
 
 1. **字节级前缀等价**：`assembleRequestMessages(forkAgent, { systemPrompt, toolsDeclared })` 的前 `N` 条消息（含主会话末尾 `assistant(tool_calls)`）与主会话逐字节完全一致，且 `headAt`/`turnAt` 未偏移。
 2. **上下文与持久化隔离**：分叉内新增消息绝不进入 `parent.history` 或 `parent._fullHistory`；文件修改足迹经 `mergeChildMutations` 完整回流。
-3. **护栏与装配边界**：嵌套 `step` 被拒；`readonly: true` 拦截写工具且被判为只读/并行；工程模式主代理仅装配只读变体 `stepReadTool` 且运行期拒绝写参；工程/普通子代理（`depth > 0`）均不装配 `step`。
+3. **护栏与装配边界**：嵌套 `step` 被拒；`readonly: true` 拦截写工具（含 `bash`/`execute` 全拦、无命令级白名单）且被判为只读/并行；工程模式主代理仅装配只读变体 `stepReadTool` 且运行期拒绝写参；工程/普通子代理（`depth > 0`）均不装配 `step`。
 4. **实测缓存命中**：在真实 DeepSeek 端点上，主会话累积数千 token 上下文后发起 `step`，分叉首轮实测 `prompt_cache_hit_tokens` 显著命中主会话前缀。

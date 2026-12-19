@@ -1,5 +1,5 @@
 /**
- * Google 渠道的搜索接地（`PROVIDER.md` §6.32）：`providers[].grounding === true` 时请求带
+ * Google 渠道的搜索接地（`PROVIDER.md` §10.1 搜索接地）：`providers[].grounding === true` 时请求带
  * `google_search` 内置工具，响应里的 `groundingMetadata` 收成 `result.grounding`。
  * 纯函数面：请求三段走导出的 `buildToolList` / `buildToolConfig`，响应段喂假 SSE 流——零网络。
  * 与 functionDeclarations 同发必须带 `toolConfig.includeServerSideToolInvocations` 是上游实测约束

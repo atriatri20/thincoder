@@ -37,14 +37,14 @@ import { getSessionId, manifestPath, slotPath, writeSessionFile } from "./sessio
 // 认领面（2026-09-28 拆分外提——见头注）：本档 import `staleClaims` 供 dropStaleClaims 取用，
 // 并在下方 re-export 全族保既有 import 面。
 import { staleClaims } from "./session-slot-claims.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：拒写 / 读回失败两处写时点。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：拒写 / 读回失败两处写时点。
 import { logEvent } from "./log.mjs"
 
 /** Extract slot metadata from history (shared by slotDigest and loadSlotMeta) */
-export function extractSlotMeta(history, activeProvider, updatedAt, title = "") {
+export function extractSlotMeta(history, activeProvider, updatedAt, title = "", tokens = null) {
   const userMsgs = history.filter(isRealUserMsg)
   const first = userMsgs[0]?.content ?? ""
-  return {
+  const meta = {
     messageCount: history.length,
     turnCount: userMsgs.length,
     firstMessage: first.slice(0, 80),
@@ -52,6 +52,10 @@ export function extractSlotMeta(history, activeProvider, updatedAt, title = "") 
     updatedAt: updatedAt ?? Date.now(),
     title,
   }
+  // GH#35（2026-12-07）：会话级用量聚合——**有值才带**（老槽 / 从未拿到 usage ⇒ 键缺席 = 未知，
+  // 禁回填 0：0 与「不知道」在成本核算里是两件事）。形状 = `usage-totals.mjs` 的聚合对象。
+  if (tokens && typeof tokens === "object") meta.tokens = tokens
+  return meta
 }
 
 /** Extract preview summary from session data for manifest storage (with current timestamp)
@@ -61,7 +65,9 @@ export function extractSlotMeta(history, activeProvider, updatedAt, title = "") 
  *  #503：`ts` 经打点单源 `digestTs(mtimeMs)`——`mtimeMs`（可选）= 该档保存面**写后**取的 mtime
  *  （地板）；缺省 / 不可得 ⇒ 裸墙钟回溯（旧调用点零改）。 */
 export function slotDigest(data, mtimeMs) {
-  const meta = extractSlotMeta(data.history ?? [], data.activeProvider, data.updatedAt, data.title ?? "")
+  // GH#35：用量聚合在槽数据里叫 `usageTotals`，在清单摘要里输出为 `tokens`（一个来源、两个名字：
+  // 槽是数据面、清单是读数面）。缺键 ⇒ 摘要里也不带该键。
+  const meta = extractSlotMeta(data.history ?? [], data.activeProvider, data.updatedAt, data.title ?? "", data.usageTotals ?? null)
   if (data.activeModel) meta.activeModel = data.activeModel
   if (data.createdBy) meta.createdBy = data.createdBy
   return { ts: digestTs(mtimeMs), ...meta }

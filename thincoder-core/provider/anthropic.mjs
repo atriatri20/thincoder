@@ -36,7 +36,7 @@ export function normalizeTools(tools) {
   }))
 }
 
-// PROVIDER.md §6.27 常量：告警码唯一发射点 = R7 分支；占位文案由批内单测逐字锁定。
+// PROVIDER.md §2.1 四条 transport 的请求形制 常量：告警码唯一发射点 = R7 分支；占位文案由批内单测逐字锁定。
 const TOOL_ARGS_MALFORMED = "anthropic-tool-args-malformed"
 const CONTINUED_HISTORY_TEXT = "[conversation continued from the history below]"
 const EMPTY_TOOL_RESULT = "(no output)"
@@ -94,7 +94,7 @@ function toolResultsFirst(blocks) {
 }
 
 /**
- * PROVIDER.md §6.27：OpenAI 形态会话历史 → Anthropic Messages API 形态（纯函数）。
+ * PROVIDER.md §2.1 四条 transport 的请求形制：OpenAI 形态会话历史 → Anthropic Messages API 形态（纯函数）。
  * 返回 `{ messages, warnings }`（I5 ∥ I6）；入参零写——历史是四条通道共用的持久表示。
  * system 已由 `chat()` 抽到顶层（R1），本函数只处理其余消息。
  */
@@ -153,6 +153,48 @@ export function convertMessages(messages) {
   return { messages: out, warnings }
 }
 
+/** GH#37：Anthropic 思考载荷。上游实测（GitHub issue #37 附读数，同一网关 claude-sonnet-5-5 / opus-5-5）：
+ *  `{type:"adaptive"}` ⇒ 真思考（thinking_tokens sonnet 76 / opus 70，块带 signature）；
+ *  `{type:"between_tools"}` ⇒ 200 但 thinking_tokens=0（静默不思考）；
+ *  `{type:"enabled", budget_tokens:N}` ⇒ 200 但 budget 被忽略、thinking_tokens=0。
+ *  ⇒ 唯一可用表达是 adaptive，且它与非默认 temperature 互斥（同请求 400
+ *  「does not support non-default temperature」）——故发它时必须删 temperature。
+ *  判据：显式关（`thinking === null` ∥ `{type:"disabled"}`）⇒ 不发；档位非空且非 "none" ⇒ adaptive；
+ *  其余 ⇒ 不发（Anthropic 缺省即不思考，不发就是关）。adaptive 由模型自决思考量，档位不调深度。 */
+export function resolveAnthropicThinking(modelParams) {
+  if (modelParams?.thinking === null) return null
+  const thinkType = modelParams?.thinking?.type
+  if (thinkType === "disabled") return null
+  // 三条写面的「开」标记落在**不同字段**上（评审 #3 逐条核过原文）：CLI `/think on` 同时写
+  // `thinking:{type:"adaptive"}` 与 `reasoningEffort:"high"`；ACP 的 `applyConfigOption` 在
+  // `case "thinking"` 只写 `thinking:{type:spec.thinkEnabledValue}`；VSC 的 `resolveReasoningMode("enabled")`
+  // 非 effort 族同样只写 thinking。只认 effort 会让后两条写面一个思考字段都不发 —— UI 显 ON、服务端不思考，
+  // 正是 GH#37 的原样复现。故任何非 "disabled" 的 type 值也算开：adaptive 是 Anthropic 唯一可用的开形。
+  if (typeof thinkType === "string" && thinkType !== "") return { type: "adaptive" }
+  const effort = modelParams?.reasoningEffort
+  if (typeof effort !== "string" || effort.trim() === "" || effort === "none") return null
+  return { type: "adaptive" }
+}
+
+/** GH#36：Anthropic prompt caching 断点（官方上限 4 个）。断点落在「稳定前缀的末尾」：
+ *  tools 末项与最后两条消息的末块。实测（issue 附，同一 3527 token 前缀连发两次）：
+ *  不带断点两次 input 均 3527、cache_read 恒 0；带断点第 2 次 input 16、cache_read 3511。
+ *  **不动 system**：它的线上形态是字符串，改成块数组只为多挂一个断点，却改变了请求体的既有形状
+ *  （既有集成断言 `body.system` 是 persona 文本）；而 Anthropic 的断点语义是「到此为止的前缀」——
+ *  tools 末项那一个断点已经把 system 与 tools 一起覆盖，少标一个不损失缓存范围。
+ *  不加开关：cache_control 是 Anthropic 正式特性；前缀不足 1024 token 时上游不缓存也不加收
+ *  （短会话零代价），而不发断点让长会话按 7–8 倍全价重发历史。就地改写并返回同一个 body。 */
+export function applyCacheBreakpoints(body) {
+  const ephemeral = () => ({ type: "ephemeral" })
+  if (Array.isArray(body.tools) && body.tools.length > 0) body.tools[body.tools.length - 1].cache_control = ephemeral()
+  const msgs = Array.isArray(body.messages) ? body.messages : []
+  for (const msg of msgs.slice(-2)) {
+    if (typeof msg.content === "string") msg.content = [{ type: "text", text: msg.content }]
+    if (Array.isArray(msg.content) && msg.content.length > 0) msg.content[msg.content.length - 1].cache_control = ephemeral()
+  }
+  return body
+}
+
 /** Build and send an Anthropic chat request. Returns the same shape as core.mjs chat.
  *  2026-08-31 会诊 #6：接入 rateGate/recordRate + 429 Retry-After 单次重试
  *  （原实现完全绕过 TPM/RPM 闸门与记账——用户配了 tpm 以为受控实际不受控）。
@@ -169,7 +211,7 @@ export async function chat(provider, { messages, tools, onToken, onReasoning, on
     }
   }
 
-  // PROVIDER.md §6.27：OpenAI 形态历史 → Messages API 形态（system 抽离之后、请求体组装之前）
+  // PROVIDER.md §2.1：OpenAI 形态历史 → Messages API 形态（system 抽离之后、请求体组装之前）
   const { messages: adaptedMessages, warnings } = convertMessages(chatMessages)
 
   const spec = specForModel(provider.model)
@@ -197,10 +239,19 @@ export async function chat(provider, { messages, tools, onToken, onReasoning, on
     body.temperature = t
   }
 
+  // GH#37：思考载荷（adaptive）——它与非默认 temperature 互斥，故发它时删掉刚设的 temperature。
+  const thinking = resolveAnthropicThinking(modelParams)
+  if (thinking) {
+    body.thinking = thinking
+    delete body.temperature
+  }
+  // GH#36：prompt caching 断点（system / tools / 末两条消息）。放在 body 全部组装完之后。
+  applyCacheBreakpoints(body)
+
   // 2026-09-01：FETCH_TIMEOUT_MS 常量退役（绝对墙钟废除）——anthropic/responses 经 core.mjs 的
 // effectiveFetchTimeoutMs 共用；响应头阶段 600s 默认，body 阶段 idle 超时。
   const headers = {
-    ...withUserAgent(provider.headers), // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §6.17）；内置头在后故同名胜出
+     ...withUserAgent(provider.headers), // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §8 请求头）；内置头在后故同名胜出
     "Content-Type": "application/json",
     "x-api-key": provider.apiKey,
     "anthropic-version": ANTHROPIC_VERSION,

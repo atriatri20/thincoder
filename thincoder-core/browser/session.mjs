@@ -14,9 +14,13 @@
  * `headless` = **共享浏览器的首开属性**（§12「模式」条）：池内已在跑 ⇒ 沿用生效值并在回执尾行告知，不报错；
  * 模式注记与重开注记同写一位（`sealNote`），两条同时待发时分两行发出。空闲 15 分钟 = 摘自己（KD-8）
  * ——仍有活条目则浏览器留着，末个用者才关。
- * 动作实施层 = `actions.mjs`（基线八）+ `input-actions.mjs`（新七）+ `clipboard.mjs` + `session-state.mjs`
- * （会话态六形）——经会话句柄取能力，不 import 本档（DAG 单向：`session → {actions, input-actions, clipboard,
- * session-state} → {input, snapshot, cdp}`；`session → queue`，§5）。
+ * 动作实施层 = `actions.mjs`（基线）+ `input-actions.mjs`（输入七）+ `clipboard.mjs` + `session-state.mjs`
+ * （会话态六形）+ `page-logs.mjs`（可观测两形 + dialog 自动兜底）+ `form-actions.mjs`（select ∥ upload）
+ * + `nav-actions.mjs`（back ∥ resize ∥ find）——经会话句柄取能力，不 import 本档
+ * （DAG 单向：`session → {actions, input-actions, clipboard, session-state, page-logs, form-actions,
+ * nav-actions} → {input, snapshot, cdp}`；`session → queue`，§5）。
+ * dialog 兜底（KD-32）= `page-logs` 订阅 `Page.javascriptDialogOpening` 后自动保守关闭；本档在
+ * `runSerial` 前后取计数差 ⇒ 该动作回执尾行注记（页面弹过一次 dialog 而被取消，模型要看得见）。
  *
  * 注入缝（N-BT6）：`_deps.openBrowser` ∥ `_deps.killBrowser` ∥ `_deps.saveShot`——缺省 null ⇒
  * 回落真实现（`??`）；用例注入后 `finally` 还原。共享池的注入缝在 `pool.mjs`。
@@ -26,6 +30,9 @@ import { join } from "node:path"
 import { ACTIONS } from "./actions.mjs"
 import { CLIPBOARD_ACTIONS } from "./clipboard.mjs"
 import { INPUT_ACTIONS } from "./input-actions.mjs"
+import { NAV_ACTIONS } from "./nav-actions.mjs"
+import { OBSERVABILITY_ACTIONS, pageLogs } from "./page-logs.mjs"
+import { FORM_ACTIONS } from "./form-actions.mjs"
 import { SESSION_STATE_ACTIONS } from "./session-state.mjs"
 import { DEFAULT_CALL_TIMEOUT_MS, connectCdp } from "./cdp.mjs"
 import { browserPaths, killBrowser } from "./launch.mjs"
@@ -90,7 +97,7 @@ async function openBrowserReal({ headless }) {
     let conn = null
     try {
       conn = await runFrame("connect CDP", () => connectCdp(joined.wsUrl))
-      for (const domain of ["Page.enable", "Runtime.enable", "Network.enable"]) {
+      for (const domain of ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable"]) {
         await runFrame(domain, () => conn.call(domain, {}, { timeoutMs: ENABLE_CALL_MS }))
       }
     } catch (e) {
@@ -124,6 +131,7 @@ function resetState() {
   state.lastActivityAt = 0
   pages.reset()
   state.net = { inflight: new Set(), lastEventAt: 0 }
+  pageLogs.reset() // 会话级环与 dialog 计数同拍复位（§2.2 console / network 行 —— 跨会话的旧日志不得冒充新会话的事实）
 }
 
 function armIdle() {
@@ -241,6 +249,7 @@ async function ensureSession(wanted) {
   opened.cdp.on("Network.loadingFinished", (p) => { net.inflight.delete(p.requestId); net.lastEventAt = Date.now() })
   opened.cdp.on("Network.loadingFailed", (p) => { net.inflight.delete(p.requestId); net.lastEventAt = Date.now() })
   attachSessionHealth(opened.cdp)
+  pageLogs.attach(opened.cdp) // 事件订阅（console ∥ network ∥ dialog）——连接断后监听器随连接消失，重开时重订阅
   registerExitHook()
   armIdle()
 }
@@ -436,7 +445,7 @@ const sessionHandle = {
 
 // ── 分发表 ∥ 入口 ────────────────────────────────────────────────────────────
 
-const ACTION_TABLE = { ...ACTIONS, ...INPUT_ACTIONS, ...CLIPBOARD_ACTIONS, ...SESSION_STATE_ACTIONS }
+const ACTION_TABLE = { ...ACTIONS, ...INPUT_ACTIONS, ...CLIPBOARD_ACTIONS, ...SESSION_STATE_ACTIONS, ...OBSERVABILITY_ACTIONS, ...FORM_ACTIONS, ...NAV_ACTIONS }
 
 async function dispatchAction(action, args, ctx) {
   const handler = ACTION_TABLE[action]
@@ -454,14 +463,27 @@ function sealNote(receipt) {
 
 async function runSerial(action, args, ctx, ctl) {
   ctl.failIfAborted() // 排队期已到点 ⇒ 动作从未起执行（无展开）
+  const dialogsBefore = pageLogs.dialogCount() // KD-32：本动作期内新弹了几次 dialog（动作串行 ⇒ 前后取差即准）
   try {
-    return sealNote(await dispatchAction(action, args, ctx))
+    const receipt = await dispatchAction(action, args, ctx)
+    noteDialogsSeen(dialogsBefore)
+    return sealNote(receipt)
   } catch (e) {
+    noteDialogsSeen(dialogsBefore)
     if (e?.pageReceipt) return sealNote(await failureReceipt(e.message))
     throw e
   } finally {
     if (state.cdp) armIdle() // 任何动作重置空闲计时（KD-8）
   }
+}
+
+/** dialog 兜底注记（KD-32）：本动作期内有 dialog 弹出并被自动关闭 ⇒ 回执尾行明说。
+ *  不注记的后果：页面走了「用户点了取消」那条分支，而模型看到的是取消后的页面态 —— 它会当成原生状态。
+ *  失败腿同样注记（dialog 常与失败同现：页面阻塞后预算到点）。 */
+function noteDialogsSeen(before) {
+  const seen = pageLogs.dialogCount() - before
+  if (seen <= 0) return
+  pushNote(`[note: ${seen} javascript dialog(s) appeared during this action and were dismissed automatically (accept:false — the page saw "cancel"); page state may reflect that path]`)
 }
 
 /** 动作入口：串行队列 + 单时钟动作预算（§2.9——deadline 自入队起算；批并行调用按调用序排队）。

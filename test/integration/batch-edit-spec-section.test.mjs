@@ -55,7 +55,7 @@ test("CLI 7-10 正常 · 设计席把 §2 里一行已作废的判据就地换�
   assert.ok(before.includes(OBSOLETE), "前置：作废判据那一行在 §2 段体里")
 
   const receipt = await batchTool(BATCH_REL).execute(
-    { action: "edit", segment: "§2", oldText: OBSOLETE, newText: REPLACEMENT },
+    { action: "edit", segment: "§2", old_string: OBSOLETE, new_string: REPLACEMENT },
     ctx,
   )
   const after = readRecord(root)
@@ -89,7 +89,7 @@ test("CLI 7-10 错误 · 同一句在 §2 段体出现两处 ⇒ 锚不唯一，
 
   let message = null
   try {
-    await batchTool(BATCH_REL).execute({ action: "edit", segment: "§2", oldText: OBSOLETE, newText: REPLACEMENT }, ctx)
+    await batchTool(BATCH_REL).execute({ action: "edit", segment: "§2", old_string: OBSOLETE, new_string: REPLACEMENT }, ctx)
   } catch (e) {
     message = e.message
   }

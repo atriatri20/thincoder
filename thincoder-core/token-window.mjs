@@ -82,7 +82,7 @@ export function keepTailSize(provider, historyLen, settings) {
   // provider is guaranteed at every call site (runAgent always builds one); the window below
   // degrades to DEFAULT_SPEC (256K) only if provider is somehow absent — acceptable
   // because the 40% history cap still bounds the tail. The modelContext override
-  // (K units) is honored here (PROVIDER.md §6.15: tail formula follows the window).
+  // (K units) is honored here (PROVIDER.md §6 窗口解析链：五层: tail formula follows the window).
   // 窗口 = **有效窗口**（§2.1/§4）= min(模型窗口, 档位上限)——它是尾预算的输入，档位参与。
   // `settings` = 整份 config（读 `modelContext` ∥ `agent.contextCaps`）——2026-12-03 批起从会话源取，不读 provider 条目。
   // 它是**条数上限**，不是预算：一条消息的体量跨三个数量级，条数推不出容量（§4）。
@@ -253,7 +253,10 @@ export function faceEstimate(agent, extras) {
     (Array.isArray(agent?._retained) ? agent._retained : []).map((e) => e?.message).filter(Boolean),
   )
   const slots = Array.isArray(agent?._inject) ? agent._inject : []
-  const inject = estimateTokens(slots.filter(Boolean))
+  // 落线（#325）：已落线的 A 段块文本进了 history（`_committedTurnBlock`）——inject 里扣掉它，避免同一份双算。
+  const committedBlock = typeof agent?._committedTurnBlock === "string" && agent._committedTurnBlock
+    ? estimateText(agent._committedTurnBlock) : 0
+  const inject = Math.max(0, estimateTokens(slots.filter(Boolean)) - committedBlock)
   const summarySlot = slots[INJECT_SLOTS.indexOf("compaction-summary")]
   const compactionSummary = summarySlot ? estimateTokens([summarySlot]) : 0
   const pending = estimateTokens((Array.isArray(agent?._pendingInject) ? agent._pendingInject : []).filter(Boolean))

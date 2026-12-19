@@ -80,6 +80,14 @@ export function describeToolArgs(name, args) {
     case "git": return [a.action, a.ref, a.name, a.message].filter(Boolean).map(String).join(" ").slice(0, 60)
     case "batch": {
       const action = String(a.action ?? "")
+      // edit/append 带写入参数摘要（2026-12-14 #249：摘要行是串读下游放大器——与 edit 族同口径点名参数）
+      if (action === "edit" && a.old_string) {
+        const frag = String(a.old_string).replace(/\s+/g, " ").trim().slice(0, 24)
+        return `edit ${String(a.segment ?? "?")} "${frag}"`.slice(0, 64)
+      }
+      if (action === "append" && typeof a.text === "string") {
+        return `append ${String(a.segment ?? "?")} +${a.text.length} chars`.slice(0, 64)
+      }
       if (action === "update" && Array.isArray(a.entries)) {
         const segs = a.entries.map((e) => String(e?.segment ?? "?")).slice(0, 6).join(", ")
         const more = a.entries.length > 6 ? ` +${a.entries.length - 6}` : ""

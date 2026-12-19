@@ -1,5 +1,5 @@
 /**
- * provider/responses.mjs — OpenAI Responses API transport（2026-08-31，PROVIDER.md §13）
+ * provider/responses.mjs — OpenAI Responses API transport（2026-08-31，PROVIDER.md §2.2）
  *
  * format: "responses"。双轨设计：
  *  - 本地消息历史仍由 agent 层全量提供（事实源不变）；本 transport 只决定"怎么发"。
@@ -240,7 +240,7 @@ export async function chat(provider, { messages, tools, onToken, onReasoning, on
   // 预算面 = `buildBody` 已算好的同一个对象（§2.2）；判据优先取整量实测（§2.5）——不另算第二份。
   assertPromptFits(provider, estPrompt, logCtx, budget, measuredPrompt)
   await rateGate(provider, estimated, onWait, signal)
-  // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §6.17）：定制头在前、内置头在后——同名内置头胜出（三处 fetch 共用）
+  // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §8 请求头）：定制头在前、内置头在后——同名内置头胜出（三处 fetch 共用）
   const headers = { ...withUserAgent(provider.headers), "Content-Type": "application/json", Authorization: `Bearer ${provider.apiKey}` }
 
   // round2 复验 #1（2026-08-31）：retry 层对 4xx 非可重试是 throw 而非返回——

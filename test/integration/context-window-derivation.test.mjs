@@ -177,8 +177,8 @@ test("CLI 68 压缩线随窗口不降、输出预留按窗口等比缩小并封�
   const cwd = mkdtempSync(join(tmpdir(), "ctx-line-monotonic-"))
   t.after(() => removeTempDirBestEffort(cwd))
   const provider = { model: "deepseek-flash" }
-  const caps = { tiny: 512, normal: 1024, engineering: 1024 }
-  for (const mode of ["tiny", "normal", "engineering"]) {
+  const caps = { tiny: 512, normal: 1024, engineering: 1024, tangping: 1024 }
+  for (const mode of ["tiny", "normal", "engineering", "tangping"]) {
     const agent = createAgent({ provider, tools: [], config: { agent: { mode, planningNextMoves: false }, modelContext: { "deepseek-flash": 1024 }, traces: { enabled: false } }, cwd, history: [] })
     const cache = ctxCacheOf(agent, null)
     const window = caps[mode] * 1024
@@ -201,12 +201,12 @@ test("CLI 68B 档位上下文上限三键：缺键取 512/1024/1024，显式 128
     assert.equal(policyBudget(provider, undefined, undefined, { modelContext: { "deepseek-flash": 1024 } }).window, k * 1024, `${mode} 档缺键 ⇒ 缺省 ${k}K`)
   }
 
-  // ② 显式 128（三档同一张表）：窗口 = 128K，模型窗口 1024K 更大 —— 上限赢。
-  for (const mode of ["tiny", "normal", "engineering"]) {
+   // ② 显式 128（四档同一张表）：窗口 = 128K，模型窗口 1024K 更大 —— 上限赢。
+   for (const mode of ["tiny", "normal", "engineering", "tangping"]) {
     const agent = createAgent({
       provider: { model: "deepseek-flash" },
       tools: [], cwd, history: [],
-      config: { agent: { mode, contextCaps: { tiny: 128, normal: 128, engineering: 128 } }, modelContext: { "deepseek-flash": 1024 }, traces: { enabled: false } },
+      config: { agent: { mode, contextCaps: { tiny: 128, normal: 128, engineering: 128, tangping: 128 } }, modelContext: { "deepseek-flash": 1024 }, traces: { enabled: false } },
     })
     assert.equal(policyBudget(agent.provider, undefined, undefined, agent.config).window, 128 * 1024, `${mode} 档显式 128K ⇒ 窗口 131,072`)
   }
@@ -231,7 +231,7 @@ test("CLI 68B 档位上下文上限三键：缺键取 512/1024/1024，显式 128
   _setConfigPathForTest(cfgPath)
   t.after(() => { _resetConfigPathForTest(); removeTempDirBestEffort(proj) })
   const loaded = loadConfig()
-  assert.deepEqual(loaded.agent.contextCaps, { tiny: 512, normal: 1024, engineering: 2048 }, "0 与 \"abc\" 回落缺省键，2048 照收")
+  assert.deepEqual(loaded.agent.contextCaps, { tiny: 512, normal: 1024, engineering: 2048, tangping: 1024, naked: 1024 }, "0 与 \"abc\" 回落缺省键，2048 照收，tangping ∥ naked 补键取缺省 1024（resolveContextCaps 按 WORK_MODES 补齐缺档）")
   assert.equal(policyBudget(loaded.provider, undefined, undefined, loaded).window, 524_288, "tiny 档 + contextCaps.tiny 非法 ⇒ 缺省 512K")
   assert.equal(readFileSync(cfgPath, "utf8").includes("\"tiny\": 0"), true, "磁盘原文逐字仍写着用户手写的 0（装载只动内存镜像）")
 

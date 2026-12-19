@@ -11,11 +11,12 @@
  * 在飞 ∥ 写门基底集 = 候选并集（`batchDocBases`）；**零变面** = 绝对路径照旧、三个错误文案逐字、
  * 「参数在 + 路径可读」判据句、`ok` / `none` 两态。
  * **基底自有项目根分支 + 基底相对单段收窄**（条 6 · 2026-10-05 · #942）= 逐基底 `owningProject` 恰一落点收 ∥ 多落点显式拒（`ambiguousLandingError`）；基底相对分支限单段（多段串不二次拼接）。
+ * **读面可执行下一步**（2026-12-09 · #203）= `resolveBatchDocPath` 的 ambiguous 支在 `Candidates:` 之后追加显式形指引（候选首项的 `<root>/docs/batches/<file>.md` 作例），既有文案逐字保留、只追加在后 —— 与同档 `workspaceCreateError` 的既有做法对齐，口径同 §2.6「新信息只追加」。条 5 那句「三个错误文案逐字」约束的是该次改动自身，本次追加不违反它。
  *
  * 依赖（KD-4 单向）：本档为**叶档**——只 import `node:*` 与 `../manifest.mjs`；主档 re-export 保既有面。
  */
 import { existsSync, statSync } from "node:fs"
-import { isAbsolute, parse, relative, resolve, sep } from "node:path"
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path"
 
 import { docRootBase, docRootPaths, owningProject, projectRootView, readManifest, resolveProjectRoot } from "../manifest.mjs"
 // 候选序单源 = 统一解析层（`docs/core/design/PATH-RESOLUTION.md` §2.2）；本档只留本面参数与落位判据。
@@ -160,6 +161,23 @@ export function resolveBatchReadPath(cwd, given) {
 }
 
 /**
+ * ambiguous 候选的可执行下一步（评审 #203 第 1 条收窄）：ambiguous 有两个来源，候选的**类型**不同——
+ * 工作区锚支（`path-resolve.mjs` 的 `candidates: [...view.candidates]`）给的是**项目根目录**，
+ * bases 多落点支（`candidates: baseHits`）给的是**已存在的文件绝对路径**。对目录拼 `docs/batches/<file>.md`
+ * 是指引；对文件拼则是造一个不存在的形，照抄者再被拒一次 —— 正是本面要修的失败。
+ * 故按文件系统实读分流（`statSync().isDirectory()`，确定性读数、零推断）：目录 ⇒ 给示例形；
+ * 文件 ⇒ 只叫它显式选一个，不造示例。
+ */
+function ambiguousNextStep(candidates) {
+  const first = Array.isArray(candidates) ? candidates[0] : null
+  if (!first) return ""
+  try {
+    if (statSync(first).isDirectory()) return ` — pass one explicitly (an absolute path under a project, e.g. "${join(first, "docs", "batches", "<file>.md")}").`
+  } catch { /* 读不到 ⇒ 当非目录处置，不造示例 */ }
+  return " — pass one of these paths explicitly."
+}
+
+/**
  * 批次档路径门禁（评审侧 `BATCH-RECORD.md` §4.2 口径 = **「若传则须可读」**）：空 / 非字符串 / 不可读 → throw。
  * 非空且可读 → 返回绝对路径（`\` 归一——照 `files` / `batchDoc` spawn 门先例）。既有文案逐字在前，
  * 层的同名候选 / 候选全列**追加在后**（§2.6：新信息只追加）。
@@ -174,7 +192,7 @@ export function resolveBatchDocPath(cwd, given) {
   if (r.state === "resolved" && readableFile(r.abs)) return r.abs
   const hint = r.state === "dangling"
     ? (danglingSameNameHint(r) ? ` ${danglingSameNameHint(r)}` : "")
-    : r.state === "ambiguous" ? ` Candidates: ${r.candidates.join(" ∥ ")}` : ""
+    : r.state === "ambiguous" ? ` Candidates: ${r.candidates.join(" ∥ ")}${ambiguousNextStep(r.candidates)}` : ""
   throw new Error(`batchDoc is not a readable file: ${raw} — pass the path of the batch record currently in flight (a path that resolves to an existing file), or omit the parameter when no batch record is in flight.${hint ? `；${hint.trim()}` : ""}`)
 }
 

@@ -49,19 +49,22 @@ ssh -i $k thincoder@10.0.0.5 "cd ~/thincoder-server-deploy && docker compose up 
 
 ```powershell
 $k = "$env:USERPROFILE\.ssh\thincoder_ecs"
-ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -o /dev/null -w 'healthz=%{http_code}\n' http://127.0.0.1:8787/healthz"
-ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -o /dev/null -w 'client/me=%{http_code}\n' http://127.0.0.1:8787/api/client/me"
-ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' -o /dev/null -w 'client/login=%{http_code}\n' http://127.0.0.1:8787/api/client/login"
+# healthz 这条不丢体（它要读 `status` 与 `db` 两字段）；另两条只判码，仍丢体
+ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -w '\nhealthz=%{http_code}\n' http://10.0.0.5:8787/healthz"
+ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -o /dev/null -w 'client/me=%{http_code}\n' http://10.0.0.5:8787/api/client/me"
+ssh -i $k thincoder@10.0.0.5 "curl -s -m 5 -X POST -H 'Content-Type: application/json' -d '{}' -o /dev/null -w 'client/login=%{http_code}\n' http://10.0.0.5:8787/api/client/login"
 ```
 
 | 探针 | 期望 | 含义 |
 |---|---|---|
-| `GET /healthz` | 200 | 服务与数据库可用；响应体含 `{"status":"ok","db":"ok"}` |
+| `GET /healthz` | 200 | 服务与数据库均可用；体形 `{ status:"ok", version, uptime, db:"ok" }`——**本条不丢体**（`status` 与 `db` 就是判据），另两条只判码故仍丢体 |
+| `GET /healthz` | 503 | **服务在、库不可用**：体 `{ status:"degraded", db:"error" }` = 库探活（`SELECT 1`）失败 ⇒ 查库文件权限 ∥ 磁盘空间 ∥ 进程持有。与 200 同属「服务已起」，不要因它去回滚镜像 |
 | `GET /api/client/me`（无 token） | 401 | 客户面在册，缺凭据被拒 |
 | `POST /api/client/login`（空体） | 400 | 客户登录端点在册，空体被拒 |
 | 任一 404 | 失败 | 路由未进镜像；检查推送与重建步骤 |
+| 任一 `000` | 地址不通，**不是**路由缺失 | 服务只绑 `config.json` 的 `host` 字段，该值可以是任意内网地址而非 loopback ⇒ 目标地址取错就必得 `000`。**判据原文** = `thincoder-server/README.md`「排障（健康检查）」的探活条：`<host>`/`<port>` = `config.json` 同名字段（箱上当次实读值见 §7）。**`000` 与 `404` 分诊**：`000` = 连不上端口（地址错 ∥ 服务未起 ∥ 安全组）；`404` = 连上了但路由不在镜像里。连负对照都 `000` 时按 `404` 去回滚会拆掉一个没坏的部署 |
 
-另从本机把 `127.0.0.1` 换成 `10.0.0.5` 再跑一遍，验证安全组与内网可达性。
+另从本机（不经 ssh）把同一组 URL 重跑一遍，验证安全组与内网可达性；从箱内改打 `http://127.0.0.1:8787/...` 仅在 `host` 配为 `0.0.0.0` 时成立。**文件态配置的空 `host` 不是可达条件而是拒启**（`validateConfig` 抛「配置缺 host」）——「`host` 为空 ⇒ 探 loopback」那支只属镜像 HEALTHCHECK 的自读档路径（`README.md`「排障（健康检查）」末条），两者不可混用。
 
 ## 4. 当前操作：回滚
 
@@ -119,9 +122,9 @@ printf '{"registry-mirrors":["https://docker.1ms.run"]}' | sudo tee /etc/docker/
 
 重启不影响独立的 2375 systemd override；本地盒镜像 `thincoder-sandbox:1` 仍走 §5 的构建与搬运链。
 
-## 7. dated 读数：server 机布局（2026-10-10，未复测）
+## 7. dated 读数：server 机布局（2026-10-10 与 2026-12-11 两次实读，均未复测）
 
-本表只记录当次实读。路径、属主、镜像、容器与旁路状态都可能已变化，操作前须重新实读。
+本表只记录当次实读；行内自带日期的那行以该行日期为准，其余为 2026-10-10 那次。路径、属主、镜像、容器与旁路状态都可能已变化，操作前须重新实读。
 
 | 路径或对象 | 当次读数 | 属主或状态 |
 |---|---|---|
@@ -129,6 +132,7 @@ printf '{"registry-mirrors":["https://docker.1ms.run"]}' | sudo tee /etc/docker/
 | `~/thincoder-server-deploy/` | compose 编排档、环境变量档、`config` 与 `data` 子目录 | 目录 = thincoder；`config/` ∥ `data/` = ecs-user |
 | 镜像 | `thincoder-server:0.1.0`；箱上本机构建，无 registry；compose 只引用不构建 | — |
 | 容器 | `thincoder-server-deploy-server-1`；`restart: unless-stopped`；`8787:8787`；挂载 config 与 data | — |
+| `config.json` 的 `host` | **2026-12-11 实读** = `10.0.0.5`（非 loopback）⇒ §3 三条探针的目标地址必须是它 | 当次读数；改配后须重读 |
 | 旁路进程 | ollama `10.0.0.5:11434`，模型 `bge-m3`；server 的 `embedding.baseURL` 仍指向它 | 当日已停 |
 | 副用 | 桌面 Linux 构建机同在 ha-proxy | 大构建与重装不宜并行 |
 | 镜内运维 CLI | `/home/node/.npm-global/lib/node_modules/@thincoder/server/src/ops/cli.mjs --config /app/config/config.json` | 容器名见本表容器行 |

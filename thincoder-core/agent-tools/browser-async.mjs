@@ -1,7 +1,7 @@
 /**
  * browser-async.mjs — browser 后台动作任务桥（池 ∥ 起跑 ∥ 结算 ∥ 注入 ∥ 杀单点——复用 bg 族单点，D2）。
  * 设计权威 = `docs/core/design/BROWSER-TOOL.md` §2.11（异步通道——F-BT18）∥ §2.9（后台动作仍受动作
- * 预算——timeoutMs 可覆写）∥ §2.10（外部关闭在飞 ⇒ 同因由结算）；批档 = `docs/batches/2026-10-07-browser-async-fix.md` §2。
+  * 预算——timeout 可覆写）∥ §2.10（外部关闭在飞 ⇒ 同因由结算）；批档 = `docs/batches/2026-10-07-browser-async-fix.md` §2。
  *
  * - 形态：`async:true`（depth-0 专项——schema 删参 + 运行期第二道）⇒ ack
  *   `browser#<N> started (running) — <action> <subject>` 即返 ⇒ 后台同队执行（同一串行队列——单页

@@ -48,7 +48,7 @@ export async function runSessionIndex(args, { dir = sessionsRoot(), dbPath = nul
   try {
     if (flags.includes("--rebuild")) {
       clearIndex(db) // 清四表（FTS 同删义务面之一）
-      const r = rebuildAllSessions(db, { dir, now })
+      const r = await rebuildAllSessions(db, { dir, now })
       out(`Session index rebuilt: ${r.changed}/${r.sessions} session file(s) indexed`)
     }
     const onDisk = listSessionFiles({ dir }).length

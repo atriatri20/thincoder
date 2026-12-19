@@ -147,11 +147,11 @@ export function resolveProviders() {
     : []
   for (const p of providers) {
     if (typeof p.baseURL === "string") p.baseURL = p.baseURL.replace(/\/+$/, "")
-    // 2026-10-09 清除批（PROVIDER.md §6.16 M3）：渠道不携模型——一律删，不落任何回退
+    // 2026-10-09 清除批（PROVIDER.md §7 模型选择）：渠道不携模型——一律删，不落任何回退
     delete p.model
     // 2026-11-29 退役（用户裁定）：旧键 `providers[].context` 已从窗口解析链移除，本档不再有它的
     // 归一 ∥ 告警 ∥ 读取面。仍写在配置文件里的该键不参与任何计算——要声明窗口请用 `modelContext`
-    // （按模型，K 单位，PROVIDER.md §6.15）。
+    // （按模型，K 单位，PROVIDER.md §6 窗口解析链：五层）。
   }
   let activeProvider = ""
   if (typeof raw.defaultModel === "string" && raw.defaultModel.includes(":")) {
@@ -247,7 +247,7 @@ export function addProviderEntry({ preset, custom, key, proxy } = {}) {
   // #1027（三端对齐批）：走 proxy 旗——仅真值落键（运行期 = 逐渠 `proxy: true` ∧ 代理 `uri` 在案——无全局闸；2026-10-08）
   if (proxy === true) entry.proxy = true
 
-  // #1062（PROVIDER.md §6.23）：落条与置钥合为**一次**写——单写原子（不被两段写撕开 ⇒ 半状态
+  // #1062（PROVIDER.md §9 onWait 与凭证）：落条与置钥合为**一次**写——单写原子（不被两段写撕开 ⇒ 半状态
   // 不可达）；F5b 冲突 ⇒ 提示串且零落盘（条目 ∥ 钥俱不落）。
   const k = (key || "").trim()
   const r = persistRaw((raw) => {

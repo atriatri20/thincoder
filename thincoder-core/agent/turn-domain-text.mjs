@@ -55,7 +55,7 @@ export const TIMER_TURN_DOMAIN =
  *  本档反向 import 它成环）；注入面 = transient（机器线独有）。Verbatim from the mechanism doc
  *  (single line — no newlines). Content basis = the mechanism doc; landing = eng-coder. */
 export const DIGEST_ACCOUNT_DOMAIN =
-  "[System reminder: digest accounting — for each report listed below as still open, emit exactly one line: \"[digest-ack #<id>] digested — <key points>\" (handled) or \"[digest-ack #<id>] deferred — <reason>\" (not handled). Only \"digested\" closes the account. \"deferred\" leaves it open: the report is delivered again in the next system turn, and each digest round that still leaves it unhandled counts toward escalation — after <limit> such rounds it is escalated with a visible reminder and one final delivery. Still open: <ids>. Do not omit any.]"
+  "[System reminder: digest accounting — for each report listed below as still open, emit exactly one line: \"[digest-ack #<id>] digested — <key points>\" (handled) or \"[digest-ack #<id>] deferred — <reason>\" (not handled). Only \"digested\" closes the account. Those reports are already in this conversation — act on them here; they are not delivered again in a later turn, so do not go fetch them. \"deferred\" leaves the account open, and each digest round that still leaves it unhandled counts toward escalation — after <limit> such rounds it is escalated with a visible reminder and one final delivery. Still open: <ids>. Do not omit any.]"
 
 /** 域文本那一格的存活期，判据一（`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6「回合头的判据一」）：
  *  这一格只活一个请求——从第二个请求起（`turn ≥ 1`）一律清 `turn-domain`，三族同判。投递物进 B 段、

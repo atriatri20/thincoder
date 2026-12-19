@@ -10,7 +10,7 @@ import { scanVectors, createTopK } from "./scan.mjs"
 import { normalizeOrigin } from "./origin.mjs"
 import { declaredPublicRoots } from "../conventions.mjs"
 import { createReadGate } from "./read-gate.mjs" // 面⑥∪面⑦ 读面准入单源（#1372 抽件——两档原各持一份逐字相同的 rowHidden）
-import { buildFtsQuery, ensureEmbeddings, EMBED_TEXT_MAX_LEN } from "./core.mjs"
+import { buildFtsQuery, ensureEmbeddings, EMBED_TEXT_MAX_LEN, appendSearchAttribution, CHUNK_RECEIPT_MAX, retrievalDegradationNote, markRetrievalDegraded, rankScore } from "./core.mjs"
 import { safeSliceUTF16 } from "../text-budget.mjs"
 import { DESC } from "../tools/shared.mjs" // #15 描述外置：文本单点 = tool-docs/code_search.md
 
@@ -30,7 +30,7 @@ export function searchOrigins(memory) {
  */
 export async function codeSearch(memory, query, { limit = 5 } = {}) {
   const ftsQuery = buildFtsQuery(query)
-  if (!ftsQuery && !memory.embedder) return []
+  if (!ftsQuery && !memory.embedder) return markRetrievalDegraded([], "no-embedder")
 
   // §6.15 读面 origin 集（项目 ∪ 声明公共仓；单 origin ⇒ 逐字零行为——快径 SQL 形零改）
   const origins = searchOrigins(memory)
@@ -49,21 +49,21 @@ export async function codeSearch(memory, query, { limit = 5 } = {}) {
   `).all(ftsQuery, ...originParams, Math.max(limit * 4, 20))
     .filter((r) => !rowHidden(origins.length === 1 ? origins[0] : r.origin, r.path)) : []
 
-  if (!memory.embedder) return ftsList.slice(0, limit)
+  if (!memory.embedder) return markRetrievalDegraded(ftsList.slice(0, limit), "no-embedder")
 
   let ensured
   try { ensured = await ensureEmbeddings(memory) } catch (e) {
     console.error(`[code] embedding ensure failed, falling back to FTS-only: ${e.message}`)
-    return ftsList.slice(0, limit)
+    return markRetrievalDegraded(ftsList.slice(0, limit), "vector-failed")
   }
   if (ensured?.code) { // §6.14 B7 读面零写：模型键失配 ⇒ 本面向量通道降级 FTS-only（一行可见；失效执行归维护口）
     console.warn("[code] embedding model changed — vector channel degraded to FTS-only (rebuild runs at maintenance: sync tail / reindex)")
-    return ftsList.slice(0, limit)
+    return markRetrievalDegraded(ftsList.slice(0, limit), "model-mismatch")
   }
   let qvec
   try { [qvec] = await embed(memory.embedder, [query]) } catch (e) {
     console.error(`[code] query embedding failed, falling back to FTS-only: ${e.message}`)
-    return ftsList.slice(0, limit)
+    return markRetrievalDegraded(ftsList.slice(0, limit), "vector-failed")
   }
   // TUI-OOM-ROOTCAUSE（MEMORY.md §10.3）：分块扫描 + 有界 top-K（原全表 .all()——峰值 = 块 + K）
   // TUI 假死批（§6.10 修法 A1/A2）：游标 = PK 去等值过滤前缀列（有 origin 过滤 ⇒ 2 元组；
@@ -83,13 +83,15 @@ export async function codeSearch(memory, query, { limit = 5 } = {}) {
   }
   const vecList = top.list().map((c) => ({ rowid: c.id, score: c.score }))
 
-  const K = 60
+  // 名次分单源 = `core.mjs` 的 `rankScore`（评审 #6：与 `docs.mjs` 同口径，不再各写一遍）。
   const scores = new Map()
-  ftsList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
-  vecList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + 1 / (K + i + 1)))
+  ftsList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + rankScore(i)))
+  vecList.forEach((r, i) => scores.set(r.rowid, (scores.get(r.rowid) ?? 0) + rankScore(i)))
 
+  // origin 是必选列：code_search 回执的图谱归属段必须按命中行自己的 origin 落根（评审 #3）——
+  // 声明公共仓命中时按项目根落根会给错。单 origin 快径由这里补回。
   const fetchChunk = memory.db.prepare(`
-    SELECT path, language, symbol_name, content, line_start, line_end FROM code_chunks WHERE rowid = ?
+    SELECT path, language, symbol_name, content, line_start, line_end, origin FROM code_chunks WHERE rowid = ?
   `)
   const sorted = [...scores.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -150,10 +152,23 @@ export function codeSearchTool(memory) {
     readonly: true,
     async execute(args) {
       const results = await codeSearch(memory, args.query, { limit: args.limit ?? 5 })
-      if (results.length === 0) return "(no matching code)"
-      return results.map((r) =>
-        `${r.path}${r.symbol_name ? ` :: ${r.symbol_name}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${r.content.slice(0, 2000)}`
-      ).join("\n\n---\n\n")
+      // 降级头行（2026-12-12 批 #228）：向量通道没启用/没取回时必须可见——静默回落会让模型把
+      // 词法结果读成语义结果（中文无分词下 BM25 召回是隐性天花板）。零命中也要说：
+      // 降级检索的「没有匹配」与全通道检索的「没有匹配」不是一回事。
+      const note = retrievalDegradationNote(results._retrievalDegraded)
+      if (results.length === 0) return note ? `${note}\n\n(no matching code)` : "(no matching code)"
+      const body = results.map((r) => {
+        // 截断必须可辨（批 #228）：硬切处报本节全字数与 read 入口——否则「截断片段」与
+        //「这个块就这么短」在回执上同形，模型拿片段当全篇。
+        const content = String(r.content ?? "")
+        const truncated = content.length > CHUNK_RECEIPT_MAX
+        const tail = truncated ? `\n… [本节截断：全 ${content.length} 字、已回 ${CHUNK_RECEIPT_MAX}；完整内容 read ${r.path} L${r.line_start}-L${r.line_end}]` : ""
+        return `${r.path}${r.symbol_name ? ` :: ${r.symbol_name}` : ""} (L${r.line_start}-L${r.line_end}, relevance ${r._score?.toFixed(2) ?? "?"}):\n${content.slice(0, CHUNK_RECEIPT_MAX)}${tail}`
+      }).join("\n\n---\n\n")
+      // 归属段（F10）：命中文本一字不动，只在末尾追加图谱归属。取回列已携 origin（评审 #3）——
+      // 逐档按行自身的 origin 落根；`memory.codeOrigin` 只作缺值/旧空值的回落根。
+      const out = note ? `${note}\n\n${body}` : body
+      return appendSearchAttribution(out, results.map((r) => ({ path: r.path, origin: r.origin })), memory.codeOrigin)
     },
   }
 }

@@ -30,11 +30,12 @@ export function registerLedgerRoutes(routes, { db } = {}) {
     sendJson(res, 200, { items, repos: visibleRepos(db, member), total })
   })
 
-  // 新建（`status` 恒 待讨论；仓须为可见可写项目——未登记 ⇒ 400 人话）
+  // 新建（控制台面**恒**建 待讨论——`status` 由服务端定，不消费本面入参；仓须为可见可写项目——未登记 ⇒ 400 人话）
   routes.add("POST", "/api/ledger", async (req, res) => {
     const { member } = requireSession(db, req)
     const body = await readJsonBody(req)
-    const row = createItem(db, { member, input: body })
+    const { status, uid, ...rest } = body !== null && typeof body === "object" && !Array.isArray(body) ? body : {}
+    const { row } = createItem(db, { member, input: rest })
     recordLedgerEvent(db, { member, kind: "create", uid: row.uid, repo: row.repo, surface: "console" })
     sendJson(res, 200, { item: itemViewOf(db, member, row) })
   })

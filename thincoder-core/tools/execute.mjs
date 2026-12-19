@@ -22,7 +22,7 @@
  *   nodeArgs   — (scriptFile) extra node flags before the script (e.g. --test, --check); eval-like flags rejected
  *   workdir    — run in this sub-directory (no directory restriction)
  *   filter     — return only output lines matching this regex (case-insensitive)
- *   timeoutMs  — timeout (default 30s, max 600000ms)
+ *   timeout    — timeout (default 30s, max 600000ms)
  */
 import { spawn } from "node:child_process"
 import { resolve } from "node:path"
@@ -38,10 +38,10 @@ const DEFAULT_TIMEOUT = 30_000
 
 /**
  * 超时错误文本——带重试引导（"下一跳"）：数字 = 实际生效的
- * timeoutMs（Math.min(t, 600_000) 或默认 30s）——上限 600000 与 schema/头注/execute.md 一致。
+ * timeout（Math.min(t, 600_000) 或默认 30s）——上限 600000 与 schema/头注/execute.md 一致。
  */
 const timeoutErrorText = (timeoutMs) =>
-  `Error: script timed out after ${timeoutMs}ms — retry with a larger timeoutMs (up to 600000) for long scripts, or use bash (default 120s) for shell commands`
+  `Error: script timed out after ${timeoutMs}ms — retry with a larger timeout (up to 600000) for long scripts, or use bash (default 120s) for shell commands`
 
 /** Resolve workdir relative to cwd — no boundary assertion
  *  (§10.1 2026-09-02: workspace confinement removed; the child node process is
@@ -193,11 +193,11 @@ export const executeTool = {
         type: "string",
         description: "Optional: only return output lines matching this regex (case-insensitive)",
       },
-      timeoutMs: {
+      timeout: {
         type: "integer",
         minimum: 1,
         maximum: 600000,
-        description: `Timeout in milliseconds (default ${DEFAULT_TIMEOUT}, max 600000)`,
+        description: `Timeout in milliseconds (default ${DEFAULT_TIMEOUT}, max 600000) — same parameter name as bash / browser / ssh / wait_for (one concept, one name across tools)`,
       },
       ledger: { type: "string", description: LEDGER_PARAM_DESC },
       // 项目声明面（决策 40）：`workdir` 缺位时才被读（定位参数优先）；纯声明，不改执行目录。
@@ -212,7 +212,7 @@ export const executeTool = {
     try { baseDir = resolveBaseDir(ctx.cwd, args.workdir) }
     catch (e) { return `Error: ${e.message}` }
 
-    const t = Number(args.timeoutMs)
+    const t = Number(args.timeout)
     const timeoutMs = Number.isFinite(t) && t > 0 ? Math.min(t, 600_000) : DEFAULT_TIMEOUT
 
     let childArgs

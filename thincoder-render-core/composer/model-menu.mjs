@@ -46,6 +46,11 @@ export function effortSelection(levels, current, registeredDefault) {
   return null
 }
 
+/** 推理钮的 active 态：只有真实档位算已选；中性档 `""` 与关闭都不置 active。 */
+export function reasoningActive(level) {
+  return level !== "none" && level !== ""
+}
+
 // ─── 菜单实现（模块级单例 + 独立导出——VSC `model-menu.js` 逐字；工厂与独立导出共用同一份，单源）──
 
 /** The current open menu's overlay element (or null). */
@@ -365,12 +370,14 @@ export function createModelMenu(deps) {
       item.tabIndex = 0
       item.setAttribute("role", "option")
       item.setAttribute("aria-selected", String(level === selectedReasoning))
-      const label = reasoningLabel(level)
+      // 中性档 `""` 取「推理」档词（`qwen4-35b-a3b` 这类可关无枚举的模型补的那一档，见 `docs/render-core/design/RENDER-CORE.md` §4.1）。
+      // 否则 `reasoningLabel("")` 落到 `reasoning.none`（「关闭」），与 `"none"` 撞车。
+      const label = level === "" ? t("reasoning.enabled") : reasoningLabel(level)
       item.innerHTML = `<span>${label}</span>${level === selectedReasoning ? '<span class="check">✓</span>' : ""}`
       item.addEventListener("click", () => {
         selectedReasoning = level
-        reasoningBtn.textContent = reasoningBtnText(level)
-        reasoningBtn.classList.toggle("active", level !== "none")
+        reasoningBtn.textContent = reasoningBtnText(level, levels)
+        reasoningBtn.classList.toggle("active", reasoningActive(level))
         reasoningDropdown.style.display = "none"
         post("selectReasoning", { reasoning: level })
       })
@@ -397,11 +404,9 @@ export function createModelMenu(deps) {
     // 不得回落 `levels[0]`：effort 型新档（qwen3.7/3.8-flash 族）首项 = `"none"` ⇒ 换模型即静默关思考。
     if (levels.length > 0) selectedReasoning = effortSelection(levels, selectedReasoning, m.effortDefault) ?? ""
     const visible = levels.length > 0 ? selectedReasoning : "off"
-    reasoningBtn.textContent = reasoningBtnText(visible)
-    // active 判据单源 = 点选径（`level !== "none"`）：**只有真档位**才亮。原写 `visible !== "off"` —— 而
-    // `visible` 的可达值域是 `""` ∕ `"none"` ∕ 真档位（`"off"` 只出现在枚举为空的分支）⇒ 该判据对「关闭」
-    // 恒真 ⇒ 点选径熄灭而推送径点亮（真机实测的自相矛盾），2026-10-10 收正。
-    reasoningBtn.classList.toggle("active", levels.length > 0 && visible !== "none" && visible !== "")
+    reasoningBtn.textContent = reasoningBtnText(visible, levels)
+    // active 判据单源 = `reasoningActive`：只有真实档位才亮（关闭 ∕ 中性档 ∕ 空枚举均不亮）。
+    reasoningBtn.classList.toggle("active", levels.length > 0 && reasoningActive(visible))
     return pending
   }
 
@@ -433,7 +438,9 @@ export function createModelMenu(deps) {
    *     的记号，也不**凭空断言**某个档位（同源注 = ZCode `ThoughtLevelCycleControl`「未选／失效及关闭值始终
    *     为零进度，不能把缺失选择投影成首档」）。
    *  ③ **纯显示**：本函数不写任何状态 ⇒ 零回写 ∥ 零载荷影响（写径仍只由显式点选 ∥ drift 门触发）。 */
-  function reasoningBtnText(visible) {
+  function reasoningBtnText(visible, levels = []) {
+    // 含中性档的模型（如 qwen4-35b-a3b：`["", "none"]`），`""` 是该模型唯一的「开」路径，显「推理」而非「未设置」。
+    if (visible === "" && Array.isArray(levels) && levels.includes("")) return t("reasoning.enabled")
     if (visible === "" || visible === undefined || visible === null) return t("reasoning.unset")
     return reasoningLabel(visible === "off" ? "none" : visible)
   }
@@ -457,8 +464,8 @@ export function createModelMenu(deps) {
         // 中性档 `""`——不得回落 `levels[0]`（§15.4；`levels[0] === "none"` 族两径都不再被静默关思考）。
         if (levels.length > 0) selectedReasoning = effortSelection(levels, selectedReasoning, match.effortDefault) ?? ""
         const visible = levels.length > 0 ? selectedReasoning : "off"
-        reasoningBtn.textContent = reasoningBtnText(visible)
-        reasoningBtn.classList.toggle("active", levels.length > 0 && visible !== "none" && visible !== "") // 同 `selectModel` 注：只有真档位才亮
+        reasoningBtn.textContent = reasoningBtnText(visible, levels)
+        reasoningBtn.classList.toggle("active", levels.length > 0 && reasoningActive(visible))
         // 回写门（fork 重设计 · 2026-10-05——**drift-only**，根治档位震荡死循环）：
         // 原形 = idle 态每次 models 推送无条件回发 selectModel + selectReasoning——selectModel 恒为
         // 同值回声（match 即按 prefs.model 检得），与 selectReasoning 两个并发 session:prefs 回执
@@ -466,12 +473,13 @@ export function createModelMenu(deps) {
         // #5 再推 ⇒ 再回写……永不收敛（实测 —∕低 221+ 次仍在涨）。收窄：
         // ① selectModel 回声删除（match.id ∕ provider === prefs 复合恒真，零语义损失）；
         // ② selectReasoning 仅「归一结果 ≠ prefs 请求值」时发（真漂移校正——行集 ∕ effortDefault
-        //    变化后落槽；同值零发 ⇒ 无写 ⇒ 无竞态 ⇒ 必收敛）。
+        //    变化后落槽；同值零发 ⇒ 无写 ⇒ 无竞态 ⇒ 必收敛；保留 `prefs.reasoning === ""` 空串不误判）。
         // 忙态门保留（blocked ⇒ 零回写——回合一致性不因目录推送破）。
         // **回滚位零回写（上游 #1121 修③ 并入 · 2026-10-13 合并批）**：`m.rollback === true` = 写失败后的
         // 显示 ∥ 本地选中态**重派生**（非重写）——本门零写，否则「失败 ⇒ 回滚重推 ⇒ 自动回写 ⇒ 失败」自激
         // （系统性失败 `slot-missing` 等恒复现）。
-        if (!blocked() && m.rollback !== true && selectedReasoning !== (prefs.reasoning || "off")) {
+        const savedReasoning = typeof prefs.reasoning === "string" ? prefs.reasoning : "off"
+        if (!blocked() && m.rollback !== true && selectedReasoning !== savedReasoning) {
           post("selectReasoning", { reasoning: selectedReasoning })
         }
       } else if (prefs.model) {

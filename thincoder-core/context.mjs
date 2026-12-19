@@ -56,6 +56,7 @@ Requirements:
 - Distinguish COMPLETED vs IN-PROGRESS work: completed tasks get a ONE-LINE recap each (what was done, key outcome); spend the detail budget on unresolved issues, next steps, and the CURRENT task
 - The user's most recent request defines the current task — anchor on it. Earlier requests are likely already completed and only need the one-line recap; do NOT preserve them at full fidelity
 - My previous handover note is attached above as a message of its own. When it is attached, fold its facts into this new note and produce ONE merged summary covering everything compacted so far: no fact from it may be dropped, and the old note is not repeated beside the new one. The note is not one of those earlier requests — what is still live in it must survive, and "completed ⇒ one-line recap" applies only to work that is actually finished
+- A "Task list at compaction (snapshot):" block at the end of the previous note is a point-in-time state, not a fact to carry forward: do not copy or paraphrase it into the new note — the system re-attaches the current task list automatically after this summary
 - Explicitly list FILES CHANGED: every modified file path plus a one-line "why" — so post-compaction work can re-locate what was edited and where
 - Explicitly list UNRESOLVED ISSUES / TODOs: anything still open plus the next steps — so post-compaction recovery knows where to resume
 - Drop: pleasantries, repetition, fine-grained tool output details
@@ -67,11 +68,8 @@ Requirements:
 // `COMPACTION_SUMMARY_TOKEN_ESTIMATE`——尾预算也要用它，而本档 import 那一档（反向就会成环）。
 // 压缩摘要的文本就是摘要正文本身（§6.1）——本档不为它拼任何固定文本；回声明占位已退场，本值不再为它留预算。
 // 残余方向：真实摘要超 1K 时本值低估 `post`（门可能放行一次压不到线下的压缩），不会反向误拦——守卫面仍抛三实数。
-// 压完之后任务表回注、plan 提醒与工作状态块住 `_inject` 的三个格，会话头块住 `agent._sessionHead`——
+// 压完之后 plan 提醒与工作状态块住 `_inject` 的两个格，任务表快照并入压缩摘要正文，会话头块住 `agent._sessionHead`——
 // 它们不靠本值计，而在 `fixed` 里（§2.5 六项之一）。
-
-/** Task re-injection reminder prefix (after compaction, clear old versions from history first for a single source of truth) */
-const TASK_REINJECT_PREFIX = "[System reminder: your current task list after compaction:"
 
 /** Truncation fallback summary (deterministic discard, no LLM call — §5.1 第 ⑥ 步) */
 const FALLBACK_COMPACTION_SUMMARY =
@@ -102,22 +100,28 @@ function anchorText(agent) {
 }
 
 /**
- * 压缩后三段回注的**唯一落点**（CONTEXT-COMPACTION.md §6.1「注在哪里」）：顺序写死为
- * 「任务表 → plan 提醒 → 工作状态块」，各写 A 段自己那一格。
- * 三个格位写即覆盖旧值——**不再扫线摘旧版本**：任务表 / plan 提示 / 工作状态块都不是线上消息（§1.1 注入三段）。
+ * 压缩那一刻的任务表快照（CONTEXT-COMPACTION.md §6.1「压缩摘要的文本」）：`agent.tasks` 是任务表单源
+ * （`task` 工具与规划步 `<task_sync>` 写它）。压缩把它一次性并进压缩摘要正文，不另占 A 段一格——
+ * 格是「当前状态、写即覆盖、每轮重渲染」，而任务表在压缩之后仍会被 `task` 工具改，
+ * 一格静态快照会冒充 current（旧 `tasks` 格被删的理由）。空表（或缺 `tasks` 字段）⇒ 空串，不拼。
+ * 按同档既有约定读（`agent/turn-projection.mjs` 的 `buildTurnRecord` 同形）：缺字段的 agent 就是没有任务表。
+ */
+function taskSnapshotBlock(agent) {
+  const tasks = Array.isArray(agent.tasks) ? agent.tasks : []
+  if (tasks.length === 0) return ""
+  return `\n\nTask list at compaction (snapshot):\n${tasks.map((t) => `- [${t.status}] ${t.title}`).join("\n")}`
+}
+
+/**
+ * 压缩后回注的**唯一落点**（CONTEXT-COMPACTION.md §6.1「注在哪里」）：顺序写死为
+ * 「plan 提醒 → 工作状态块」，各写 A 段自己那一格；任务表不在此列（并入压缩摘要正文，`taskSnapshotBlock`）。
+ * 两个格位写即覆盖旧值——**不再扫线摘旧版本**：plan 提示 / 工作状态块都不是线上消息（§1.1 注入三段）。
  * `null` 或空串 ⇒ 该格清空（没有值的状态与「这一格从来没过」在装配面上同形）。
  * 它不读盘：`workState` 是调用方给的那个值（`applyCompression` 的同名参数），与它同源。
  * @param {object} agent
  * @param {string|null} workState — 已生成的工作状态块；`null` = 台账面读失败 ⇒ 整块不出现
  */
 function reinjectAfterCompaction(agent, workState) {
-  // `tasks` 按同档既有约定读（`agent/turn-projection.mjs` 的 `buildTurnRecord` 同形）：缺字段的 agent 就是
-  // 没有任务表，列表的空值是 `[]`——这不是「读失败」，也不是把失败的门变成成功（`tasks` 不是业务门）。
-  // 直接读 `.length` 会让一个缺字段的 agent 在切完线之后抛，而那一步的错会被读成「摘要失败」（见 `applyCompression`）。
-  const tasks = Array.isArray(agent.tasks) ? agent.tasks : []
-  setInject(agent, "tasks", tasks.length > 0
-    ? `${TASK_REINJECT_PREFIX}\n${tasks.map((t) => `- [${t.status}] ${t.title}`).join("\n")}\nContinue from where you left off.]`
-    : null)
   syncPlanSlot(agent)
   setInject(agent, "work-state", workState)
 }
@@ -193,8 +197,12 @@ export function applyCompression(agent, headEnd, tailStart, compactionSummary, w
   // 合成占位（`COMPACTION_PLACEHOLDER`）随之退场——没有相邻 assistant 要它隔开了；压缩后的首个
   // 非 system 消息因此是累积段或压缩摘要本身，不会是 assistant（原 tail[0] 的角色）。
   agent.history = cutTurns(before, from, to)
-  setInject(agent, "compaction-summary", compactionSummary)
-  // 三段回注（任务表 → plan 提醒 → 工作状态块）：顺序与落点在 `reinjectAfterCompaction` 一处。
+  // 落线去重标记（#325）：已落线的 A 段块可能随中段被切走 —— 清标记，下一次装配重新落线。
+  agent._committedTurnBlock = null
+  // 压缩摘要正文 = 本次摘要 + 压缩时刻的任务表快照（有任务表时，见 `taskSnapshotBlock`）。
+  const summaryText = compactionSummary + taskSnapshotBlock(agent)
+  setInject(agent, "compaction-summary", summaryText)
+  // 压后回注（plan 提醒 → 工作状态块）：顺序与落点在 `reinjectAfterCompaction` 一处。
   // 与下面头块同一条纪律：它是压缩后的注入写入，不是压缩本体——它抛了只记一行日志。线已经切完，
   // 此刻把错抛出去会被 `compressIfNeeded` 读成「摘要失败」，再走一遍 `compressFallback`：第二次切同一条线，
   // 并把刚写好的摘要换成降级文本（实测形态 = 第二次切时 `_usageAt` 还停在切前的线上 ⇒ `flatIndexOf: invalid msg …`）。
@@ -213,7 +221,7 @@ export function applyCompression(agent, headEnd, tailStart, compactionSummary, w
     logEvent("session-head:write-skip", { reason: err?.message ?? String(err) })
   }
   // 压缩成果落内存载体（#2399）：槽保存取它、恢复播种取它（SESSION.md §2 ∥ CONTEXT-COMPACTION.md §6）。
-  agent._compactCheckpoint = { compactionSummary, turnsCovered }
+  agent._compactCheckpoint = { compactionSummary: summaryText, turnsCovered }
   // §3.1 基线重定（结构已定形）：中段被摘要取走，`measuredEnd` 之后的消息从没被量过，故只按身份找
   // 「旧前缀最后一个还在线上的消息」，其后第一个位置就是新的 `_usageAt`。
   rebaseMeasured(agent, estBefore, estAfter, { before, measuredEnd })
@@ -455,7 +463,7 @@ export { estimateTokens }
 // 机读线按轮嵌套（上游 0.11.3）：写面与装配面的全部入口经本档转出，调用方不必另记一道路径。
 export {
   beginTurn, pushReal, pushInject, setInject, setSessionHead, retain, pushRecord,
-  flattenHistory, assembleRequestMessages, flatIndexOf, positionOf, INJECT_SLOTS,
+  flattenHistory, assembleRequestMessages, flatIndexOf, positionOf, INJECT_SLOTS, commitTailMessages,
   assistantRealFrame, // fork · 思考留档（桌面思考块跨会话重建——completion pushReal 消费）
 } from "./context-push.mjs"
 export { isAssistantEchoPair, mergeAdjacentAssistantEchoes } from "./context-echo.mjs"

@@ -5,7 +5,7 @@
  * Dynamically imported by tools/search.mjs: this module reaches node:sqlite through store.mjs.
  */
 import { readdirSync } from "node:fs"
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 
 import {
   GLOB_WORK_GRAPH_BUDGET,
@@ -14,6 +14,7 @@ import {
   directTests,
   edgeText,
   importEdges,
+  layerContextFor,
   pathKey,
   sectionIndex,
   selectConnectors,
@@ -24,7 +25,7 @@ import { processDocPredicate } from "./process-docs.mjs"
 import { resolveQueryRoot } from "./roots.mjs"
 import { syncGraph } from "./store.mjs"
 // 过程档计数与 `tree` 同一把判据 + 同一份目录抑制名单：同一个目录在两个工具里不能一个说 40、一个说 0。
-import { SKIP_DIRS } from "../skip-dirs.mjs"
+import { BINARY_EXTS, SKIP_DIRS } from "../skip-dirs.mjs"
 import { isProcessDocPath } from "../tools/process-doc-mark.mjs"
 
 export const LS_WORK_GRAPH_BUDGET = GLOB_WORK_GRAPH_BUDGET
@@ -32,31 +33,39 @@ export const LS_WORK_GRAPH_BUDGET = GLOB_WORK_GRAPH_BUDGET
 const ROW_NOTE_MAX = 160
 
 /**
- * 子树过程档计数：`Map<relDir, n>`（`relDir` = 仓内相对目录，本目录与其各级子目录都有条目）。
- * 为什么得回磁盘数：图谱库里**根本没有**这些档——`walk.mjs` 入图前就把过程档剪掉了，
- * 所以 `files` 表查不到它们，`docs/batches/` 会只剩一句 `no indexed files`，被读成空目录。
- * 判据与 `tree` 同一把（`isProcessDocPath` + `SKIP_DIRS` + 点条目），同一个目录在两处才能报同一个数。
+ * 子树磁盘计数：`Map<relDir, { files, excluded }>`（`relDir` = 仓内相对目录，本目录与各级子目录都有条目）。
+ * - `excluded` = 被默认排除的过程档数；`files` = 其余可入图的档数（两边都先剪二进制）。
+ *
+ * 为什么得回磁盘数：图谱库里**根本没有**这些过程档——`walk.mjs` 入图前就把它们剪掉了，
+ * 所以 `files` 表查不到，`docs/batches/` 会只剩一句 `no indexed files`，被读成空目录。
+ * 判据与 `tree` 同一把（`isProcessDocPath` + `SKIP_DIRS` + 点条目 + `BINARY_EXTS`），同一个目录在两处
+ * 才能报同一个数；本档不另建第二套名单。
  */
-function processDocCounts(relDir, absDir) {
+function walkDirCounts(relDir, absDir) {
   const counts = new Map()
   const cache = new Map()
   const walk = (abs, rel) => {
     let entries
     try { entries = readdirSync(abs, { withFileTypes: true }) } catch { entries = [] }
-    let n = 0
+    let files = 0
+    let excluded = 0
     for (const ent of entries) {
       if (ent.name.startsWith(".")) continue
       const childAbs = join(abs, ent.name)
       const childRel = rel ? `${rel}/${ent.name}` : ent.name
       if (ent.isDirectory()) {
         if (SKIP_DIRS.has(ent.name)) continue
-        n += walk(childAbs, childRel)
+        const sub = walk(childAbs, childRel)
+        files += sub.files
+        excluded += sub.excluded
         continue
       }
-      if (ent.isFile() && isProcessDocPath(childAbs, cache)) n += 1
+      if (!ent.isFile() || BINARY_EXTS.has(extname(ent.name).toLowerCase())) continue
+      if (isProcessDocPath(childAbs, cache)) excluded += 1
+      else files += 1
     }
-    counts.set(rel, n)
-    return n
+    counts.set(rel, { files, excluded })
+    return { files, excluded }
   }
   walk(absDir, relDir)
   return counts
@@ -74,6 +83,9 @@ const kindSummary = (paths, byPath) => {
   if (counts.test > 0) parts.push(`${counts.test} test`)
   return parts.join(", ") || "no indexed files"
 }
+
+/** 「N 个过程档被默认排除」的唯一措辞：目录行注记与冷仓降级共用，同一事实不写两种话。 */
+const procText = (n) => `${n} process doc${n === 1 ? "" : "s"} excluded`
 
 const moduleBucket = (path) => {
   const parts = path.split("/")
@@ -121,12 +133,12 @@ function ownLevelCount(dir) {
  * `1640 code, 75 test (2 at this level) · ←11 · ⟳291 · hubs: a(492), b(323)`。
  *
  * 四段全部无条件给：目录行的「这层多大」与图读数不是同一件事，两处（条目行∥ Subdirectories）
- * 也不能只在一处有——2026-12-01 复测：`qhse/` 的子目录有 13 档，普通模式却只剩 `←36 · hubs:`，
+ * 也不能只在一处有——2026-12-01 复测：`misc/` 的子目录有 13 档，普通模式却只剩 `←36 · hubs:`，
  * 规模信息在那个视图里整个消失。
  *
  * `←N` = 跨目录入边，与 `tree` 的 `←N` **是同一个数**（`dir-signals` 的 `crossInbound`：一条边只当
  * 源不在该目录子树内才计数）。`⟳M` = 该目录**内部**边数（原 `M internal import edges`）。两个数必须分开写：
- * 2026-12-01 实测，`bms_op` 内部边 291、跨目录入边只有 11，而 `bms_accounting` 内部 49、入边 60——
+ * 2026-12-01 实测，`hooks_a` 内部边 291、跨目录入边只有 11，而 `core_b` 内部 49、入边 60——
  * 只拿内部边排序，会把「大而自循环的钩子层」排到「小而外部重用的库」前面，结论整个反过来。
  */
 function dirNote(dir, { byPath, imports, signals }) {
@@ -135,13 +147,13 @@ function dirNote(dir, { byPath, imports, signals }) {
   // 会把它读成空目录；`tree` 早在同一处写「另有 N 个过程档被排除」，两个工具不能一个说真一个说假。
   if (dir.files.size === 0) {
     if (!dir.excluded) return " · no indexed files"
-    return ` · no indexed files · ${dir.excluded} process doc${dir.excluded === 1 ? "" : "s"} excluded`
+    return ` · no indexed files · ${procText(dir.excluded)}`
   }
   const parts = []
   const summary = kindSummary(dir.files, byPath)
   const own = ownLevelCount(dir)
   parts.push(own > 0 ? `${summary} (${own} at this level)` : summary)
-  if (dir.excluded) parts.push(`${dir.excluded} process doc${dir.excluded === 1 ? "" : "s"} excluded`)
+  if (dir.excluded) parts.push(procText(dir.excluded))
   parts.push(`←${signals.crossInbound.get(dir.relDir) ?? 0}`)
   const internal = imports.filter((e) => dir.files.has(e.src) && dir.files.has(e.dst)).length
   if (internal > 0) parts.push(`⟳${internal}`)
@@ -152,9 +164,9 @@ function dirNote(dir, { byPath, imports, signals }) {
 
 /**
  * hub 标签：默认只给基名；**同一个目录里出现同名档时**改用相对该目录的路径。
- * 2026-12-01 复测：`manifest/` 下 `manifest_outbound_batch.sql` 在两处子目录各一份、入度又相等，
+ * 2026-12-01 复测：`manifest/` 下 `batch_job.sql` 在两处子目录各一份、入度又相等，
  * 只给基名就变成 `hubs: x.sql(5), x.sql(5)`——同一行两个一模一样的条目，只能被读成重复计数。
- * 反过来默认全给相对路径会把最常见的单 hub 行（`case_main.sql(492)`）白白拉长。
+ * 反过来默认全给相对路径会把最常见的单 hub 行（`main_table.sql(492)`）白白拉长。
  */
 function hubLabels(hubs, relDir) {
   const seen = new Map()
@@ -248,7 +260,7 @@ function testsBySeed(imports, byPath, isProc) {
   return map
 }
 
-function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, tests, sections, covered, byPath, signals }) {
+function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, tests, sections, covered, byPath, signals, layerContext = null, omitSubdirectories = false }) {
   const ownerOf = new Map()
   for (const file of fileSeeds) {
     ownerOf.set(file, { key: file, label: file, short: basename(file), kind: "file" })
@@ -259,7 +271,7 @@ function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, te
   }
   const lines = []
   const sortedDirs = [...indexedDirs].sort((a, b) => b.files.size - a.files.size || a.relDir.localeCompare(b.relDir))
-  if (sortedDirs.length > 0) {
+  if (!omitSubdirectories && sortedDirs.length > 0) {
     lines.push("Subdirectories:")
     for (const dir of sortedDirs.slice(0, 12)) {
       lines.push(`  - ${dir.relDir}/${dirNote(dir, { byPath, imports, signals })}`)
@@ -299,12 +311,12 @@ function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, te
     if (external.omitted > 0) lines.push(`  … ${external.omitted} orchestrator${external.omitted === 1 ? "" : "s"} omitted`)
   }
 
-  const hasDirSection = sortedDirs.length > 0
+  const hasDirSection = !omitSubdirectories && sortedDirs.length > 0
   if (!hasDirSection && connections.length === 0 && external.items.length === 0 && covered.length === 0 && docs.length === 0 && tests.length === 0) {
     return ""
   }
   const knowledge = []
-  addKnowledgeLines(knowledge, { docs, tests, sections, byPath }, scopeSeeds.size > 100)
+  addKnowledgeLines(knowledge, { docs, tests, sections, byPath, layerContext }, scopeSeeds.size > 100)
   let docCount = 0
   for (const p of scopeSeeds) if (byPath.get(p)?.kind === "doc") docCount += 1
   if (docCount * 2 >= scopeSeeds.size) addCoveredLines(knowledge, covered)
@@ -314,15 +326,71 @@ function renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, te
 }
 
 function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = false) {
-  const { db, fileCount, skippedCold } = sync(root, { maxColdFiles: 2500 })
+  const { db, fileCount, skippedCold, notProject } = sync(root, { maxColdFiles: 2500 })
+  // 列出目录归一到仓内相对形，并去重到「最浅的那几个」：一次 walkDirCounts 已覆盖整棵子树，
+  // 逐个 hitDir 再走一遍只是把同一棵树数 N 遍（`recursive` 与多层子目录同时列出时尤其明显）。
+  const relDirs = []
+  for (const abs of hitDirs) {
+    const relDir = slash(relative(root, abs)).replace(/\/+$/, "")
+    // `relative()` 跳盘时回的是另一盘的绝对路径（`E:\\x`），它不以 `../` 开头；不挡就会变成一条
+    // 看着像仓内路径的假目录。
+    if (!relDir || relDir === "." || relDir.startsWith("../") || isAbsolute(relDir)) continue
+    // 构建产物/依赖树目录不能当递归根：`ls node_modules` 本来允许列这一层，但为它整棵递归是浪费。
+    if (relDir.split("/").some((seg) => seg.startsWith(".") || SKIP_DIRS.has(seg))) continue
+    relDirs.push({ relDir, abs })
+  }
+  relDirs.sort((a, b) => a.relDir.length - b.relDir.length || a.relDir.localeCompare(b.relDir))
+  const walkRoots = []
+  for (const item of relDirs) {
+    if (walkRoots.some((parent) => item.relDir.startsWith(`${parent.relDir}/`))) continue
+    walkRoots.push(item)
+  }
+  // 磁盘计数按需算、按走过的根缓存：同一次调用里同一棵子树不重复递归。
+  const diskCache = new Map()
+  const walkInto = (item) => {
+    if (!diskCache.has(item.relDir)) diskCache.set(item.relDir, walkDirCounts(item.relDir, item.abs))
+    return diskCache.get(item.relDir)
+  }
+  const diskInfo = (relDir, abs) => {
+    for (const [base, map] of diskCache) {
+      if (relDir === base || relDir.startsWith(`${base}/`)) {
+        const hit = map.get(relDir)
+        if (hit) return hit
+      }
+    }
+    return walkInto({ relDir, abs }).get(relDir) ?? null
+  }
+
+  if (notProject) {
+    // 项目闸（批 #245）：**静默**，不出拒因行 —— 本档是被动通道，无开关、每次 ls 都跑，而非项目目录
+    // 是常态不是故障。清单（条目行 + 尺寸 + 时间）本来就是完整交付物，图只是注记。
+    // 拒因只给显式调用六动作；同族先例 = `read` 的图谱头对落 `unlayered` 的文档档不出头。
+    return { notes: new Map(), relations: "" }
+  }
   if (skippedCold || !db) {
-    return { notes: new Map(), relations: `Relations: cold graph skipped — ${fileCount} files exceed 2500. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.` }
+    // 冷仓拿不到图关系，但磁盘侧的档数是现成的。整段融合塌成一行会让「只有过程档的目录」
+    // 与真空目录在超大仓上永远分不开 —— 需求验收 12 不因仓库大小失效。
+    const notes = new Map()
+    for (const item of relDirs) {
+      const info = diskInfo(item.relDir, item.abs)
+      if (!info) continue
+      const parts = []
+      if (info.files > 0) parts.push(`${info.files} file${info.files === 1 ? "" : "s"}`)
+      if (info.excluded > 0) parts.push(procText(info.excluded))
+      if (parts.length === 0) continue
+      // 冷仓没有图，「no indexed files」只有当这棵子树确实没有任何可入图档时才是真话。
+      const head = info.files === 0 ? " · no indexed files · " : " · "
+      notes.set(pathKey(resolve(root, item.relDir)), `${head}${parts.join(" · ")} · graph not built`)
+    }
+    return { notes, relations: `Relations: cold graph skipped — ${fileCount} files exceed 2500. Run repo_graph(action="overview", target=${JSON.stringify(root)}) to build it explicitly.` }
   }
   try {
     const files = db.prepare("SELECT path, kind FROM files").all()
     const byPath = new Map(files.map((file) => [file.path, file]))
     const dbKeys = new Map(files.map((file) => [pathKey(file.path), file.path]))
     const isProc = processDocPredicate(root)
+    // 层上下文解析一次（配对、分域的声明路）；无声明 ⇒ null 走后落
+    const layerContext = layerContextFor(root)
     const relOfHit = new Map()
     const fileSeeds = new Set()
     for (const abs of hitFiles) {
@@ -334,30 +402,34 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
       }
     }
     const indexedDirs = []
-    // 过程档排除数只在摘要模式算：它要回磁盘递归一遍，而普通 `ls` 的 Relations 只列前 12 个目录，
-    // 为一行附加信息把整棵树走一遍不划算（摘要模式反正已经走了一次图）。
-    const procCounts = new Map()
-    if (byDirectory) {
-      for (const abs of hitDirs) {
-        const relDir = slash(relative(root, abs)).replace(/\/+$/, "")
-        if (!relDir || relDir === "." || relDir.startsWith("../")) continue
-        for (const [key, n] of processDocCounts(relDir, abs)) procCounts.set(key, n)
-      }
-    }
-    for (const abs of hitDirs) {
-      const relDir = slash(relative(root, abs)).replace(/\/+$/, "")
-      if (!relDir || relDir === "." || relDir.startsWith("../") || relDir === "..") continue
+    // 摘要模式每个目录行都要数（含零入图档的目录）；默认清单只为「零入图档」的目录算
+    // —— 那是「空目录」与「全被排除」唯一分不开的地方；有入图档的目录按设计不报排除数。
+    if (byDirectory) for (const item of walkRoots) walkInto(item)
+    const procOnlyDirs = []
+    for (const item of relDirs) {
+      const { relDir, abs } = item
       const prefix = `${relDir}/`
       const memberFiles = new Set()
       for (const file of files) {
         if (file.path.startsWith(prefix) && !isProc(file.path)) memberFiles.add(file.path)
       }
-      // 摘要模式每个目录行都要有数，包括「一档都没入图」的目录——那里报 `no indexed files` 是真话，
-      // 空行则会被读成「没算过」，而 `0 indexed` 会被读成「索引还没跑完」。`excluded` 让「空」
-      // 与「全被过程档默认排除」分成两句话（与 `tree` 的「另有 N 个过程档被排除」同一个事实）。
-      if (memberFiles.size > 0 || byDirectory) indexedDirs.push({ name: basename(abs), relDir, files: memberFiles, excluded: procCounts.get(relDir) ?? 0 })
+      // 摘要模式里 `no indexed files` 是真话（空行会被读成「没算过」，`0 indexed` 会被读成「索引还没跑完」）；
+      // `excluded` 让「空」与「全被过程档默认排除」分成两句话（与 `tree` 的「另有 N 个过程档被排除」同一事实）。
+      // `memberFiles` 只收**非过程档**的入图档：过程档目录里的活测试虽然入了图（`walk` 对它们留了口子，
+      // 好让它们能被导入、被当成测试），但在**展示口径**上仍是过程档——`tree` 也这么数。
+      // 两边用同一口径，`excluded` 才不会把已经数进 `memberFiles` 的支架再数一次。
+      if (memberFiles.size > 0 || byDirectory) {
+        // 默认清单走到这里的目录**都有入图档**（零入图档的走 else 分支），所以不报排除数；
+        // 只有 `byDirectory` 才把磁盘数带进来。
+        const excluded = byDirectory ? (diskInfo(relDir, abs)?.excluded ?? 0) : 0
+        indexedDirs.push({ name: basename(abs), relDir, files: memberFiles, excluded })
+      } else {
+        // 默认清单：零入图档的目录原本一行注记都没有，与真空目录长得一模一样（需求验收 12）。
+        const info = diskInfo(relDir, abs)
+        if (info && info.excluded > 0) procOnlyDirs.push({ relDir, excluded: info.excluded })
+      }
     }
-    if (fileSeeds.size === 0 && indexedDirs.length === 0) {
+    if (fileSeeds.size === 0 && indexedDirs.length === 0 && procOnlyDirs.length === 0) {
       return { notes: new Map(), relations: `Relations: none of the listed entries are indexed in ${root}.` }
     }
     const imports = importEdges(db)
@@ -373,8 +445,9 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
     for (const dir of indexedDirs) {
       notes.set(pathKey(resolve(root, dir.relDir)), dirNote(dir, { byPath, imports, signals }))
     }
-    // 目录摘要只保留目录行自己的递归规模与图信号；文件级连接/编排者/文档/测试归 context。
-    if (byDirectory) return { notes, relations: "" }
+    for (const dir of procOnlyDirs) {
+      notes.set(pathKey(resolve(root, dir.relDir)), ` · no indexed files · ${procText(dir.excluded)}`)
+    }
     if (indexedDirs.length === 0) {
       const docOnly = [...fileSeeds].every((p) => byPath.get(p)?.kind === "doc")
       if (docOnly) {
@@ -391,7 +464,7 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
       const docs = directDocuments(db, fileSeeds, byPath, isProc).filter((doc) => !fileSeeds.has(doc.path))
       const tests = directTests(imports, fileSeeds, byPath, isProc).filter((test) => !fileSeeds.has(test.path))
       const extra = []
-      addKnowledgeLines(extra, { docs, tests, sections, byPath })
+      addKnowledgeLines(extra, { docs, tests, sections, byPath, layerContext })
       if (extra.length === 0) return { notes, relations: "" }
       return { notes, relations: ["Relations:", ...extra.map((l) => `  ${l}`)].join("\n") }
     }
@@ -400,15 +473,21 @@ function buildSingleRootLsGraph(root, hitFiles, hitDirs, sync, byDirectory = fal
     const docs = directDocuments(db, scopeSeeds, byPath, isProc).filter((doc) => !scopeSeeds.has(doc.path))
     const tests = directTests(imports, scopeSeeds, byPath, isProc).filter((test) => !scopeSeeds.has(test.path))
     const covered = docCoveredTargets(db, scopeSeeds, byPath, isProc)
-    return { notes, relations: renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, tests, sections, covered, byPath, signals }) }
+    // 摘要模式不再整段砍掉关系区：目录行给不出「谁在外面用我」「哪份设计档管我」，只重复自己那一行的
+    // 规模与图信号，所以只省 `Subdirectories`，其余跨条目关系照给（需求 F8）。
+    return { notes, relations: renderRelations({ fileSeeds, indexedDirs, scopeSeeds, imports, docs, tests, sections, covered, byPath, signals, layerContext, omitSubdirectories: byDirectory }) }
   } finally {
     try { db.close() } catch { /* graph cleanup cannot affect entries */ }
   }
 }
 
 function buildWorkspaceProjectSummary(sub, sync) {
-  const { db, fileCount, skippedCold } = sync(sub.root, { maxColdFiles: 2500 })
+  const { db, fileCount, skippedCold, notProject } = sync(sub.root, { maxColdFiles: 2500 })
+  // 项目闸（批 #245）：与单仓支同判、同样**静默**（理由见 `buildSingleRootLsGraph`）。
+  if (notProject) return `Project: ${sub.name}/ — graph not built (not a declared project)`
   if (skippedCold || !db) {
+    // 工作区下每个子仓的冷仓分支**不回磁盘递归**：一次 `ls` 把五个子仓各自走一遍是纯代价，
+    // 而工作区行只报子仓级总数，给不出逐目录注记。
     return `Project: ${sub.name}/ — cold graph skipped: ${fileCount} files exceed 2500. Run repo_graph(action="overview", target=${JSON.stringify(sub.root)}) to build it explicitly.`
   }
   try {

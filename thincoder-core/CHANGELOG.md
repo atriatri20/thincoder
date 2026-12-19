@@ -3,6 +3,103 @@
 All notable changes to the core package are documented here.
 Format: Keep a Changelog · 中文 · 号在发布时定（CalVer——见 `docs/RELEASE.md` §4）。
 
+## [0.12.7] — 2026-12-18
+
+### Added
+
+- **qwen4-35b-a3b 声明 reasoningEcho: "required"**：工具轮与纯文本轮回传的 assistant 历史轮逐字带回 `reasoning_content`，引擎侧会话续接（token 级前缀比对）得以通过（#324）。
+
+### Changed
+
+- **注入落机读线（prompt append-only）**：A 段 turn block ∕ B 段提醒 ∕ planning prompt 三类临时注入发出时落机读线最后轮元素，下一轮 prompt 以上一轮为前缀（#325）。
+
+## [0.12.6] — 2026-12-18
+
+### Added
+
+- **每个模型请求带 `x-session-id`**：`withUserAgent` 给所有通路（聊天 ∥ Responses ∥ Anthropic ∥ Google ∥ 标题 ∥ 模型清单 ∥ embedding）写 `x-session-id: <getSessionId()>`——进程会话实例 id、每次请求现取、渠道配置不可覆盖（#320）。
+
+### Changed
+
+- **timer 参数面收严**：未知参数键显式拒绝并点名未知键与可用键；`args` 非对象前置拒。
+- **上下文摘要契约收正**：任务清单快照折入压缩摘要（一次性）、A 段任务槽移除；SUMMARIZE_PROMPT 边界与注入措辞同轮收正。
+- **屏捕画光标**：`screen_capture` 截图内绘制光标位置（#308）。
+- **图谱工具文档两处**：`repo_graph` 匹配面边界声明（query 不含源码字符串字面量，字面量穷尽用 `grep`）∥ 相关描述补注（#321 ∥ #322）。
+
+## [0.12.5] — 2026-12-15
+
+### Added
+
+- **桌面控制工具 `desktop_control`**：Windows 桌面鼠标 ∥ 键盘面——move ∥ click ∥ double ∥ right ∥ middle ∥ down ∥ up ∥ scroll ∥ drag ∥ type ∥ key ∥ hotkey ∥ focus；物理像素坐标（SetProcessDPIAware），视觉闸同 `screen_capture`；可选 `verify` 动作后回读屏捕（同一回执 `{ text, images }`）。仅 Windows。
+- **屏捕工具 `screen_capture`**：拍本地屏幕（含 `region`）→ `{ text, images }`；本地 TUI 调试与 ssh 远端 TUI（画面画在本地终端）两场景；非视觉模型显式拒。
+- **`read_image` 远端取图**：新增 `sshId` + `remotePath` 两参，一步取远端截图（经既有 ssh 传输链拉回暂存点）。
+- **browser 可观测与输入扩展**：`console` ∥ `network` ∥ `select` ∥ `upload` ∥ `back` ∥ `resize` ∥ `find` 七类动作 + 页面 dialog 自动兜底；动作表 19 → 26。
+- **browser 单段式截图 `shot`**：单段返回 `{ text, images }`（原 `screenshot` 落盘路径逐字不变，KD-31）。
+- **bash 描述携带执行器身份**：工具描述顶部 `Actual executor: <name> <version>` 行，锚 `{{identity:shell-line}}` 由装配每次替换。
+- **naked 工具面扩到三件**：`bash` ∥ `read_image` ∥ `websearch`（`NAKED_TOOL_WHITELIST` 闭集）。
+
+### Changed
+
+- **naked 档注入面收干净**：会话头块 ∥ 时间提醒 ∥ 自动审批状态行 ∥ bash 回执 hint ∥ 知识锚内联 ∥ 描述展开的 naked 支（`setup-reminders.mjs` ∥ `helpers.mjs` ∥ `setup.mjs` ∥ `prompt-files.mjs` ∥ `shared.mjs` ∥ `bash.mjs`）。
+
+## [0.12.4] — 2026-12-15
+
+### Added
+
+- **两个新工作模式：tangping（躺平）∥ naked（裸奔）**：五档值域单源（`config-migrate.mjs` 的 `WORK_MODES`）；tangping = 单行人设、仅工具面，naked = 单行提示词、`bash` 为唯一工具——其余决定权交模型；派生闸限 depth===0 的 spawn 家族（#263 ∥ #264）。
+- **`agent.injectGraphHints` 图谱被动注入开关**：未读文档包提醒与改码软提示可关（默认开）；显式 `repo_graph` 与规划步不受影响（#262，三端 UI 同键）。
+- **规划步防跑偏约束**：查探动作须点名证据缺口；interval 步逐轮核对支线。
+
+### Changed
+
+- **glob 方言修订**：无分隔符模式按文件名在任意深度匹配（与 ripgrep/git 惯例一致）；前导斜杠锚定搜索根；非法 extglob 显式报错不静默零匹配（#256）。
+- **repo_graph 查询信号面改进**：context 第 5 级排序补文件名亲和轴；断链存在性判据跨仓化；跨仓消音面按实测重校准（#258 ∥ #259 ∥ #260）。
+
+### Fixed
+
+- **glob 绝对路径判据跨平台收严**（评审响应轮）。
+
+## [0.12.3] — 2026-12-14
+
+### Added
+
+- **团队台账自动双向同步**：核装配尾接入自动同步——三端一体继承，不再套状态机（投影直写）；行级冲突按 `updated_at` 较新者胜；内容指纹（v30 增量迁移）未变行直接跳过；仓级熔断与指数退避只作用自动面；告警按故障段出声——首败一次 ∥ 重试静默 ∥ 恢复一次；冷却期内每 5 分钟探活，改完配置最坏 5 分钟自动恢复。
+- **repo_graph 语言面扩到 10 语言**：Python ∥ C# ∥ Go ∥ Rust ∥ SQL ∥ C/C++（本地头依赖）∥ Java（package/import）∥ Markdown 文档；注释与锚点解析拆独立面；文档候选面主命中改按证据密度选。
+- **检索面双向融合**：代码与文档命中自带归属段（需求/设计档 ∥ 同主题配对 ∥ 直接导入测试）；落空语义兜底。
+
+### Changed
+
+- **工具参数名统一**：batch 的 `oldText`/`newText` 改名 `old_string`/`new_string`（对齐 edit；匹配规则不变，仍逐字节精确）；hashline_edit 的 `new_content` 改名 `new_string`；超时拼法统一 `timeout`（execute ∥ browser ∥ ssh ∥ wait_for）。
+- **批次工具面**：edit 与 update 单写；`batchDoc` ∥ advisor 路径拒答给出可执行的下一步；消化账务补齐可见性（签收即时销账 ∥ 状态词四值）。
+- **规划步失败回退**：失败告知用户并回退主模型，不再按键静默连败。
+- **advisor 收敛消息**：legacy 指令双发修复；括号行改 plain 前缀形；正文构建带参数守卫。
+- **提示词引用闸移除**：prompt-refs-check 及其八处引用面删除。
+- **提示词面**：用户故事定义链进术语表；确认闸补注——功能性需求的复述要点 = 打算写入的用户故事文本。
+
+### Fixed
+
+- **wait_for 读键口径**：`timeout` 支持字符串数字，与 browser 面的强转语义一致。
+- **SSH ∥ browser 工具参数面**：随新拼法收正，执行面读键同步。
+
+## [0.12.2] — 2026-12-07
+
+### Added
+
+- **会话用量统计**：`usage-totals.mjs` 聚合与 `stats-command.mjs` 读面；用量随会话保存写进 manifest 槽的 `tokens` 键（缺键读作未知，不回填 0），`thincoder stats` 跨会话按模型与 provider 汇总。
+- **PowerShell 宿主单源**：`ps-host.mjs` 的 `resolvePowerShellHost()`——PATH 里的 `pwsh.exe` 优先、其次常见安装路径、最后回退 `powershell.exe`；装 PowerShell 7 后辅助路径不再偷跑 5.1。
+
+### Changed
+
+- **Claude 5 族思考档位声明更正**：`claude-opus-5` ∥ `claude-sonnet-5` 由 `thinking:false` 改为真实支持的 adaptive 形。
+
+### Fixed
+
+- **Anthropic 请求面补齐**：思考只认 `{type:"adaptive"}`（发它时删 temperature）；prompt caching 断点最多 4 处（tools 末项 ∥ 末两条消息末块，不动 `body.system` 字符串形态）。
+- **工具参数与图像有效性护栏**：非法或空串 `arguments` 归 `{}` 并留 `llm:tool-args:repaired`；单边超 8192px 的位图发送前换占位（读头取尺寸，读不出不拦）。
+- **设计评审韧性**：发起时校验批档 `## §3` 节头（缺则拒发并说清补哪行）；异步结算回调抛错不再逃逸成未处理拒绝。
+- **MSYS 盘符路径**：`/c/x` 形在 win32 上映射到 `C:\x`，与 bash 工具看到同一个文件。
+- **会话写盘与取件健壮性**：`writeSessionFile` 回落分支不再遗留 `.tmp`；`takeInbox` 取件权改以源存在性判去留（`rename` 不可用时降级 `copy`+`unlink`，仍不重复交付）。
+
 ## [0.12.1] — 2026-12-03
 
 ### Added

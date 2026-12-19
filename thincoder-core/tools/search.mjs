@@ -67,7 +67,7 @@ export const globTool = {
   parameters: {
     type: "object",
     properties: {
-      pattern: { type: "string", description: "Glob pattern — supports **, *, ?, [..], {a,b} braces, and space-separated exclusion (\"**/*.js !test/**\"). A single word with no wildcard (e.g. case_field_acl) matches any file whose name contains it" },
+      pattern: { type: "string", description: "Glob pattern — supports **, *, ?, [..], {a,b} braces, and space-separated exclusion (\"**/*.js !test/**\"). A pattern without a slash matches the file name at any depth; a leading / anchors it to the search root. A single word with no wildcard (e.g. job_step) matches any file whose name contains it" },
       path: { type: "string", description: "Directory to search in (default cwd)" },
       ignoreCase: { type: "boolean", description: "Case-insensitive pattern match (default false)" },
       includeProcessDocs: { type: "boolean", description: INCLUDE_PROCESS_DOCS_DESC },
@@ -151,7 +151,7 @@ export const grepTool = {
       pattern: { type: "string", description: "Regular expression, or a literal string when literal=true" },
       path: { type: "string", description: "Directory or file to search (default cwd)" },
       paths: { type: "array", items: { type: "string" }, description: "Multiple files or directories to search in one call (overrides path when non-empty)" },
-      glob: { type: "string", description: "Only search files matching this glob — supports **, *, ?, [..], {a,b} braces and space-separated exclusion (\"**/*.js !test/**\")" },
+      glob: { type: "string", description: "Only search files matching this glob — supports **, *, ?, [..], {a,b} braces and space-separated exclusion (\"**/*.js !test/**\"); a pattern without a slash matches the file name at any depth, a leading / anchors it to the search root, a pattern containing / stays anchored to the search root" },
       ignoreCase: { type: "boolean", description: "Case-insensitive match (default false)" },
       literal: { type: "boolean", description: "Literal string match — no regex interpretation (default false)" },
       before: { type: "integer", description: "Lines of context to show before each match (grep -B). Default 0" },

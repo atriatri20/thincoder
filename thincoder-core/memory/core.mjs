@@ -11,7 +11,7 @@ import { scanVectors, createTopK } from "./scan.mjs"
 import { normalizeOrigin } from "./origin.mjs"
 import { readFile, stat, readdir, writeFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
-import { segmentCJK, VALID_TYPES, SCHEMA_VERSION } from "./schema.mjs"
+import { segmentCJK, VALID_TYPES, SCHEMA_VERSION, EMBED_TEXT_MAX_LEN } from "./schema.mjs"
 // FTS 语言面单源外提（会话索引批 · SESSION.md §6.19）：本档只取用 + re-export 保名面
 // （零行为变更——实现住叶子档 `fts-text.mjs`）。
 import { buildFtsQuery } from "../fts-text.mjs"
@@ -19,7 +19,7 @@ export { buildFtsQuery } from "../fts-text.mjs"
 import { safeSliceUTF16 } from "../text-budget.mjs"
 
 const EMBED_BATCH_SIZE = 256
-export const EMBED_TEXT_MAX_LEN = 2000
+export { EMBED_TEXT_MAX_LEN } from "./schema.mjs" // 预算单源住 schema.mjs（2026-12-12 批 #229：分块器与 v11 迁移同读）；本行保旧导入面（`code-search.mjs` 等）逐字零改
 const DEFAULT_LIST_LIMIT = 50
 
 /**
@@ -318,4 +318,69 @@ export async function list(memory, { type, limit = DEFAULT_LIST_LIMIT } = {}) {
 export function clearPersonal(memory) {
   const { changes } = memory.db.prepare(`DELETE FROM entries`).run()
   return changes
+}
+
+/**
+ * 检索回执的每块正文预算与向量通道降级行（2026-12-12 批 #228）。两件都是 `doc_search` ∥ `code_search`
+ * **共用**的 —— 两个工具工厂同住本档下游（`docs.mjs` 静态引 `code-search.mjs` 的 `searchOrigins`），
+ * 常量若住在其中一侧，另一侧引它即成环，所以住在这里（两者的共同下游）。
+ *
+ * 截断必须可辨：块预算硬切时，尾部判据句被切掉，而回执形态与「这一节就这么短」完全同形 ——
+ * 模型把片段读成全篇。故截断处显式报本节全字数并给 `read` 入口（`L<起>-L<止>`）。
+ */
+export const CHUNK_RECEIPT_MAX = 2000
+
+/**
+ * RRF 名次分（2026-12-12 批 #228 评审 #5/#6）：`doc_search` 与 `code_search` 两侧同口径 ——
+ * 名次分公式原先各写一遍（`docs.mjs` 一份、`code-search.mjs` 内联一份），同批内两种写法即分叉面。
+ * 对到达序 i 单调递减，所以未加权时次序 = 原名次序。
+ */
+export const RRF_K = 60
+export const rankScore = (i) => 1 / (RRF_K + i + 1)
+
+/**
+ * 向量通道未启用时的回执头行。三种降级各有独立文案 —— 「没配」「模型换了」「取回失败」在模型
+ * 那边是三件不同的事（前者要配 embedder，中者要换回模型或重建索引，后两者是运行时故障），
+ * 收敛成一句就分不出来了。
+ * 立论按「向量通道未启用、本次为词法匹配」，**不**写成「索引没跑」：索引面比图谱面宽
+ * （`schema.mjs` 的 `DOC_EXTS` ∥ `MAX_DOC_FILE_BYTES`），块确实检索到了，缺的是语义近邻那一路。
+ */
+export function retrievalDegradationNote(kind) {
+  if (kind === "no-embedder") return "[检索降级] 向量通道未启用（未配置 embedder）—— 本次为词法匹配，语义近邻不在候选内；要语义检索请配 embedding.apiKey（配了即开、没配即关，无独立开关）。"
+  if (kind === "model-mismatch") return "[检索降级] 向量通道模型键与库内不一致 —— 已降级为词法匹配；换回原模型或重建索引后恢复语义检索。"
+  if (kind === "vector-failed") return "[检索降级] 向量通道本次取回失败 —— 已降级为词法匹配；语义近邻可能缺席。"
+  return ""
+}
+
+/**
+ * 在检索结果数组上挂降级标记（`no-embedder` ∥ `model-mismatch` ∥ `vector-failed`）。挂数组属性而不是改返回形状：
+ * `Array.isArray` 的调用方（注入面 `setup.mjs` ∥ 语义候选 `semanticCandidates`）与 map/filter 链零改；
+ * 只有工具回执面读它（`retrievalDegradationNote`）。
+ * 标记**只挂不清**：正常路径不调用本函数，故无数组残留；若将来任何一处对同一数组复用/缓存，
+ * 须先清或换新数组，否则上一趟的降级说明会被带进这一趟。
+ */
+export function markRetrievalDegraded(list, kind) {
+  list._retrievalDegraded = kind
+  return list
+}
+
+/**
+ * `doc_search` ∥ `code_search` 回执尾的图谱归属段（需求 F10 · 设计 §4.2 · 2026-12-12）。
+ * 两个工具工厂共用这一处 —— 归属判据单源在 `doc-graph/search-augment.mjs` 的 `annotateSearchHits`，
+ * 与 `grep` 就地注记同一套边查询。本档只做「动态 import + 降级」的壳：`search-augment` 的静态
+ * 闭包经 `store.mjs` 达 `node:sqlite`，不得被端壳静态引用（W8 契约②），故走 `await import`。
+ * `hits` = 命中行数组 `[{ path, origin? }]`（路径相对命中行 origin；取回面已携 origin，评审 #3）；
+ * `fallbackRoot` 只兜缺值/旧空值（`codeOrigin`）。
+ * 零命中 ∥ 冷仓 ∥ 未入图 ∥ 异常 ⇒ 空串或一行降级说明，原回执照常返回。
+ */
+export async function appendSearchAttribution(text, hits, fallbackRoot) {
+  if (!text || !Array.isArray(hits) || hits.length === 0) return text
+  try {
+    const { annotateSearchHits } = await import("../doc-graph/search-augment.mjs")
+    const section = annotateSearchHits({ hits, fallbackRoot: fallbackRoot ?? null })
+    return section ? `${text}\n\n${section}` : text
+  } catch (error) {
+    // 需求 F10 逐字「图不可用降级为原回执加一行说明」——import 失败 ≠ 零命中，两者在输出上不得同形（评审 #1）。
+    return `${text}\n\n[Knowledge · repo_graph] 归属段加载失败：${error?.message || String(error)}；原始检索结果不受影响。`
+  }
 }

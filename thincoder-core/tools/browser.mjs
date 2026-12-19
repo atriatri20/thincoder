@@ -22,11 +22,12 @@ import { runAction } from "../browser/session.mjs"
 import { DESC } from "./shared.mjs"
 
 export const BROWSER_ACTIONS = [
-  "navigate", "snapshot", "click", "type", "evaluate", "wait", "screenshot", "close",
+  "navigate", "snapshot", "click", "type", "evaluate", "wait", "screenshot", "shot", "close",
   "press", "hover", "wheel", "mouse", "drag", "touch", "insert", "clipboard", "cookies", "storage",
+  "select", "upload", "back", "resize", "find", "console", "network",
 ]
 const REF_RE = /^e\d+$/
-const GATED_ACTIONS = new Set(["click", "evaluate", "press", "mouse", "drag", "clipboard"])
+const GATED_ACTIONS = new Set(["click", "evaluate", "press", "mouse", "drag", "clipboard", "upload"])
 const nonEmpty = (v) => typeof v === "string" && v !== ""
 const coord = (v) => v !== undefined && v !== null && String(v) !== "" && Number.isFinite(Number(v))
 const hasTarget = (args) => nonEmpty(args.ref) || (coord(args.x) && coord(args.y))
@@ -126,6 +127,30 @@ export function validateArgs(args) {
       if (badKey) return `Error: ${badKey}`
     }
   }
+  // 批 #275 七动作（BROWSER-TOOL.md §2.2 · KD-32 / KD-33）：形检只有一条规则——键不存在 = 没给；
+  // 给了就必须是声明类型且形合法，否则显式拒（与 §2.2 会话态同判法）。
+  if (action === "select") {
+    if (!nonEmpty(args.ref) || !REF_RE.test(args.ref)) return "Error: select requires ref (form \"e<N>\")"
+    if (typeof args.value !== "string" || args.value === "") return "Error: select requires value (option value or visible label)"
+  }
+  if (action === "upload") {
+    if (!nonEmpty(args.ref) || !REF_RE.test(args.ref)) return "Error: upload requires ref (form \"e<N>\")"
+    if (!Array.isArray(args.files) || args.files.length === 0) return "Error: upload requires files (non-empty array of host file paths)"
+    if (!args.files.every((f) => nonEmpty(f))) return "Error: upload files must all be non-empty path strings"
+  }
+  if (action === "resize") {
+    if (!coord(args.width) || !coord(args.height) || Number(args.width) <= 0 || Number(args.height) <= 0) {
+      return "Error: resize requires width and height (positive numbers, CSS pixels)"
+    }
+  }
+  if (action === "find" && typeof args.text !== "string") return "Error: find requires text"
+  if (action === "network") {
+    const op = String(args.op ?? "list")
+    if (!["list", "detail", "clear"].includes(op)) return `Error: unknown network op "${op}" — ops: list, detail, clear`
+    if (op === "detail" && (!Number.isInteger(Number(args.index)) || Number(args.index) < 0)) {
+      return "Error: network detail requires index (0-based, from the network listing)"
+    }
+  }
   return null
 }
 
@@ -138,14 +163,14 @@ export const browserTool = {
       action: { type: "string", enum: BROWSER_ACTIONS, description: "The action to run." },
       url: { type: "string", description: "navigate: http/https URL to open — also the `wait` url predicate (substring of location.href)." },
       ref: { type: "string", description: "click / type / press / hover / wheel / mouse / touch / insert / clipboard: element reference from the last snapshot (`e<N>`). clipboard: only copy / paste take it, focusing the target before the accelerator keys go out; read / write ignore it. insert: focuses the target before the text goes in." },
-      text: { type: "string", description: "type: text to enter — insert: text to insert; clipboard write: text to write; wait: the awaited visible text." },
+      text: { type: "string", description: "type: text to enter — insert: text to insert; clipboard write: text to write; wait: the awaited visible text; find: case-insensitive substring to locate within the latest snapshot's element lines (refs on matched lines stay valid — no re-snapshot needed)." },
       expression: { type: "string", description: "evaluate: JavaScript expression run in the PAGE context (no Node/host access)." },
       selector: { type: "string", description: "snapshot: CSS selector scoping the scan — also the `wait` selector predicate." },
       clear: { type: "boolean", description: "type: replace the field content instead of appending (default false)." },
       max: { type: "number", description: "snapshot: max elements to list (default 100, hard cap 200)." },
       networkIdle: { type: "boolean", description: "wait: true = wait until network activity is quiet for 500ms." },
-      timeoutMs: { type: "number", description: "Budget override in ms: wait = the predicate timeout (default 30000, cap 120000); other actions = the whole-call budget (default per action table, hard cap 120000)." },
-      fullPage: { type: "boolean", description: "screenshot: true = capture the whole page, false = viewport (default)." },
+      timeout: { type: "number", description: "Budget override in ms: wait = the predicate timeout (default 30000, cap 120000); other actions = the whole-call budget (default per action table, hard cap 120000). Same parameter name as bash / execute / ssh / wait_for (one concept, one name across tools)." },
+      fullPage: { type: "boolean", description: "screenshot / shot: true = capture the whole page, false = viewport (default)." },
       headless: { type: "boolean", description: "First-open attribute of the shared browser (any action), default true. If another instance already started it, your value cannot be applied: the session reuses the running mode and the receipt carries a `[note: the shared browser is running headless=<actual> …]` line. Switching modes needs every instance to release the browser." },
       key: { type: "string", description: "press: key name (Enter, Escape, Tab, Backspace, Delete, Space, Insert, Home, End, PageUp, PageDown, Arrows, F1-F12, modifiers) or a single US-layout printable character (a-z, 0-9, punctuation). storage: the key to read or clear; `set` requires it. A `storage` key that is not a string is an error, never treated as \"every key\"." },
       modifiers: { type: "array", items: { type: "string" }, description: "press: modifier keys held (and observed by the page) — Control | Alt | Shift | Meta, any combination." },
@@ -164,17 +189,27 @@ export const browserTool = {
       gesture: { type: "string", description: "touch: tap (default) | doubleTap | swipe | pinch." },
       scale: { type: "number", description: "touch pinch: scale factor (>1 zoom in, <1 zoom out)." },
       ime: { type: "string", description: "insert: IME composition text staged before the committed text is inserted." },
-      op: { type: "string", description: "clipboard: read | write | copy | paste. cookies / storage: get | set | clear." },
+      op: { type: "string", description: "clipboard: read | write (write requires text) | copy | paste. cookies / storage: get | set | clear. network: list (default — the indexed request log for this session) | detail (requires index, from the listing) | clear." },
       cookies: { type: "array", items: { type: "object" }, description: "Cookie objects: `{ name, value, domain?, path?, expires?, httpOnly?, secure?, sameSite? }`. Fields are type-checked, never silently defaulted — `path` starts with \"/\", `expires` is Unix seconds as a number, `httpOnly`/`secure` are booleans, `sameSite` is Strict|Lax|None. `domain` is written as given, cross-domain included, and must be a bare host — no scheme, no path, no port. Omit it for the current origin, which needs an http/https page." },
       domain: { type: "string", description: "cookies: get = domain filter (subdomains included, an IP literal matches itself only); clear = scope. Must be a non-empty bare host — cookie domains carry no port, so `host:port` like `localhost:3000` is an error, never treated as omitted. Omit it: get ⇒ every cookie in the shared profile, clear ⇒ wipe the whole profile for every instance." },
       area: { type: "string", description: "storage: localStorage (default) | sessionStorage. The two are separate scopes and never bleed into each other. Any other value — null, a non-string, an empty string — is an error naming the value; only leaving it out selects the default." },
-      value: { type: "string", description: "storage set: the value (a string; a non-string is rejected, never silently stringified)." },
+      value: { type: "string", description: "storage set: the value (a string; a non-string is rejected, never silently stringified). select: the option to pick — matched against each option's value first, then its visible label / text (exact, case-sensitive)." },
+      files: { type: "array", items: { type: "string" }, description: "upload: host file paths to place on the file input ref (each must exist — checked before the browser is touched; uploading files into a page is gated like any submit action)." },
+      index: { type: "number", description: "network: log index from the `network` listing (0-based within the current session's log — reset when the session reopens)." },
+      width: { type: "number", description: "resize: viewport width in CSS pixels (pass together with height)." },
+      height: { type: "number", description: "resize: viewport height in CSS pixels." },
       async: { type: "boolean", description: "Run this action in the background (default false, depth-0 only): returns the ack `browser#<N> started (running) — <action> <subject>` at once; the result arrives later as a system reminder summary. Wait with `wait_for \"browser id:N done\"`; cancel with `process {action:\"kill\", id:N}`." },
     },
     required: ["action"],
   },
   // 非工具级只读：动作级分类钩子接管（§3.1 逐动作表——KD-11）；也因此不进只读角色的子代工具表。
   readonly: false,
+  // 多模态结果面（shot——台账 #274）：shot 命中时本工具回执 = { text, images } JSON，经
+  // record-results 的 multimodal 分支注入图像（与 read_image 同链）；其余动作的回执是纯文本——
+  // JSON.parse 失败即落普通面（该分支自带回落，不报错）。副作用与 read_image 同义：multimodal 工具
+  // 在 dispatch-run 跳过 offloadToolResult——browser 各回执均有结构上限（evaluate/clipboard/cookies/storage
+  // ≤8000 字符 ∥ snapshot ≤200 行），无回执接近 64KB 落盘线，旁路在本工具上行为不可见。
+  multimodal: true,
   isReadonlyAction(args) {
     if (args?.action === "touch") {
       const gesture = String(args.gesture ?? "tap")
@@ -186,6 +221,11 @@ export const browserTool = {
     const invalid = validateArgs(args)
     if (invalid) return invalid
     if (args.async === true) {
+      // shot 拒异步（台账 #274）：回执携全量 base64 图像——后台摘要会把整图转义注入系统提醒；
+      // 单段式的意义就是同步即见。显式拒，不静默转同步。
+      if (args.action === "shot") {
+        return "Error: shot cannot run in the background — its receipt carries the image inline; run it synchronously"
+      }
       // depth 第二道（schema 主门 = agent/helpers.mjs excludeSubagentTools 删参——与 bash 双线同式：
       // 子代实装亦拒——留一条显式文案，不静默转同步）。
       if ((ctx?.depth ?? 0) > 0) {

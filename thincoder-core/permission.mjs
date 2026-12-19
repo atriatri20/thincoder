@@ -71,6 +71,17 @@ export function formatPermission(name, args) {
       if (action === "wheel") return `Δ(${args.deltaX ?? 0},${args.deltaY ?? 0})`
       if (action === "hover") return String(coordText)
       if (action === "insert") return `${String(args.text ?? "").length} chars${args.ime ? " (ime)" : ""}`
+      // upload（#275 · §3.1）：点出要送进页面的宿主文件（数据出网面——人靠这句判断该不该放行）。
+      // 多文件报**总量 + 前三项 + 其余计数**：数据出网的判据要求人知道一共要送几件，只给被 300 字
+      // 截断的前缀会让「送 20 个文件」看起来像「送了两三个」。
+      if (action === "upload") {
+        const files = Array.isArray(args.files) ? args.files.map(String) : []
+        if (files.length === 0) return "(no files listed)"
+        const head = files.slice(0, 3).join(", ")
+        return files.length > 3 ? `${files.length} file(s): ${head}, +${files.length - 3} more` : head
+      }
+      // select（#275）：目标 ref + 要选的项（与 click 同口径展示“做了什么”）。
+      if (action === "select") return `${args.value ?? ""} ${args.ref ? `→ ${args.ref}` : ""}`.trim()
       return null
     })()
     const fallback = args.ref ? `ref=${args.ref}` : String(args.url ?? args.expression ?? "").slice(0, 80)

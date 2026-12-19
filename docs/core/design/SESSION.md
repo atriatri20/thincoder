@@ -93,6 +93,8 @@ switchToSlot 直接读目标槽；被活外人占用时按宿主当前拒绝或 
 
 取回面 `read_history` 的截断标记必须与这一事实一致：它截断的正是盘上已经没有的那部分，标记只报截了多少，不把读者指向一个取不到全文的位置——一句假承诺让模型以为自己能取回原文，它就不再重跑那个工具、也不再问。
 
+反过来同样成立：**盘上还有全文的，取回面就不许截**。判据是「盘上还存不存在更多」，不是显示方是否方便——`user` / `assistant` 正文一字未瘦（`slimForDisplay` 只动 `tool` 的 `content` 与 `tool_calls.arguments`），所以那一支逐字全给、连标记都不发。曾经一律截到 500 时，「全文在会话文件里」这句话本身没说错，错的是说它的工具同时只吐 500：指了一条自己不开的门，读者据此把显示上限读成投递损失，再据此去「取回」一份已经完整到手的东西。
+
 sidecar 使用定长 JSONL 段，只有末段追加。meta 含 segSize、identity 和 degraded。
 
 绑定时：
@@ -116,6 +118,8 @@ listSlots 枚举实际槽文件。元数据依次使用新鲜摘要、小档全�
 
 manifest 摘要不决定清单、打开或保存。
 
+摘要另带一个 `tokens` 键（`USAGE-STATS.md`）：会话级用量聚合，由保存面从槽的 `usageTotals` 搬到清单。**有值才带**——没有它就说明这个槽从未拿到过 usage，读侧按「未知」处理，不回填 0。
+
 ## 7. 会话派生索引
 
 session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS/meta。
@@ -124,8 +128,10 @@ session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS
 - JSON 源按当前整档水位重建。
 - identity 变化、源切换、段缩水触发重建。
 - 源消失清行，索引不复活数据。
-- 写面单事务，FTS 与消息同删。
+- 写面事务粒度 = **段**：每个段的读 → 插行 → 水位推进在一个事务内提交，段间让出事件循环（一个 646 段的会话不得独占事件循环十几秒）。「FTS 与消息同删」的义务不变 —— 每个段的行、FTS 行与工具声明仍原子落盘、不留半行；跨段原子性从不是必需（段是独立不可变单元），中途失败靠水位续跑补齐。清行面（reset / 源消失）仍按需一次删完。
 - 坏库保留现场后重建。
+- 延迟拍（启动窗外 3s 点火）**逐会话让出事件循环**，且**射程 = 有段档**：`src=json` 档在拍内跳过（不整档读槽 JSON），其索引化只走显式 `--rebuild`。理由：整档 JSON 读与回落路径同成本、无收益，而这类档可达数百 MB —— 在运行期同步读它会冻结 TUI 的事件循环（实测 1727 MB 的 sessions 目录下停滞 2189ms）。有界趟的预算与让出粒度的常量住 `session-index.mjs` 与 `session-index-pass.mjs`。
+- `src=json` 行的**刷新面 = 显式 `--rebuild`**，无自动刷新。因此该行的**过期判据**落在懒保证上：库内既有 `src=json` 行若其源档 size / mtime 与建行时不符，`ensureSessionIndexed` 返回 `stale = "json-source"`，单会话检索据此**回落槽 JSON**（不照发过期行）。源未变的 `src=json` 行照常命中（零整档读，只比 size / mtime）。
 
 查询路径：本会话记录存储 → 指定槽索引/JSON 回落 → all 的已索引 FTS。索引不可写时回落主存，不改变业务记录。
 
@@ -133,7 +139,7 @@ session-index.db 是零权威派生库，包含 sessions/messages/tool_calls/FTS
 
 isRealUserMsg 统一标题源。generateTitle 统一请求，ensureSessionTitle 在回合尾保存前调用，失败下回合可重试。
 
-setSlotPrefs 写 provider/model/effort；resolveEffortPatch 按模型枚举归一。applySession 在模型恢复后施加 effort。保存必须携带 effort，避免整对象抹除。
+setSlotPrefs 写 provider/model/effort；resolveEffortPatch 按模型枚举归一。applySession 在模型恢复后施加 effort：键缺失不动；键在且值为 null 时清掉会话视图里的关形与旧档位（显式中性档），但先拷贝 `agent.modelParams`，不得就地删改 `config.modelParams`。保存必须携带 effort，避免整对象抹除。
 
 mode 是会话级 tiny/normal/engineering 权威值。恢复会话时从会话历史取：优先槽内合法 mode（旧字面 minimal 归一为 tiny，见 CONFIG §5.4），旧槽没有 mode 键才读槽里的 engineering 布尔迁移值。启动时没有可恢复的会话（无槽）⇒ normal；配置 agent.mode 不作为新会话起点。`/new` 从当前会话的槽取模式，不取配置默认。模式命令或宿主控件更新当前 agent 与槽；取得后同步派生 config.agent.engineering，下一轮 prepareRun 使用同一 mode。
 

@@ -61,9 +61,11 @@ export const DEFAULTS = {
     // 缺省即「一条工具过程也不删」，而补一个 2 就把「未配置」静默改成保留两轮，方向与这条键的缺省相反。
     // 这条注记本身就是那件要说的事——没有它，下一位维护者会把空位当成漏项补回来。
     // 档位上下文上限（K，CONTEXT-COMPACTION.md §2.1）：有效窗口 = min(模型窗口, 上限 × 1024)。
-    // 三键与 `WORK_MODES` 同一闭集（tiny / normal / engineering），值只收正整数 K；0、负数、小数与数字串以外的值在装载期回落到本表的同一个键，并告警一条点名键与取值。
-    // 有默认值是这条规则本身的输入：没有上限就无所谓「按档封顶」。
-    contextCaps: { tiny: 512, normal: 1024, engineering: 1024 },
+    // 五键与 `WORK_MODES` 同一闭集（tiny / normal / engineering / tangping / naked），值只收正整数 K；0、负数、小数与数字串以外的值在装载期回落到本表的同一个键，并告警一条点名键与取值。
+    // 有默认值是这条规则本身的输入：没有上限就无所谓「按档封顶」。**缺档即炸**——`window-policy.mjs`
+    // 的 `contextCapTokens` 按 `DEFAULTS.agent.contextCaps[mode]` 取值，档位入 `WORK_MODES` 而本表缺键 ⇒
+    // `undefined × 1024` = NaN ⇒ 有效窗口为 NaN（两处封顶都吃它）。加档必须同批加本表的键。
+    contextCaps: { tiny: 512, normal: 1024, engineering: 1024, tangping: 1024, naked: 1024 },
     verifyGuard: false,  // push model back to verify when files were mutated but verify not run (opt-in)
     // Multi-model consultation ("会诊") + escalate ("飞刀") — CLI parity with the VS Code plugin.
     // consultModels: candidate pool for BOTH consult and escalate ({ provider, model, effort? }, up to 5).
@@ -73,7 +75,7 @@ export const DEFAULTS = {
     streamRules: [],      // time-traveling stream rules: [{ pattern: "regex", message: "reminder", action: "abort"|"warn", repeat: "always"|"once" }]
     advisor: { guard: false },  // code review is always available; guard: true pushes completion back until reviewed (opt-in). Also accepts provider/model/thinking/reasoningEffort/timeoutMs overrides. Deprecated: enabled (2026-08-21)
     autoThink: false,     // auto-classify task difficulty and set reasoning effort per-turn
-    mode: "normal",       // config-level work-mode default: tiny | normal | engineering — a new session starts from its slot, not from this key (SESSION.md §8)
+    mode: "normal",       // config-level work-mode default: tiny | normal | engineering | tangping | naked — a new session starts from its slot, not from this key (SESSION.md §8)
     engineering: false,   // derived runtime compatibility view only: mode === "engineering"
     // Async pool limits (AGENT-LOOP-ASYNC-POOL.md §6.10 D-24a/R14 + R13 — POOL-CONFIG-
     // UNIFIED 2026-09-09): { engCoder, other, advisor } — eng-coder pool / other-role
@@ -97,7 +99,11 @@ export const DEFAULTS = {
     injectDocs: true,
     injectProjectRules: true,
     injectMemories: true,
-    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（tiny/normal/engineering 三档主会话均生效，子代理与 plan 模式跳过）；
+    // 图谱被动注入开关（2026-12-15 · 台账 #262）：关 = 两条被动图谱注入面都不注入——turn-loop 的
+    // 「搜索后确定性未读包」（injectPassiveGraphReadingPack）∥ dispatch-run 的改码软提示（computeEditGraphNote）。
+    // 判据 `!== false`；显式 repo_graph 查询与规划步的图谱预热/催读不读本键。
+    injectGraphHints: true,
+    // Harness 独立「Planning next moves」规划步（AGENT-LOOP.md §7.3）：默认开（tiny/normal/engineering 三档主会话与全部子代理均生效；非 planMode、非子代理上行问询轮 upstreamTurn 时生效；2026-12-03 批，台账 #142）；
     // model / reasoningEffort 为空时复用当前会话 provider 与 KV 前缀缓存，可单独配强模型或更高思考力度。
     planningNextMoves: {
       enabled: true,
@@ -109,7 +115,6 @@ export const DEFAULTS = {
       errorThreshold: 2,
       onCompaction: true,
       onQueuedInput: true,
-      maxPerRun: 50,
       minCooldownTurns: 0,
       model: null,
       reasoningEffort: null,

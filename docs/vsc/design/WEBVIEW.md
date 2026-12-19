@@ -41,3 +41,9 @@ MODE、PLAN、ADVISOR 与 AUTO 都从会话槽或活值镜像到控件。MODE �
 ## 6. 验证
 
 验证布局、空区、跟滚、prepend、活动身份、记录归档、工具失败、模型保存和恢复。另验证 AUTO 默认关闭、会话切换回填、回合中即时生效、continue 强制提问、三档 MODE 恢复及 engineering×PLAN 互斥。
+
+## 7. 当前视觉面
+
+`base.css` 继续以 `--vscode-*` 为颜色与字体的第一来源，新增 surface/radius/shadow 只作视觉映射，不建立独立主题。`chat.css` 保留 `content-visibility` 与消息/活动块类名；`session.css`、`settings.css`、`controls.css` 只承担各自宿主面的外观。
+
+共享 composer 仍由原 CSS 与端侧覆盖承载，未改 DOM、ARIA、postMessage 或模型选择行为。`controls.css` 的端侧 `#toolbar` 覆盖必须位于共享 `@import` 之后，否则共享同名规则会压过 base。减少动画偏好直接停用装饰性动画与过渡，不保留无限循环。视觉验收应在真实 webview 中覆盖亮暗、高对比、窄宽度、长 Markdown、工具卡、审批/提问、设置回填与首启；未覆盖的项不得写成已验证。

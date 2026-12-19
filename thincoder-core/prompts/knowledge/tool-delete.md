@@ -5,8 +5,6 @@ aliases: 删除, 删档
 `git rm` 不是删它的办法：它跑的是 `git rm --cached`，文件只被取消追踪，仍留在盘上。
 绝不用 `bash` 删文件：那个工具自己的文档写着绝不要用 bash 写入或修改文件。
 
-**改用 delete，而不是 bash：** `del file` / `rm file` → delete（单个文件）；一个空目录 → delete（仅空目录）。非空目录没有删除路径 —— 停下并报告用户，而不是手搓一个递归的 shell 删除。
-
 参数：
 - `path`（必填）：文件或空目录路径，相对于 cwd 或绝对路径。
 - `force`：允许删除 git 追踪的文件（默认 false）。

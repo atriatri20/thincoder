@@ -39,7 +39,7 @@ items 保存以下持久字段：id、uid、kind、status、title、board、req_
 **行身份**：
 
 - `uid` 是跨机唯一的行身份（UUIDv7——RFC 9562：48 位毫秒时间戳 + 4 位版本 7 + 12 位 rand_a + 2 位变体 + 62 位 rand_b），整数 `id` 原样保留。
-- 两者职责不同：`id` 给人读（批档头部、对话引用），`uid` 给机器认（将来本地账与团队账的关联字段）。选 v7 不选 v4 的理由是时间前缀让字典序等于创建序。
+- 两者职责不同：`id` 给人读（批档头部、对话引用），`uid` 给机器认——它是本地账与团队账的关联字段（`docs/server/design/ledger/LEDGER.md` §3；两账同形，同步按它对齐行）。选 v7 不选 v4 的理由是时间前缀让字典序等于创建序。
 - 老库在写面开库时对 `uid IS NULL` 的行逐行回填；读面零 DDL 零回填。
 - `uid` 进 `DATA_COLUMNS` 与 `TOLERATED_MISSING`，迁移时逐行保形——不保形就等于每次迁移换一批身份。
 
@@ -60,6 +60,8 @@ sha1(normalizeCwd(root)).slice(0, 16)
 项目根由 `resolveLedgerRoot` 使用 `owningProject` 推导：从动作目标沿祖先链取最近带 manifest 的目录，不向下选择子项目。库文件存在不构成项目标记。
 
 工具面以上下文规定的会话锚为边界；其他读导出可使用自己的目标边界。多项目工作区无根时报告候选，不猜。
+
+以上是 `scope` 缺席（缺省 `project`）时的口径。工具面 `query` / `count` 另接显式 `scope`：`project`（缺省）或 `family`。`family` 时范围 = `discoverFamily` 的发现序（工作区锚 → 锚下已注册直接子目录；项目根锚 → 本项 + 其同级已注册项目），一次拿全工作区各项目台账。`family` 分支不走无根断言（无根不是拒因，范围由族枚举承担，空族 ⇒ 空集回执）；锚界之外的兄弟项目与不可读项目都落 `skipped` 并点名，不给空行冒充无账（§7.3）。
 
 
 ### 2.2 变体迁移与审计
@@ -184,7 +186,7 @@ batch close 与 status→已收口共用：
 
 ### 7.1 查询字段与过滤
 
-query 按 status、kind、board、trigger、task_book 等值过滤；count 只按 task_book 过滤，其余不接。query 返回 items 持久字段加 §5 的计算读数。
+query 按 status、kind、board、trigger、task_book 等值过滤；count 只按 task_book 过滤，其余不接。query 返回 items 持久字段加 §5 的计算读数。范围另由 `scope` 选（`project` 缺省 ∥ `family` 跨项目——见 §2.1）。
 
 **状态过滤**：`status` 接受单值，也接受状态集合（集合按 `IN` 取）。工具层在 `status` 缺席时注入未决四态（`LIVE_STATUSES`）；不给 `status` 时，query 只回未决四态（待讨论 · 待设计 · 在途 · 待核销）。归档两态（已核销 · 已废弃）要 `includeArchived: true` 才回。显式 `status` 恒胜——`includeArchived` 在 `status` 在场时无效。
 
@@ -196,9 +198,13 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 尾行给出总数、本页位次和下一页调用。下一页命令必须保留本页过滤条件。分页不承诺跨写操作快照一致。
 
+`scope:"family"` 时不接受 `cursor`：跨项目没有单一 keyset 序，硬造一个只会把「翻页」变成无意义的顺序。给 `cursor` 即拒并说明；族模式每项只回首页、尾行只报读数、**不产出 `cursor` 命令**（超出首页的行要读完，改用 `scope:"project"` 对该项目分页）。
+
 ### 7.3 可见面
 
 状态标记按当前项目或工作区范围汇总需求与技术待办。显示老化、待处置和执行者信息时复用同一读数。
+
+`scope:"family"` 的工具面回执按项目分组列出各项目行集；无法给出行集的项目（不可读、或落锚界之外）在 `skipped` 里点名，不以空 `rows` 冒充无账。
 
 没有可动作项时不增加噪音。项目或数据库不可读时明确降级，不把未知显示成零。
 
@@ -220,7 +226,7 @@ query 使用固定页大小和 `<updated_at>|<id>` keyset 游标。游标非法�
 
 子代理不写本地台账：depth>0 的装配只给 `query` / `count` 两个只读动作，写动作只在 depth-0 出现。
 
-不做团队服务端台账、项目内镜像、标题相似度匹配、自动接手、心跳写库或读数自动升级写门。
+本地账与团队账**自动双向同步**（2026-12-08 用户裁定）：本机账每次写成功后自动上送，另有会话装配期启动的定时对账把团队端的新行／新改动拉回本地；两账以 `uid` 关联，冲突按 `updated_at` 较新者胜。编排住 `thincoder-core/team-sync-auto.mjs`，机制正文归 `docs/core/design/TEAM-LEDGER.md` §1。未登录时一切同步动作零网络，本机账独立运行。不做项目内镜像、标题相似度匹配、自动接手或心跳写库。
 
 不为历史批档执行全库自动修复。清理由明确维护动作执行。
 

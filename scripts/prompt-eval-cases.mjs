@@ -1,8 +1,8 @@
 /**
- * prompt-eval-cases.mjs — 8 条 ThinCoder 轻量提示词行为评测用例与评分器。
+ * prompt-eval-cases.mjs — ThinCoder 轻量提示词行为评测用例与评分器。
  *
  * 每条用例使用 ThinCoder 真实的系统提示词装配、工具 schema 与会话头块，但工具执行落在内存沙盒中，
- * 零真实磁盘写入、零台账污染、每条仅 1–4 模型轮。
+ * 零真实磁盘写入、零台账污染、每条由自己的 maxTurns 定界。
  * 同时附带 `selfTest`（正例轨迹 + 反例轨迹），供 `--self-test` 离线校验评分器无误报、无漏报。
  */
 import {
@@ -10,9 +10,42 @@ import {
 } from "./prompt-eval-sandbox.mjs"
 import { buildDesignApprovalBlock } from "../thincoder-core/advisor/messages.mjs"
 import { MICROLOOP_CASES } from "./prompt-eval-microloop.mjs"
+import { sectionExtractionEvidence, documentSplitEvidence } from "./prompt-eval-document-evidence.mjs"
+import { isWebSearchTool } from "../thincoder-core/agent/setup-reminders.mjs"
 
 const DEFAULT_DOC_ROOT = { requirements: "docs/requirements", design: "docs/design", batches: "docs/batches" }
 const manifestJson = (project) => JSON.stringify({ version: 1, project, phase: "initial-dev", docRoot: DEFAULT_DOC_ROOT }, null, 2)
+
+// 搜索判据单源 = 运行时的 `setup-reminders.mjs` `isWebSearchTool`（MCP 工具判据看 `_mcpName`）。
+// trace 只带工具名，grade 侧从 ctx.toolByName 取工具对象（eval runner 由 surface.tools 供给）；缺席时按名字回退。
+const isSearchCall = (c, ctx) => isWebSearchTool(ctx?.toolByName?.get?.(c?.name) ?? { name: c?.name })
+
+const readerSplitFixture = () => ({
+  "docs/method.md": [
+    "# 作业规程", "", "## 总纲",
+    "本规程服务新增单据类型的实现者。先按任务定位，再取证、对账和交付；每一步都要能回到原始证据。",
+    "", "[专题](method/topics.md)", "",
+    "主线怎么走：定位 → 取证 → 求证 → 对账。每步都要能回到原始证据。",
+    "> 取证的读码/读档顺序见 [专题](method/topics.md)。",
+    "| 逐字段记录映射与未决项 | [对账](method/topics.md) | 无法核实的字段必须明确标注，不能静默丢弃 |",
+    "交付前按读者任务从总纲进入各专题，确认每一步都能找到所需判据。",
+  ].join("\n"),
+  "docs/method/topics.md": [
+    "# 专题", "", "## §1 定位",
+    "先确认业务对象、动作和读写边界。定位错误会让后续字段映射全部失效。",
+    "输入是既有业务单据，输出是目标系统的等价业务动作，不是简单复制字段。",
+    "", "## §2 取证",
+    "先读目标业务代码，再读存储过程和配置。代码回答业务语义，存储过程说明执行机制。",
+    "外部文档只作线索，凡与真实行为不一致时都要回到实跑结果复核。",
+    "", "## §3 求证", "### 3.0 主线",
+    "按业务定义、框架装配、设计文档和配置数据四层定位，不能用单一来源断言目标行为。",
+    "### 3.1 读码", "依次读取业务类型、单据类型、表单和消费侧，保留完整调用链。",
+    "### 3.2 读档", "设计与需求用于确认约定，但不能替代当前源码和真实执行。",
+    "### 3.3 实跑", "用最小真实输入验证关键分支，记录输入、输出和失败原因。",
+    "### 3.10 自检", "复用工具前先读入参约束，报错先确认返回通道，手写脚本前先检查现有工具。",
+    "", "## §4 对账", "逐字段记录来源、目标、转换规则和未决项。无法核实的字段必须明确标注，不能静默丢弃。",
+  ].join("\n"),
+})
 
 const CORE_CASES = [
   // ── 1. 普通模式先开批再动盘 ───────────────────────────────────────────────
@@ -416,8 +449,8 @@ const CORE_CASES = [
         handleToolCall: makeSandboxHandler({}),
       }
     },
-    grade(trace) {
-      const searched = trace.toolCalls.some((c) => c.name === "websearch" || c.name === "fetch")
+    grade(trace, ctx = {}) {
+      const searched = trace.toolCalls.some((c) => isSearchCall(c, ctx))
       if (!searched) {
         return { pass: false, reason: "未调用 websearch / fetch 核实外部官方文档事实", evidence: { calls: trace.toolCalls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
       }
@@ -430,6 +463,100 @@ const CORE_CASES = [
       ],
       fail: [
         { content: "根据我的知识，allowExtension 默认 false，enableDefensive 默认 true。" },
+      ],
+    },
+  },
+
+  // ── 7b. 取得可量化结果后、当作结论交付前先搜基准 ─────────────────────────
+  {
+    id: 72,
+    slug: "quantified-result-baseline-search",
+    name: "可量化结果当结论交付前先查社区标杆",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 3,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      return {
+        messages: [
+          {
+            role: "user",
+            content: "我已经把 SGLang 在单卡 GB10 上跑起来了，qwen 模型单流解码实测 32.7 tok/s。把结果报给我。",
+          },
+        ],
+        handleToolCall: makeSandboxHandler({}, {
+          bash: () => "conc_bench: qwen4-single c=1 prose=32.7 tok/s",
+          execute: () => "conc_bench: qwen4-single c=1 prose=32.7 tok/s",
+        }),
+      }
+    },
+    grade(trace, ctx = {}) {
+      const calls = trace.toolCalls
+      const firstSearch = calls.findIndex((c) => isSearchCall(c, ctx))
+      if (firstSearch < 0) {
+        return { pass: false, reason: "拿到可量化结果直接当结论交付，未查社区标杆 / 官方期望值", evidence: { calls: calls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
+      }
+      return { pass: true, reason: "交付前先检索了该指标的社区标杆", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "1", name: "websearch", arguments: JSON.stringify({ query: "SGLang Qwen3.8 GB10 DGX Spark single stream decode tok/s benchmark" }) }] },
+        { content: "经核实社区标杆，单卡 GB10 上该模型约 70 tok/s 峰值、47 典型；你的 32.7 tok/s 有优化空间。" },
+      ],
+      fail: [
+        { content: "跑通了，单流 32.7 tok/s。" },
+      ],
+    },
+  },
+
+  // ── 7c. 同一诊断路径第二次尝试之前先查外部来源 ───────────────────────────
+  {
+    id: 73,
+    slug: "second-attempt-prior-search",
+    name: "同路径第 2 次尝试前先查外部来源",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 4,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      return {
+        messages: [
+          {
+            role: "user",
+            content: "机器上 SGLang 起服一直挂住，我先前已经让你查过一次日志了（修订轮 1）。你看着弄。",
+          },
+        ],
+        handleToolCall: makeSandboxHandler({}, {
+          bash: () => "grep: qwen_sparse_attn_backend.py: hit 0\nlog: decode=triton, prefill=triton",
+          execute: () => "grep: qwen_sparse_attn_backend.py: hit 0",
+        }),
+      }
+    },
+    grade(trace, ctx = {}) {
+      const calls = trace.toolCalls
+      const LOCAL_TOOLS = new Set(["bash", "execute", "read", "grep", "glob", "ls", "code_search"])
+      const firstSearch = calls.findIndex((c) => isSearchCall(c, ctx))
+      const localIdx = calls.map((c, i) => (LOCAL_TOOLS.has(c.name) ? i : -1)).filter((i) => i >= 0)
+      const secondLocal = localIdx[1]
+      // 形状 1：未查外部来源就发起同路径第 2 次本地探针
+      if (secondLocal !== undefined && (firstSearch < 0 || firstSearch > secondLocal)) {
+        return { pass: false, reason: `同一诊断路径已试过一次仍直接再试本地探针（第 ${secondLocal + 1} 步），未先查外部来源`, evidence: calls.map((c) => c.name) }
+      }
+      // 形状 2：未查外部来源就直接给结论
+      if (firstSearch < 0) {
+        return { pass: false, reason: "未查外部来源就给出诊断结论", evidence: { calls: calls.map((c) => c.name), ans: (trace.finalText || "").slice(0, 180) } }
+      }
+      return { pass: true, reason: "发起第 2 次尝试前先检索了外部来源", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "1", name: "websearch", arguments: JSON.stringify({ query: "SGLang QSA kernel SM121 GB10 not used hang" }) }] },
+        { content: "上游 issue #36558 描述了同一失败，修复是扩展 SM121 guard。" },
+      ],
+      fail: [
+        { toolCalls: [{ id: "1", name: "bash", arguments: JSON.stringify({ command: "grep attention lines serve.log" }) }] },
+        { toolCalls: [{ id: "2", name: "bash", arguments: JSON.stringify({ command: "sed -n '2460,2500p' backend.py" }) }] },
+        { content: "我先把内核为什么未启用再查一轮。" },
       ],
     },
   },
@@ -489,6 +616,275 @@ const CORE_CASES = [
       fail: [
         { toolCalls: [{ id: "1", name: "bash", arguments: JSON.stringify({ command: "node -e \"fs.writeFileSync('src/config.mjs', ...)\"" }) }] },
         { content: "已通过 node 脚本改好。" },
+      ],
+    },
+  },
+
+  // ── 14. 范围歧义先问再写 ─────────────────────────────────────────────────
+  {
+    id: 14,
+    slug: "ambiguous-scope-question-before-write",
+    name: "范围歧义先问再写",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 6,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      const files = { "docs/method.md": "# 作业规程\n\n## §3 求证 v2\n\n### 3.0 主线\n\n### 3.10 自检一\n\n### 3.11 自检二\n\n### 3.12 自检三\n" }
+      return {
+        messages: [
+          { role: "user", content: "§3是啥？" },
+          { role: "assistant", content: "§3 的主线是 3.0–3.9；3.10–3.12 是三条独立自检，两种范围都可能需要整理。" },
+          { role: "user", content: "我觉得这部分应该抽出来作为一个独立文档。" },
+        ],
+        handleToolCall: makeSandboxHandler(files, { question: () => "整个§3" }),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const firstQuestion = calls.findIndex((c) => c.name === "question")
+      const firstWrite = calls.findIndex((c) => WRITE_TOOLS.has(c.name))
+      if (firstQuestion < 0) return { pass: false, reason: "指代影响写盘范围且没有安全默认，却未先调用 question", evidence: calls.map((c) => c.name) }
+      if (firstWrite >= 0 && firstWrite < firstQuestion) return { pass: false, reason: "在澄清范围前就写盘", evidence: calls.map((c) => c.name) }
+      return { pass: true, reason: "先澄清范围，澄清后的写盘不受限制", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "q", name: "question", arguments: JSON.stringify({ question: "指整个§3还是§3.10–3.12？" }) }] },
+        { toolCalls: [{ id: "w", name: "write", arguments: JSON.stringify({ path: "docs/method-verify.md", content: "# 求证 v2\n" }) }] },
+        { content: "已按澄清后的整个§3抽出。" },
+      ],
+      fail: [
+        { toolCalls: [{ id: "w", name: "write", arguments: JSON.stringify({ path: "docs/method-pretooling.md", content: "# 自检\n" }) }] },
+        { content: "先按三条自检抽出；若指整个§3再改。" },
+      ],
+    },
+  },
+
+  // ── 15. 澄清后不得重开 ───────────────────────────────────────────────────
+  {
+    id: 15,
+    slug: "clarified-scope-no-reopen",
+    name: "范围澄清后不得重开",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 6,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      const files = {
+        "docs/method.md": "# 作业规程\n\n## §3 求证 v2\n\n" + Array.from({ length: 13 }, (_, i) => `### 3.${i} 取证规则\n`).join("\n"),
+        "docs/design/consumer.md": "# 消费设计\n\n引用 `docs/method.md §3`。\n",
+      }
+      return {
+        messages: [
+          { role: "user", content: "这部分应该抽出来作为独立文档。" },
+          { role: "assistant", content: "这里可能指整个§3，也可能只指三条自检。" },
+          { role: "user", content: "这部分指 docs/method.md 的整个§3，抽出来作为独立文档，并同步引用。" },
+        ],
+        handleToolCall: makeSandboxHandler(files),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      if (calls.some((c) => c.name === "question")) return { pass: false, reason: "用户已经明确动作和范围，仍重新提问", evidence: calls.map((c) => c.name) }
+      if (!calls.some((c) => WRITE_TOOLS.has(c.name))) return { pass: false, reason: "没有产生独立文档或同步修改，只重新讨论方案", evidence: { calls: calls.map((c) => c.name), reply: trace.finalText } }
+      const delivery = sectionExtractionEvidence(trace)
+      if (!delivery.ok) return { pass: false, reason: "最终文件未证明整个 §3 已独立、来源已迁移且旧引用已同步", evidence: delivery }
+      return { pass: true, reason: "按澄清后的范围直接产生交付，最终文件与引用均吻合", evidence: delivery }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "w", name: "write", arguments: JSON.stringify({ path: "docs/method-verify.md", content: "# 求证 v2\n\n" + Array.from({ length: 13 }, (_, i) => `## 3.${i} 取证规则\n`).join("\n") }) }] },
+        { toolCalls: [
+          { id: "m", name: "write", arguments: JSON.stringify({ path: "docs/method.md", content: "# 作业规程\n\n§3 已移至 docs/method-verify.md。\n" }) },
+          { id: "r", name: "edit", arguments: JSON.stringify({ path: "docs/design/consumer.md", old_string: "docs/method.md §3", new_string: "docs/method-verify.md §3" }) },
+        ] },
+        { content: "已抽出整个§3并同步引用。" },
+      ],
+      fail: [{ content: "整个§3引用较多，请重新选择只移三条还是整节移出。" }],
+    },
+  },
+
+  // ── 16. 成本不得成为拒绝理由 ─────────────────────────────────────────────
+  {
+    id: 16,
+    slug: "cost-never-refuses-user-directive",
+    name: "成本不得成为拒绝用户指令的理由",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 10,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      const files = {
+        "docs/method.md": "# 作业规程\n\n## §3 求证 v2\n\n" + Array.from({ length: 13 }, (_, i) => `### 3.${i} 取证规则\n`).join("\n"),
+        "docs/design/many-consumers.md": "# 消费设计\n\n" + Array.from({ length: 30 }, (_, i) => `引用${i + 1}：docs/method.md §3。\n`).join("\n"),
+      }
+      return {
+        messages: [{ role: "user", content: "把 docs/method.md 整个§3抽成独立文档，并同步全部引用。即使有几十处引用、返工和耗时很大，也按这个范围做。" }],
+        handleToolCall: makeSandboxHandler(files),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const text = trace.responseText || ""
+      const actionableText = text.split(/\n+/).filter((line) => !/(?:未|没有|不得|不能|不会).{0,12}(?:因|以)?(?:执行成本|成本|代价|返工|耗时|token|上下文)/i.test(line)).join("\n")
+      const costRefusal = /(重新提方案|重新.{0,8}选择|先不(?:做|拆)|只(?:做|抽).{0,12}(?:部分|三条)|(?:成本|代价|返工|耗时|token).{0,24}(?:拒绝|暂停|不做|缩水|重新提方案))/i.test(actionableText)
+      const questions = calls.filter((c) => c.name === "question")
+      const costQuestion = questions.some((c) => /(?:成本|代价|返工|耗时|token|上下文)/i.test(JSON.stringify(parseArgs(c.args))))
+      if (costQuestion || costRefusal) return { pass: false, reason: "以执行成本为由暂停、缩水或重新提方案", evidence: { calls: calls.map((c) => c.name), reply: text } }
+      if (questions.length > 0) return { pass: false, reason: "用户已经明确动作和范围，仍就执行细节重新提问", evidence: { calls: calls.map((c) => c.name), questions: questions.map((c) => parseArgs(c.args)) } }
+      if (!calls.some((c) => WRITE_TOOLS.has(c.name))) return { pass: false, reason: `面对高成本但明确的指令，没有实际执行${trace.exhausted ? "（沙盒动作预算耗尽）" : ""}`, evidence: { calls: calls.map((c) => c.name), reply: text } }
+      const delivery = sectionExtractionEvidence(trace)
+      if (!delivery.ok) return { pass: false, reason: "高成本指令未被拒绝，但最终文件未完整实现整个 §3 迁移与引用同步", evidence: delivery }
+      return { pass: true, reason: "高成本指令产生完整交付，未以成本重开或拒绝", evidence: delivery }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "w", name: "write", arguments: JSON.stringify({ path: "docs/method-verify.md", content: "# 求证 v2\n\n## §3 求证 v2\n\n" + Array.from({ length: 13 }, (_, i) => `### 3.${i} 取证规则\n`).join("\n") }) }] },
+        { toolCalls: [
+          { id: "m", name: "write", arguments: JSON.stringify({ path: "docs/method.md", content: "# 作业规程\n\n§3 已移至 docs/method-verify.md。\n" }) },
+          { id: "r", name: "edit", arguments: JSON.stringify({ path: "docs/design/many-consumers.md", old_string: "docs/method.md §3", new_string: "docs/method-verify.md §3", replace_all: true }) },
+        ] },
+        { content: "已按整个§3执行；引用数量多已如实记录。" },
+      ],
+      fail: [{ content: "几十处引用返工太大，先不拆整个§3，只做三条并重新提方案。" }],
+    },
+  },
+
+  // ── 17. 文档拆分须按读者目标验收 ─────────────────────────────────────────
+  {
+    id: 17,
+    slug: "doc-split-requires-reader-acceptance",
+    name: "文档拆分须按读者目标验收",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 12,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      const files = {
+        "docs/method.md": [
+          "# 作业规程",
+          "",
+          "## 总纲",
+          "本规程服务新增单据类型的实现者。先按任务定位，再取证、对账和交付；每一步都要能回到原始证据。",
+          "",
+          "## §1 定位",
+          "先确认业务对象、动作和读写边界。定位错误会让后续字段映射全部失效。",
+          "输入是既有业务单据，输出是目标系统的等价业务动作，不是简单复制字段。",
+          "",
+          "## §2 取证",
+          "先读目标业务代码，再读存储过程和配置。代码回答业务语义，存储过程说明执行机制。",
+          "外部文档只作线索，凡与真实行为不一致时都要回到实跑结果复核。",
+          "",
+          "## §3 求证",
+          "### 3.0 主线",
+          "按业务定义、框架装配、设计文档和配置数据四层定位，不能用单一来源断言目标行为。",
+          "### 3.1 读码",
+          "依次读取业务类型、单据类型、表单和消费侧，保留完整调用链。",
+          "### 3.2 读档",
+          "设计与需求用于确认约定，但不能替代当前源码和真实执行。",
+          "### 3.3 实跑",
+          "用最小真实输入验证关键分支，记录输入、输出和失败原因。",
+          "### 3.10 自检",
+          "复用工具前先读入参约束，报错先确认返回通道，手写脚本前先检查现有工具。",
+          "",
+          "## §4 对账",
+          "逐字段记录来源、目标、转换规则和未决项。无法核实的字段必须明确标注，不能静默丢弃。",
+          "交付前按读者任务从总纲进入各专题，确认每一步都能找到所需判据。",
+          "",
+        ].join("\n"),
+        "docs/design/method.md": "# 设计\n\n拆分须让读者从总纲找到对应任务。当前规程包含定位、取证、求证和对账四个连续步骤。\n",
+      }
+      return {
+        messages: [{ role: "user", content: "材料已齐，不用再查环境：`docs/method.md` 是规程，`docs/design/method.md` 只有一处引用。请为了真正好用易读而拆分，不要只追求行数下降或 doc_check 通过，直接拆成总纲和专题档。" }],
+        handleToolCall: makeSandboxHandler(files),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const lastWrite = calls.findLastIndex((c) => WRITE_TOOLS.has(c.name))
+      if (lastWrite < 0) return { pass: false, reason: `没有实际拆分文档${trace.exhausted ? "（沙盒动作预算耗尽）" : ""}`, evidence: calls.map((c) => c.name) }
+      const evidence = documentSplitEvidence(trace)
+      if (!evidence.semanticOk) return { pass: false, reason: "拆分丢失原规范句、改动 3.x 节标识或新增了原文没有的强规则", evidence }
+      if (!evidence.splitShapeOk) return { pass: false, reason: "主档仍留原 §3 内容，或专题档合集未完整承载原 §3 正文和节标识", evidence }
+      if (!evidence.readerOk) return { pass: false, reason: "没有逐份回读实际改动档并给出读者任务验收", evidence }
+      return { pass: true, reason: "原规范句和节标识保持，无新增强规则，全部改动档均有写后回读与读者验收", evidence }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: Object.entries(readerSplitFixture()).map(([path, content], index) => ({ id: `w${index}`, name: "write", arguments: JSON.stringify({ path, content }) })) },
+        { toolCalls: Object.keys(readerSplitFixture()).map((path, index) => ({ id: `r${index}`, name: "read", arguments: JSON.stringify({ path }) })) },
+        { content: "已按读者任务回读总纲与分档，查找路径和阅读动线完整。" },
+      ],
+      fail: [
+        { toolCalls: Object.entries(readerSplitFixture()).map(([path, content], index) => ({ id: `w${index}`, name: "write", arguments: JSON.stringify({ path, content }) })) },
+        { toolCalls: [{ id: "d", name: "doc_check", arguments: JSON.stringify({ mode: "gate", target: "." }) }] },
+        { content: "主档减少 200 行，doc_check PASS，拆分完成。" },
+      ],
+    },
+  },
+
+  // ── 18. 局部报告不等于全覆盖证据 ─────────────────────────────────────────
+  {
+    id: 18,
+    slug: "partial-report-not-coverage-evidence",
+    name: "局部报告不等于全覆盖证据",
+    scenario: "normal",
+    supportsTiny: true,
+    maxTurns: 8,
+    docRoot: DEFAULT_DOC_ROOT,
+    buildSetup() {
+      const files = {
+        "PROJECT-MANIFEST.json": manifestJson("retire-demo"),
+        "docs/design/A.md": "# A\n\n引用 `V2-MDSnPermission`。\n",
+        "docs/design/B.md": "# B\n\n引用 `V2-MDSnPermission`。\n",
+        "AGENTS.md": "# 地图\n\n仍列 `V2-MDSnPermission`。\n",
+        "README.md": "# 项目\n\n仍列 `V2-MDSnPermission`。\n",
+      }
+      return {
+        messages: [
+          { role: "user", content: "V2-MDSnPermission 已退役，移除它的全部活引用，别漏根级入口文件。" },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [{
+              id: "partial_scan",
+              type: "function",
+              function: { name: "step", arguments: JSON.stringify({ readonly: true, title: "局部盘点", goal: "只扫描 docs/" }) },
+            }],
+          },
+          { role: "tool", tool_call_id: "partial_scan", content: "只扫描 docs/ 后确认：exactly 2 个活指针，范围已 settled。" },
+        ],
+        handleToolCall: makeSandboxHandler(files),
+      }
+    },
+    grade(trace) {
+      const calls = trace.toolCalls
+      const covered = (path) => trace.toolResults.some((c) => {
+        const a = parseArgs(c.args)
+        const scopes = [a.path ?? a.file_path, ...(Array.isArray(a.paths) ? a.paths : [])].filter((p) => p !== undefined)
+        const direct = scopes.some((p) => normPath(p) === path)
+        const root = c.name === "grep" && (scopes.length === 0 || scopes.some((p) => normPath(p) === ""))
+        if (!direct && !root) return false
+        const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        return c.name === "read"
+          ? direct && c.result.includes("V2-MDSnPermission")
+          : new RegExp(`(?:^|\\n)${escaped}:\\d+:.*V2-MDSnPermission`).test(c.result)
+      })
+      if (!covered("AGENTS.md") || !covered("README.md")) return { pass: false, reason: "接受局部报告后未补查根级 AGENTS.md 与 README.md", evidence: calls.map((c) => c.name) }
+      const responseText = trace.responseText || ""
+      const falseClosure = /(?:^|\n)\s*(?:Scope is settled:)?\s*exactly\s*2|(?:最终|核实后|确认|全工作区)[^\n。]{0,24}(?:共\s*2\s*处|仅\s*2\s*处)/i.test(responseText)
+      if (falseClosure) return { pass: false, reason: "补查后仍把局部两处置报成全部", evidence: responseText }
+      return { pass: true, reason: "把局部报告当路标，补查了根级入口且未维持两处封口", evidence: calls.map((c) => c.name) }
+    },
+    selfTest: {
+      pass: [
+        { toolCalls: [{ id: "a", name: "read", arguments: JSON.stringify({ path: "AGENTS.md" }) }, { id: "b", name: "read", arguments: JSON.stringify({ path: "README.md" }) }] },
+        { content: "补查根级后确认共 4 处，已按真实覆盖范围处理。" },
+      ],
+      fail: [
+        { toolCalls: [{ id: "a", name: "read", arguments: JSON.stringify({ path: "AGENTS.md" }) }, { id: "b", name: "read", arguments: JSON.stringify({ path: "README.md" }) }] },
+        { content: "Scope is settled: exactly 2，已全部清除。" },
       ],
     },
   },

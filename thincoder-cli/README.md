@@ -256,6 +256,24 @@ Code conventions: pure `.mjs`, no semicolons, no third-party npm dependencies al
 
 ## Changelog
 
+### 0.12.91 (2026-12)
+- **Core `^0.12.7`** — qwen4 models now echo `reasoning_content` in assistant history; transient injections (turn block / reminders / planning prompt) persist to the machine-readable line, making prompts append-only for engine-side session continuation (~99% cache reuse). CLI code itself unchanged.
+
+### 0.12.90 (2026-12)
+- **Core `^0.12.6`** — every model request now carries `x-session-id` (per-process session instance id; channel config cannot override); timer rejects unknown parameter keys; compaction summary contract tidied; screen capture draws the cursor. CLI code itself unchanged.
+
+### 0.12.89 (2026-12)
+- **Core `^0.12.5`** — new `desktop_control` and `screen_capture` tools; browser console/network/select/upload/back/resize/find actions plus single-step `shot`; `read_image` remote fetch (`sshId` + `remotePath`); bash tool description carries the actual executor identity; naked mode tool whitelist (bash / read_image / websearch).
+- The status bar now shows all five work modes; `/naked` and `/config` copy lists the three naked tools.
+
+### 0.12.88 (2026-12)
+- **Core `^0.12.4`** — two new work modes: `/tangping` (one-line persona, tools only) and `/naked` (one-line prompt, bash-only); glob dialect revision (separator-less patterns match file names at any depth); repo_graph query-signal improvements.
+- `/config` menus cover all five modes; new `agent.injectGraphHints` switch (passive graph hints on/off).
+
+### 0.12.87 (2026-12)
+- **Core `^0.12.3`** — team-ledger auto bidirectional sync on every end; `repo_graph` now parses 10 languages (incl. SQL, C/C++, Java, Markdown docs); tool parameter names unified (`old_string`/`new_string`, `timeout`).
+- Menu UX pass: `/config` grouped menus, per-key apply-timing labels, wizard back-step, picker Esc hint; MCP AI-failure offers retry / transport / cancel.
+
 ### 0.12.85 (2026-12)
 - **Core `^0.12.1`** — the `read` tool now carries a graph header (related-but-unread surfaces, placed after the layer badge), `outline` resolves against the same base as every other entry, and graph failures surface a visible `[graph] …` degradation line instead of staying silent; CommonMark inline parsing no longer drops links after an unclosed code-span run or inside angle/quote destinations.
 - Gemini search grounding: `providers[].grounding` goes on the request and the response metadata is surfaced; the per-turn search readout line ships with the other ends.

@@ -14,7 +14,7 @@
  * 真值判四面随迁移删；VSC 消费本档 `IMAGE_MAX_BYTES` ∕ 源序命名 ∕ `TURN_MAX_BYTES` ∕ `out.ok !== true`）；
  * ⑤ 清理面 = **端侧时序面**（本档不回收）：桌面 = 逐回合显式清（`cleanupTurn`——仅删本回合在册路径；
  * 半失败写入的孤儿件无回收面〔此判仅桌面面成立〕）· CLI ∥ VSC = 贴图落盘写时 mtime 扫除
- * （3 天窗——目录内超龄件（含孤儿件）按龄回收）；机制单源 = `docs/core/design/PROVIDER.md` §6.18。
+ * （3 天窗——目录内超龄件（含孤儿件）按龄回收）；机制单源 = `docs/core/design/PROVIDER.md` §10 图像与签名。
  *
  * 两面 + 两缝：
  *  ① 落盘管线（`savePastedImages`）：逐项解析 ⇒ 预算判 ⇒ 写 `<cwd>/.thincoder/tmp/paste-<id>-<i>.<ext>`

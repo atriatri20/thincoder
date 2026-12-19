@@ -6,6 +6,31 @@ import { escHtml } from "./ui.js"
 import { t } from "./i18n.js"
 import { SS, effortSelectView, advisorEffortCurrent, advisorEffortPayloadValue } from "./settings-state.js"
 import { readConsultRowsFromDom, collectConsultRows, mountModelMenus, bindConsultRows } from "./settings-models.js"
+// 档位值域单源 = render-core `work-mode.mjs`（VSC webview 经 node_modules 取核件——同 `input.js` 先例；parity 锁与核）——#263。
+import { WORK_MODES } from "../node_modules/@thincoder/render-core/work-mode.mjs"
+
+/** 规划步推理档的归属模型（CONFIG.md §5.7）：优先取已配的规划模型（`agent.planningNextMoves.model`，
+ *  可能是 `provider:model` 复合串 —— 取模型段），缺 ⇒ **回落会话模型**（与核同源：核
+ *  `resolvePlanningModelParams` 在规划模型缺席时把 effort 叠加到 `agent.modelParams`，生效模型 = 会话模型；
+ *  **不是**顾问模型）。`SS.modelPrefs` 的激活模型 / `SS.agentSettings.advisor.model` 都不是——用
+ *  面板快照里的会话激活模型（`as.activeModel`，由扩展侧 `model.current` 提供）。零假造。 */
+function planningEffortTarget(as) {
+  const raw = as?.planningNextMoves?.model
+  if (typeof raw === "string" && raw !== "") {
+    const at = raw.indexOf(":")
+    return at > 0 ? raw.slice(at + 1) : raw
+  }
+  return typeof as?.activeModel === "string" ? as.activeModel : ""
+}
+
+/** 规划步强度档载荷（CONFIG.md §5.7）：`""`（未注册占位）/ `"—"`（中性）/ 缺控件 ⇒ `null`（**删键** ——
+ *  回「继承会话」）；其余档原样上送。与 advisor 面 `advisorEffortPayloadValue` 的差口 = `none`：
+ *  规划步直接用 `reasoningEffort` 字符串，没有 `thinking` off 形接线，故不做 `none` 特判。
+ *  `null`（非 `""`）是关键——写面把空串当「不写」（盘上旧值存活），把 `null` 当「删键」。 */
+function planningEffortPayload(v) {
+  const s = typeof v === "string" ? v.trim() : ""
+  return s === "" || s === "—" ? null : s
+}
 
 /** Agent card HTML (run parameters + subagent model assignments). */
 export function agentCardHtml() {
@@ -13,8 +38,8 @@ export function agentCardHtml() {
   // ─── Agent card (run parameters + subagent model assignments) ───
   const as = SS.agentSettings || {}
   html += `<section class="settings-card"><h4 class="settings-card-title">${t("settings.agentSection")}</h4><div class="settings-card-body">`
-  const defaultMode = ["tiny", "normal", "engineering"].includes(as.defaultMode) ? as.defaultMode : "normal"
-  html += `<div class="key-field"><label title="${t("settings.agent.modeHelp")}">${t("settings.agent.mode")}</label><select id="ag-mode">${["tiny", "normal", "engineering"].map((mode) => `<option value="${mode}" ${defaultMode === mode ? "selected" : ""}>${t(`settings.agent.mode${mode[0].toUpperCase()}${mode.slice(1)}`)}</option>`).join("")}</select></div>`
+  const defaultMode = WORK_MODES.includes(as.defaultMode) ? as.defaultMode : "normal"
+  html += `<div class="key-field"><label title="${t("settings.agent.modeHelp")}">${t("settings.agent.mode")}</label><select id="ag-mode">${WORK_MODES.map((mode) => `<option value="${mode}" ${defaultMode === mode ? "selected" : ""}>${t(`settings.agent.mode${mode[0].toUpperCase()}${mode.slice(1)}`)}</option>`).join("")}</select></div>`
   html += `<div class="key-field"><label title="${t("settings.maxTurnsHelp")}">${t("settings.maxTurns")}</label><input id="ag-maxturns" type="number" min="1" value="${as.maxTurns ?? 200}"></div>`
   html += `<div class="key-field"><label title="${t("settings.subagentTurnsHelp")}">${t("settings.subagentTurns")}</label><input id="ag-subturns" type="number" min="1" value="${as.subagentTurns ?? 100}"></div>`
   // §11.1/§11.2（R14/R13——POOL-CONFIG-UNIFIED 2026-09-09）：并发池三域容量
@@ -26,13 +51,15 @@ export function agentCardHtml() {
   html += `<div class="key-field"><label title="${t("settings.compactThresholdHelp")}">${t("settings.compactThreshold")}</label><input id="ag-compact" type="number" min="0" step="1" placeholder="auto" value="${as.compactThreshold ?? ""}"></div>`
    // 保留窗宽（CONTEXT-COMPACTION.md §1「保留窗与跨轮清理」）：0 ∥ 留空 = 全部轮次保留。
    // 取值域判定在扩展侧写面（`saveAgentSettingsFromPanel` 拿核谓词判）——本档只采集，不判规则。
-   // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6）：单位 K，缺省 512 / 1024 / 1024。
+   // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6；#263 增 `tangping`、#264 增 `naked`）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。
   // 本档只采集原始文本，值域判在写面（`positiveIntValue`）——采集层折成 null 会把用户手写的键当「没填」删掉。
-  // 缺省值不在这里抄第二份：快照恒交三键整表，缺键即空控件（禁假造）。
+   // 缺省值不在这里抄第二份：快照恒交五键整表，缺键即空控件（禁假造）。
   const caps = as.contextCaps || {}
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsTiny")}</label><input id="ag-cap-tiny" type="number" min="1" step="1" value="${caps.tiny ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsNormal")}</label><input id="ag-cap-normal" type="number" min="1" step="1" value="${caps.normal ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCapsEngineering")}</label><input id="ag-cap-eng" type="number" min="1" step="1" value="${caps.engineering ?? ""}"></div>`
+  html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCaps.tangping")}</label><input id="ag-cap-tangping" type="number" min="1" step="1" value="${caps.tangping ?? ""}"></div>`
+  html += `<div class="key-field"><label title="${t("settings.contextCapsHelp")}">${t("settings.contextCaps.naked")}</label><input id="ag-cap-naked" type="number" min="1" step="1" value="${caps.naked ?? ""}"></div>`
   html += `<div class="key-field"><label title="${t("settings.keepToolTurns")}">${t("settings.keepToolTurns")}</label><input id="ag-keeptoolturns" type="number" min="0" step="1" value="${as.keepToolTurns ?? ""}"></div>`
   html += `<label class="switch" title="${t("settings.verifyGuardHelp")}"><input type="checkbox" id="ag-verifyguard" ${as.verifyGuard ? "checked" : ""}> ${t("settings.verifyGuard")}</label>`
   // #17：autoThink 档位开关（verifyGuard 后位；两态 = `SS.agentSettings.autoThink` 驱动——键面 ∕ 控型与桌面同）
@@ -41,9 +68,17 @@ export function agentCardHtml() {
   html += `<label class="switch" title="${t("settings.injectProjectRulesHelp")}"><input type="checkbox" id="ag-injectprojectrules" ${as.injectProjectRules !== false ? "checked" : ""}> ${t("settings.injectProjectRules")}</label>`
   html += `<label class="switch" title="${t("settings.injectDocsHelp")}"><input type="checkbox" id="ag-injectdocs" ${as.injectDocs !== false ? "checked" : ""}> ${t("settings.injectDocs")}</label>`
   html += `<label class="switch" title="${t("settings.injectMemoriesHelp")}"><input type="checkbox" id="ag-injectmemories" ${as.injectMemories !== false ? "checked" : ""}> ${t("settings.injectMemories")}</label>`
+  html += `<label class="switch" title="${t("settings.injectGraphHintsHelp")}"><input type="checkbox" id="ag-injectgraphhints" ${as.injectGraphHints !== false ? "checked" : ""}> ${t("settings.injectGraphHints")}</label>`
   // 规划步（CONFIG.md §5.7）：总开关 + 节拍两控件。勾选态判据与运行同向：`enabled !== true` 即不跑。
   html += `<label class="switch" title="${t("settings.planningNextMovesHelp")}"><input type="checkbox" id="ag-planning" ${as.planningNextMoves?.enabled === true ? "checked" : ""}> ${t("settings.planningNextMoves")}</label>`
   html += `<div class="key-field"><label title="${t("settings.planningIntervalTurnsHelp")}">${t("settings.planningIntervalTurns")}</label><input id="ag-planning-interval" type="number" min="1" step="1" value="${as.planningNextMoves?.intervalTurns ?? 4}"></div>`
+  // 规划步模型与思考强度（CONFIG.md §5.7）：模型槽（`provider:model` 复合串，空 = 继承会话模型）+ 强度档
+  // （候选 = 该规划模型 effortEnum，空 = 继承）。模型槽沿 `submodel-slot-*` 同款挂载（`mountModelMenus`）。
+  html += `<div class="key-field"><label title="${t("settings.planningModelHelp")}">${t("settings.planningModel")}</label><span id="planning-model-slot" class="submodel-slot" data-value="${escHtml(as.planningNextMoves?.model || "")}"></span></div>`
+  {
+    const effView = effortSelectView(planningEffortTarget(as), as.planningNextMoves?.reasoningEffort)
+    if (effView) html += `<div class="key-field"><label title="${t("settings.planningEffortHelp")}">${t("settings.planningEffort")}</label><select id="ag-planning-effort">${effView.levels.map((e) => `<option value="${escHtml(e)}" ${effView.selected === e ? "selected" : ""}>${escHtml(e)}</option>`).join("")}</select></div>`
+  }
   html += `<div class="settings-subtitle">${t("settings.submodelSection")}</div>`
   html += `<div class="key-field"><label title="${t("settings.submodelHelp")}">${t("settings.submodelGlobal")}</label><span id="submodel-slot-global" class="submodel-slot" data-value="${escHtml(as.subagentModel || "")}"></span></div>`
   html += `${["explore", "plan", "coder", "eng-coder", "eng-designer"].map((role) => `
@@ -138,9 +173,11 @@ export function bindAgentControls() {
         contextCaps: (() => {
           const cap = {}
           const put = (key, id) => { const raw = document.getElementById(id)?.value?.trim(); if (raw === undefined || raw === "") return; cap[key] = raw }
-          put("tiny", "ag-cap-tiny")
-          put("normal", "ag-cap-normal")
-          put("engineering", "ag-cap-eng")
+           put("tiny", "ag-cap-tiny")
+           put("normal", "ag-cap-normal")
+           put("engineering", "ag-cap-eng")
+           put("tangping", "ag-cap-tangping")
+           put("naked", "ag-cap-naked")
           return Object.keys(cap).length > 0 ? cap : null
         })(),
         // null (not undefined): postMessage JSON-serializes and DROPS undefined keys — a
@@ -155,14 +192,20 @@ export function bindAgentControls() {
         consultTimeoutMs: (() => { const m = get("consult-timeout"); return m ? String(Math.round(Number(m) * 60000)) : undefined })(),
         verifyGuard: chk("ag-verifyguard"),
         autoThink: chk("ag-autothink"),
-        // #1420 #1465 注入开关（恒携布尔——默认开）
+        // #1420 #1465 #262 注入开关（恒携布尔——默认开）
         injectProjectRules: chk("ag-injectprojectrules"),
         injectDocs: chk("ag-injectdocs"),
         injectMemories: chk("ag-injectmemories"),
+        injectGraphHints: chk("ag-injectgraphhints"),
         // 规划步（CONFIG.md §5.7）：enabled 显式布尔；intervalTurns 采集原串，空串 = 不回写，值域由写面 `positiveIntValue` 判。
+        // model：空槽（`""`）⇒ `null`（**显式删键** = 回继承会话模型）；非空 = `provider:model` 复合串。
+        // reasoningEffort：select 未渲染（枚举空）⇒ **不发**该字段（缺席 ≠ 清空——手写键存活，沿 advisor 面的 `advEffortEl` 守卫）；
+        // 渲染了 ⇒ `planningEffortPayload` 把「—」/空 ⇒ `null`（删键回继承）。
         planningNextMoves: {
           enabled: chk("ag-planning"),
           intervalTurns: get("ag-planning-interval") ?? "",
+          model: (() => { const v = document.getElementById("planning-model-slot")?.dataset.value || ""; return v === "" ? null : v })(),
+          ...(document.getElementById("ag-planning-effort") ? { reasoningEffort: planningEffortPayload(get("ag-planning-effort")) } : {}),
         },
         advisor: {
           // null (not undefined) for empty slots: JSON serialization drops undefined
@@ -191,14 +234,19 @@ export function bindAgentControls() {
     "ag-verifyguard": ["verifyGuard"], "ag-autothink": ["autoThink"], "ag-pool-engcoder": ["poolLimits"],
     "ag-injectprojectrules": ["injectProjectRules"],
     "ag-injectdocs": ["injectDocs"], "ag-injectmemories": ["injectMemories"],
-    // 规划步两控件（CONFIG.md §5.7）：同类字段组提交 —— 只发 `planningNextMoves` 这一组。
+    "ag-injectgraphhints": ["injectGraphHints"],
+    // 规划步四控件（CONFIG.md §5.7）：同类字段组提交 —— 只发 `planningNextMoves` 这一组。
     "ag-planning": ["planningNextMoves"], "ag-planning-interval": ["planningNextMoves"],
+    "ag-planning-effort": ["planningNextMoves"],
     "ag-pool-other": ["poolLimits"], "ag-pool-advisor": ["poolLimits"],
-    // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：改动只发该组字段（buildAgentPayload 已收三键）。
-    "ag-cap-tiny": ["contextCaps"], "ag-cap-normal": ["contextCaps"], "ag-cap-eng": ["contextCaps"],
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1 / CONFIG.md §5.6）：改动只发该组字段（buildAgentPayload 已收五键）。
+    "ag-cap-tiny": ["contextCaps"], "ag-cap-normal": ["contextCaps"], "ag-cap-eng": ["contextCaps"], "ag-cap-tangping": ["contextCaps"], "ag-cap-naked": ["contextCaps"],
     "consult-turns": ["consultTurns"], "consult-timeout": ["consultTimeoutMs"], "adv-effort": ["advisor"],
   }
   const SLOT_FIELDS = ["subagentModel", "subagentModels", "advisor", "consultModels"]
+  // 规划模型槽（`planning-model-slot`，`settings-models.js` 挂载）的保存：只发 `planningNextMoves` 组。
+  // 该槽不是 `input`/`select`，不在上面的 `EDIT_FIELDS` change 绑定面内，走自派事件（见 `mountModelMenus`）。
+  document.getElementById("planning-model-slot")?.addEventListener("planning-model-changed", () => autoSaveAgent(["planningNextMoves"]))
   const autoSaveAgent = (fields = null) => {
     try {
       const { settings } = buildAgentPayload()

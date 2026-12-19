@@ -181,10 +181,15 @@ export function stripEventTokensForCapture(text) {
  * - onToken 先剥伪造的 ⟦ev⟧ 哨兵（D7），再带前缀转发。
  * - onToolOutput 带**已加前缀**的 name 走父 onToolOutput（name 形如
  *   "coder#1/bash"，消费端剥前缀路由进对应区块；chunk 对象/裸串原样透传）。
+ * - onReasoning 带前缀转发并**透传第二参 `meta`**（2026-12-03 批，台账 #142）：规划步发的是
+ *   `onReasoning(chunk, { phase: "planning", trigger })`。此前第二参被丢弃；补齐后 meta 能到达端侧，
+ *   但**三端均先按 relay 前缀分流、再判 `phase`**（CLI `routeSubReasoning` / VSC `relaySubagentContentChunk`
+ *   / desktop `subChunkOf` 三元均在前），前缀命中时读 `meta` 那一支不执行 ⇒ **子代理的规划仍进它自己的
+ *   子代理块**的 thinking 格（与它自己的普通推理同一格），对块的分流无效果（见 AGENT-LOOP.md §7.3）。
  * - onUsage 不带前缀、原值上行：状态行计整会话总流量（TUI.md §4），usage 是载荷不是文本。
  *   父有则包，父没有就留 null。
  * 父回调缺省时不包装（headless 嵌入）。
- * docs/cli/design/TUI.md §6.8.2 R23 D-R23c1：包装产物在 onToken 上留 `_relayPrefix` 标记——同步收尾段据此
+ * R23 D-R23c1（机制正文未进设计档——判据在实现与测试）：包装产物在 onToken 上留 `_relayPrefix` 标记——同步收尾段据此
  * 判定"ctx.callbacks 已是嵌套 wrapper"（本 spawn 处于更深一层——eng-coder 内
  * explore）→ emitNestedChildEvent 补发射内层完成事件（T-R23c.2b 断言源）。
  */
@@ -195,7 +200,7 @@ export function wrapChildCallbacks(relayPrefix, parentCallbacks = {}) {
       ? mark((t) => parentCallbacks.onToken(relayPrefix + stripEventToken(String(t))))
       : null,
     onReasoning: parentCallbacks.onReasoning
-      ? mark((t) => parentCallbacks.onReasoning(relayPrefix + t))
+      ? mark((t, meta) => parentCallbacks.onReasoning(relayPrefix + t, meta))
       : null,
     onToolCall: parentCallbacks.onToolCall
       ? mark((name, args) => parentCallbacks.onToolCall(relayPrefix + name, args))
@@ -215,7 +220,7 @@ export function wrapChildCallbacks(relayPrefix, parentCallbacks = {}) {
 }
 
 /**
- * §6.8.2 R23 D-R23c1（生成侧补发射——评审 #1 🅰）：sync spawn 同步收尾时若父回调已是
+ * R23 D-R23c1（生成侧补发射——评审 #1 🅰；机制正文未进设计档——判据在实现与测试）：sync spawn 同步收尾时若父回调已是
  * 嵌套 wrapper（onToken 带 `_relayPrefix` 标记——即本 spawn 的父本身是子代理，如
  * eng-coder 内 explore 审计）→ 发内层 done/stopped 事件（带完整嵌套前缀——wrapper
  * 链自动补外层前缀）→ 主 TUI routeSubToken 路由到子块定格。非嵌套（depth-0 直连主

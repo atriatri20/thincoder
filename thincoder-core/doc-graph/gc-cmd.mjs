@@ -11,10 +11,10 @@
  *    且需要约两倍库大小的空闲磁盘，`https://sqlite.org/lang_vacuum.html`）。
  */
 import { resolve } from "node:path"
-import { graphGc, STALE_GRAPH_MS } from "./gc.mjs"
+import { graphGc, MAX_GRAPH_BYTES, MAX_TOTAL_BYTES, STALE_GRAPH_MS } from "./gc.mjs"
 import { graphDirPath, graphKey } from "./store.mjs"
 
-const USAGE = "Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--keep <key>] [--dir <path>]"
+const USAGE = "Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--max-db-mb <N>] [--max-total-mb <N>] [--keep <key>] [--dir <path>]"
 
 const days = (ms) => `${(ms / 86400000).toFixed(1)}d`
 const mb = (bytes) => `${(bytes / 1048576).toFixed(1)}MB`
@@ -29,6 +29,8 @@ export async function runGraphGc(args = []) {
   let apply = false
   let vacuum = false
   let staleAfterMs = STALE_GRAPH_MS
+  let maxDbBytes = MAX_GRAPH_BYTES
+  let maxTotalBytes = MAX_TOTAL_BYTES
   let dir = null
   const keepKeys = []
 
@@ -44,6 +46,18 @@ export async function runGraphGc(args = []) {
         return 1
       }
       staleAfterMs = n * 86400000
+      continue
+    }
+    if (a === "--max-db-mb" || a === "--max-total-mb") {
+      const n = Number(argv[++i])
+      // 0 = 显式关掉这道判据（负数不是合法表达，它只会让「上界」变成一句错话）。
+      if (!Number.isFinite(n) || n < 0) {
+        console.error(`[graph gc] ${a} 需要一个非负数字（MB；0 = 不设这道判据），收到 ${JSON.stringify(argv[i] ?? null)}\n${USAGE}`)
+        return 1
+      }
+      const bytes = n * 1024 * 1024
+      if (a === "--max-db-mb") maxDbBytes = bytes
+      else maxTotalBytes = bytes
       continue
     }
     if (a === "--keep") {
@@ -81,13 +95,20 @@ export async function runGraphGc(args = []) {
     }
   }
 
-  const report = graphGc({ dir: dir ?? graphDirPath(), keepKeys, staleAfterMs, vacuum, apply })
+  const report = graphGc({
+    dir: dir ?? graphDirPath(), keepKeys, staleAfterMs, maxDbBytes, maxTotalBytes, vacuum, apply,
+  })
 
-  console.log(`[graph gc] 目录 ${report.dir ?? "（无）"} · 扫描 ${report.scanned} 个库 · 判旧阈值 ${days(staleAfterMs)} · 保留 ${keepKeys.join(", ") || "（无）"}`)
+  console.log(`[graph gc] 目录 ${report.dir ?? "（无）"} · 扫描 ${report.scanned} 个库 · 共 ${mb(report.totalBytes)} · 判旧阈值 ${days(staleAfterMs)} · 保留 ${keepKeys.join(", ") || "（无）"}`)
+  console.log(`[graph gc] 容量上界：单库 ${maxDbBytes > 0 ? mb(maxDbBytes) : "（不设）"} · 总量 ${maxTotalBytes > 0 ? mb(maxTotalBytes) : "（不设）"}${report.budgetExceeded ? " · 已超预算" : ""}`)
   if (report.stale.length === 0) {
-    console.log("[graph gc] 没有超过阈值的库")
+    console.log("[graph gc] 没有命中清理判据的库")
+    if (report.totalBytes > 0 && maxTotalBytes > 0 && !report.budgetExceeded) {
+      // 存量在预算内但已经不小 —— 把下一步说清楚，不让「没东西可删」读成「没东西可做」。
+      console.log(`[graph gc] 存量 ${mb(report.totalBytes)} 在预算内；要现在收就传更低的 --max-total-mb（先不带 --confirm 看报告），或加 --vacuum 压实正在用的库`)
+    }
   } else {
-    for (const s of report.stale) console.log(`  - ${s.key} · 闲置 ${days(s.ageMs)} · ${mb(s.bytes)}${report.applied ? " · 已删" : "（待删）"}`)
+    for (const s of report.stale) console.log(`  - ${s.key} · 闲置 ${days(s.ageMs)} · ${mb(s.bytes)} · 命中 ${s.reasons.join("+")}${report.applied ? " · 已删" : "（待删）"}`)
     console.log(`[graph gc] ${report.applied ? "已释放" : "可释放"} ${mb(report.freedBytes)}`)
   }
   if (report.vacuumed.length > 0) {

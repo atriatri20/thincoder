@@ -7,25 +7,33 @@
 
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f7f8fa, #15171c);
-  --bg-raised: light-dark(#ffffff, #14171c); /* 暗值压深（轻通道轮四 笔 9–10 · 2026-10-01——用户「可以再稍微深一点」⇒「再深一点呢？」；#1b1e24 ⇒ #171a20 ⇒ #14171c）。 */
-  --fg: light-dark(#1b1f24, #e6e9ee);
-  --fg-muted: light-dark(#5c6672, #9aa4b2);
-  --line: light-dark(#dfe3e8, #2a2f37);
-  --accent: light-dark(#2f6feb, #5b8def);
+  --bg: light-dark(#f3f5fa, #0e1420);
+  --bg-raised: light-dark(#ffffff, #171e2d); /* 暗值压深（轻通道轮四 笔 9–10 · 2026-10-01——用户「可以再稍微深一点」⇒「再深一点呢？」；#1b1e24 ⇒ #171a20 ⇒ #14171c）。 */
+  --fg: light-dark(#182235, #e8edf7);
+  --fg-muted: light-dark(#62708a, #9aa8bf);
+  --line: light-dark(#dbe2ee, #2a3548);
+  --accent: light-dark(#4f46e5, #928bff);
   --warn: light-dark(#8a6100, #cca700); /* 警示 = CLI 黄（`C.warn` = `ansi.fg(3)`）⟷ 色相源 = VSC 警告黄默认（`editorWarning.foreground`——核件 ∕ `--vscode-editorWarning-foreground` 同一角色）；亮值 = 同色相暗化（#578② · 2026-09-29：原值对 `--bg` 对比 2.93:1 不达 4.5:1 ⇒ 现 **5.21:1** ∕ 白底 5.54）；暗值逐字保原（第二值位——VSC 暗默认）。 */
   --mode-plan: light-dark(#047990, #11a8cd); /* 状态行 banner「PLAN」字色 —— CLI `C.tool` = `ansi.fg(6)` 青；色相源 = VSC 终端 ANSI 青亮默认（`terminal.ansiCyan`——microsoft/vscode `terminalColorRegistry.ts` `ansiColorMap`）；亮值 = 同色相暗化（#578② · 2026-09-29：原值对 `--bg` 对比 3.18:1 不达 4.5:1 ⇒ 现 **4.77:1** ∕ 白底 5.07）；暗值逐字保原（第二值位——VSC 暗默认）。 */
   --mode-advisor: light-dark(#0a7b0a, #23d18b); /* 状态行 banner「ADVISOR ∕ ENG」字色 —— CLI `C.advisor` = `ESC[92m` 亮绿（两段同常量）；色相源 = VSC 终端 ANSI 亮绿亮默认（`terminal.ansiBrightGreen` `#14ce14`）；亮值 = 同色相暗化（#534 · 2026-09-29：原值对 `--bg` 对比 2.00:1 不可读 ⇒ 现 **5.13:1** ∕ 白底 5.45）；暗值逐字保原（第二值位——VSC 暗默认）。 */
-  --radius: 0; /* 扁平化（用户 2026-09-30 裁决）：圆角归零——全族 `var(--radius)` 一处收口。 */
-  --gap: 12px;
+  --radius: 10px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+  --gap: 16px;
   /* 右栏宽（D30 · 台账 #742）：默认值 ∥ 用户值经内联覆写（CSSOM 变量写 —— `renderer/pool-width.mjs`）；界 = 消费点单源（`chrome.css` 栅格行 `clamp`——本档值零改）。 */
   --pool-w: 36rem;
-  /* 排版统一（D29 · 2026-09-30 · 台账 #736）：基线四值单源 —— 字族（`--font` 指 `--mono` 等宽栈）∥ 字号 ∥ 行高
+  /* 排版统一（D29）：基线四值单源 —— UI 字族（`--font` 指 `--font-ui`）∥ 字号 ∥ 行高
      ∥ 字距（`--ls`）；`--ls` 消费 = `body` 面独立 `letter-spacing` 行（`font` 简写不载字距——全栈唯一声明点）。 */
-  --font: var(--mono);
+  --font: var(--font-ui);
   --fs: 14px; /* 14px（轻通道轮五 笔 1 · 2026-10-01——用户「我想把默认字号改成14px试试，现在字有点小」；轮四 14 ⇒ 13 ⇒ 12 定版后回试 ⇒ 14）。 */
-  --lh: 1.3; /* 行距试调（轻通道轮四：笔 1 = 1.5⇒1.4 ⇒ **笔 2 = 1.4⇒1.3**——用户「再小点」；14px 下现 18.2px）。 */
+  --lh: 1.5; /* 14px 基线下为 21px；代码与工具输出仍使用 `--mono`。 */
   --ls: normal;
+  --font-ui: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --surface-1: light-dark(#ffffff, #171e2d);
+  --surface-2: light-dark(#edf1f8, #1d2638);
+  --accent-soft: light-dark(rgba(79,70,229,0.10), rgba(146,139,255,0.16));
+  --focus-ring: 0 0 0 3px light-dark(rgba(79,70,229,0.20), rgba(146,139,255,0.28));
+  --shadow: 0 12px 32px light-dark(rgba(28,39,64,0.08), rgba(0,0,0,0.28));
   /* D21 内容面 / 会话面板面变量（值 = VSC webview 实值 —— 逐面映射表 = `docs/render-core/design/RENDER-CORE.md` §5 ·
      `docs/desktop/design/UI.md` §1 项 2）：语法配色族 / 叠加层 rgba / 字族栈 / 语义色。 */
   --mono: "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace; /* 非色变量：两态同值 —— 单块单留（不入值对）。首字 Cascadia Mono + 中文字族雅黑（轻通道轮三 笔 18 · 2026-10-01——用户「复原了字体确实不如刚才好看，再改回去」；笔 17 复原 ⇒ 18 复采）；未装环境自动落回 Consolas。 */

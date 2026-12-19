@@ -201,6 +201,13 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       stderr.write(`${USAGE}\n`)
       return 1
     }
+    // `--config` 在本 CLI 里**保留必填**（2026-12-08 配置档可选化只放宽服务入口，不放宽运维面）：
+    // 缺它会落到内置缺省态、在**当前目录**建出一个空库并把成员写进去——运维以为改的是生产库。
+    // 空值一并当缺失（`--config=` ∥ 未设的 shell 变量都走这条），否则同一条危害从旁边绕过。
+    if (parsed.configPath === null || parsed.configPath.trim() === "") {
+      stderr.write(`错误：缺少 --config（运维 CLI 必须显式指定配置档——用于定位目标库，不套用服务端的缺省态）\n${USAGE}\n`)
+      return 1
+    }
     const { config } = loadConfig(parsed.configPath)
     const db = openDatabase(config.db)
     try {

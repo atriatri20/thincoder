@@ -180,7 +180,7 @@ export function expandToolDescription(text, mode) {
   if (mode === undefined) throw new Error(`tool description: mode is required — pass one of ${WORK_MODES.join(" / ")}; no default is applied (a missing mode silently renders another tier's text)`)
   if (!WORK_MODES.includes(mode)) throw new Error(`tool description: mode must be one of ${WORK_MODES.join(" / ")} — got ${JSON.stringify(mode)}`)
   if (typeof text !== "string") return text
-  return expandKnowledgeTopics(text, { tiny: mode === "tiny" })
+  return expandKnowledgeTopics(text, { tiny: mode === "tiny", naked: mode === "naked" })
 }
 
 /** Convert to OpenAI tools parameter format.
@@ -189,9 +189,16 @@ export function expandToolDescription(text, mode) {
  *  调用点与各自传的档见设计 TOOLS §1 的表：主链按会话现读的 mode，其余五面取完整档 `"normal"`。
  *  非字符串 description 恒等过（无锚可替换）。
  *  `descriptionPostProcess`（可选钩子）跑在两者之后：宿主端对某端不存在的动作做行级剔除，剔的必须是
- *  **装配完的那份描述**（设计 TOOLS §1.1）——锚展开在装配期，剔除点放在展开之前就看不到展开面的内容。*/
-export function toOpenAISchema(tool, mode) {
-  const assembled = applyPromptInjections(expandToolDescription(tool.description, mode))
+ *  **装配完的那份描述**（设计 TOOLS §1.1）——锚展开在装配期，剔除点放在展开之前就看不到展开面的内容。
+ *  opts（可选）：`shellIdentityLine` —— 当次实测执行器身份行（`shellVersionLine` 出参），由 `prepareRun`
+ *  对 bash 工具传入（台账 #273，2026-12-15 用户裁定方案 B）：描述里的 {{identity:shell-line}} 锚行
+ *  在**每一次装配**（五档）被该行替换——身份事实随描述走，naked 档「什么也没有」不豁免它；
+ *  不传 = 零变（其余五面不传该 opts）。*/
+export function toOpenAISchema(tool, mode, opts = {}) {
+  let assembled = applyPromptInjections(expandToolDescription(tool.description, mode))
+  if (typeof opts.shellIdentityLine === "string") {
+    assembled = assembled.replace("{{identity:shell-line}}", opts.shellIdentityLine)
+  }
   return {
     type: "function",
     function: {
@@ -313,6 +320,23 @@ function realCwd(cwd) {
   return realCwdCache.get(cwd)
 }
 
+/** GH#38：git-bash / MSYS 的盘符形（`/c/TEMP/x`）在 win32 上被 `path.resolve` 解析成
+ *  `<当前盘>:\c\TEMP\x`，而 `bash` 工具按 MSYS 规则解析成 `C:\TEMP\x` —— 两侧都成功、都不报错，
+ *  于是「写文件 → 编译/运行」实际操作的是两份不同的文件（issue 的复现里，新旧两版都报绿）。
+ *  这里把 `/x/…` 映射成 `X:\…`：**只在 win32**、且**该盘符真实存在**时才映射 —— `/c` 在 POSIX 上是
+ *  一个真实目录，一律映射会把正常路径搬走。判据形态与 `tools/process-doc-mark.mjs` 的 `resolveOnDisk`
+ *  同族（那里是输出打标面，这里是文件工具解析面，两处各自判、不互相 import —— 那档的静态闭包带 sqlite）。
+ *  @returns {string|null} 映射后的绝对路径；不适用 ⇒ null（调用方回落到既有 `resolve(cwd, p)`）。
+ */
+export function msysToWindowsPath(p) {
+  if (process.platform !== "win32") return null
+  const m = /^\/([A-Za-z])(\/.*)?$/.exec(String(p ?? ""))
+  if (!m) return null
+  const drive = `${m[1].toUpperCase()}:`
+  if (!existsSync(`${drive}\\`)) return null
+  return `${drive}${(m[2] ?? "/").replace(/\//g, "\\")}`
+}
+
 /** Resolve a user-supplied path relative to cwd — no directory boundary assertion
  *  (§10.1 2026-09-02: workspace confinement removed; resolveInCwd ≡ resolveExternal,
  *  trust model + approval gate is the only guard — same boundary as bash). */
@@ -325,6 +349,9 @@ export function resolveExternal(ctx, p) {
   if (typeof p !== "string" || !p.trim()) {
     throw new Error("path is required (pass a non-empty file or directory path string)")
   }
+  // GH#38：MSYS 盘符形先映射（与 bash 工具同一套解析），其余走既有 cwd 相对解析。
+  const msys = msysToWindowsPath(p)
+  if (msys) return resolve(msys)
   const cwd = realCwd(ctx.cwd)
   return resolve(cwd, p)
 }

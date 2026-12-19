@@ -28,6 +28,9 @@ import { formatHelp } from "/rc/composer/slash.mjs"
 import { clearPending, markPending, QUEUED_MAX_ITEMS } from "/rc/flow/queued-mark.mjs"
 import { fmtK } from "/rc/lib.mjs"
 import { showToast } from "/rc/toast.mjs"
+// 档位值域与旧值别名同取 render-core `work-mode.mjs`（browser 面唯一可达单源，parity 锁与核）——#263。
+// 别名与值域**同表同源**（`events-flags.mjs` ∥ `controls.mjs` 同形）：加档与改别名不会只动一边。
+import { WORK_MODES as RENDER_WORK_MODES, LEGACY_MODE_ALIASES } from "/rc/work-mode.mjs"
 import { specForDisplay } from "./model-specs-snapshot.mjs"
 
 /** 核件样式档（`<link>` 注入面——桌面 `mount-composer.mjs` 同式；幂等键 = `data-rc-css`）∥ 会话内搜索样式档（核件单源）。 */
@@ -37,12 +40,11 @@ export const SEARCH_CSS = "/rc/search.css"
 export const QUIET_MS = 10000
 /** context 段警示阈（§2.1④——≥80% ⇒ 警示色段）。 */
 export const CONTEXT_WARN_PCT = 80
-/** 会话布尔开关与工作模式值域。旧 engineering 只在读面迁移，不是写面字段。 */
+/** 会话布尔开关与工作模式值域。旧 engineering 只在读面迁移，不是写面字段。
+ *  值域单源 = render-core `work-mode.mjs`（`/rc/` 相对路径取件，同 `lib.mjs` ∥ `toast.mjs` 先例）——本档 re-export 保既有导入面。 */
 export const FLAG_KEYS = Object.freeze(["autoApprove", "advisorGuard", "planMode"])
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
+export const WORK_MODES = RENDER_WORK_MODES
 export const CONTROL_KEYS = Object.freeze([...FLAG_KEYS, "mode"])
-/** 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法，只在读取口归一。 */
-const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })
 
 /** 会话工作模式读面：合法 mode 优先（旧值先归一）；旧槽仅从 engineering 布尔迁移。 */
 export function workModeOf(flags) {
@@ -164,6 +166,8 @@ export function createSlashCommands(handlers = {}) {
     { name: "/plan", aliases: ["/p"], group: "Agent", descKey: "slash.desc.plan", rejectKey: "toolbar.planDisabled", run: (ctx) => ctx.actions.togglePlan() === true },
     { name: "/eng", group: "Agent", descKey: "slash.desc.eng", run: (ctx) => ctx.actions.toggleEng() === true },
     { name: "/tiny", group: "Agent", descKey: "slash.desc.tiny", run: (ctx) => ctx.actions.setMode(handlers.mode?.() === "tiny" ? "normal" : "tiny") },
+    { name: "/tangping", group: "Agent", descKey: "slash.desc.tangping", run: (ctx) => ctx.actions.setMode(handlers.mode?.() === "tangping" ? "normal" : "tangping") },
+    { name: "/naked", group: "Agent", descKey: "slash.desc.naked", run: (ctx) => ctx.actions.setMode(handlers.mode?.() === "naked" ? "normal" : "naked") },
     { name: "/normal", group: "Agent", descKey: "slash.desc.normal", run: (ctx) => ctx.actions.setMode("normal") },
     { name: "/new", aliases: ["/n"], group: "Session", descKey: "slash.desc.new", run: () => handlers.newChat?.() === true },
     { name: "/help", aliases: ["/h"], group: "System", descKey: "slash.desc.help", run: () => handlers.help?.() === true },

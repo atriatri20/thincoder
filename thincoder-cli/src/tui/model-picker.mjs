@@ -12,7 +12,7 @@
  * 渠道管理流（add/remove/key/proxy/grounding）是 provider 级 config 写——语义不变；2026-09-29 结构拆分起
  * 各流居 provider-admin.mjs（本档装配 ∥ 尾同名再出口）。F-4 (ISSUE-FIX-BATCH)：removeProviderFlow
  * 级联清理悬挂引用（cascadeRemoveProvider——定义同在 provider-admin.mjs）。
- * 2026-10-23（PROVIDER.md §6.15 写面）：渠道菜单项曾为 `Set context window (K)…` → `action:"model-context"`
+ * 2026-10-23（PROVIDER.md §6 窗口解析链：五层 写面）：渠道菜单项曾为 `Set context window (K)…` → `action:"model-context"`
  * ——2026-12-03 批（用户裁定）随 `providers[].modelContext` 退役：模型窗口声明搬设置层顶层
  * `config.modelContext`，渠道菜单不再有该项（渠道粒度本来就没有模型窗口）；旧键 `providers[].context`
  * 的 K 编辑项更早已退役。
@@ -32,7 +32,7 @@ import { bindProviderContextPolicy, providerSpec, specMatch, formatContextK, rel
 import { saveSession } from "@thincoder/core/session.mjs"
 import { getProviderModels, modelListFailureText, dedupeModels } from "./model-catalog.mjs"
 import { createProviderAdmin, isDerivedProviderHidden, supportsGrounding } from "./provider-admin.mjs"
-// L1 列表行构建（崩溃点所在——从本档闭包搬出成可 import 的纯函数；`docs/core/design/PROVIDER.md` §6.29）
+// L1 列表行构建（崩溃点所在——从本档闭包搬出成可 import 的纯函数；`docs/core/design/PROVIDER.md` §7 模型选择）
 import { buildProviderEntries } from "./provider-entries.mjs"
 
 /** 切换回显的一行（`docs/core/design/PROVIDER.md` §7「回显基准」）：两栏各读自己的单一出口。
@@ -42,7 +42,7 @@ import { buildProviderEntries } from "./provider-entries.mjs"
  *  读的人会以为模型本来就这么大。等比缩过的输出再附一句 `scaled from <基准>`（§2.2 的比例层）：
  *  缩过的值不是模型能力，不报基准就与 `capped from` 混为一谈。
  *  未封顶的 `out` 附来源词 `explicit∥reported∥spec∥absent`（§2.2.3 四档）。
- *  `spec.maxOutput` 不上这一行——它是模型**最多能**输出多少，不是这次请求会输出多少（§2.2.1）。
+ *  `spec.maxOutput` 不上这一行——它是本次请求无条件受理的输出档，不是这次请求会输出多少（§2.2.1）。
  *  「封顶前」那一栅也走单一出口：`providerSpec(provider).context`（与两个 budget 同一份解析链），
  *  不从入参 `spec` 取——调用方漏传会让箭头静默消失，退化成「只报封顶后那个数」的原缺陷。
  *  导出 = 用例可直测（先例 `provider-entries.mjs` 的 `buildProviderEntries`：口径点搬出闭包）。 */
@@ -166,6 +166,12 @@ export function createModelPicker(ctx) {
         .catch((err) => pushLine(`[model] fetch models failed: ${err.message}`, C.error))
       const e = await picked
       if (!e) return false // Esc → 回 L1
+      if (e.action === "none") {
+        // 向导回退批（台账 #252）：占位/不可选行的 Enter 不再静默重开——给一行原因（按行型归因，
+        // 见 `notSelectableNote`）；占位行在拉取落地时本就实时消失，提示只答「刚才那下 Enter 为什么没发生事」。
+        pushLine(notSelectableNote(e), C.dim)
+        continue
+      }
       if (e.action === "switch") {
         await selectModel(e).catch((err) => pushLine(`[error] ${err.message}`, C.error))
         return true // 选定模型 ⇒ 关整个 picker
@@ -178,7 +184,7 @@ export function createModelPicker(ctx) {
   }
 
   // L1 列表行构建已迁 `thincoder-cli/src/tui/provider-entries.mjs` 的 `buildProviderEntries`
-  // （`docs/core/design/PROVIDER.md` §6.29「可见面」）——搬出闭包的唯一目的是让崩溃点
+  // （`docs/core/design/PROVIDER.md` §7 模型选择「可见面」）——搬出闭包的唯一目的是让崩溃点
   // `${p.name.padEnd(12)}` 可被用例 import 直测；L1 与用例共用同一个函数。
   // 2026-10-09 清除批：渠道条目不携模型——模型段只显**会话槽**值（仅当前会话渠道），
   // 其余显示回退 = 行 note 的 `baseURL`。
@@ -187,6 +193,16 @@ export function createModelPicker(ctx) {
    *  拉取后台继续、缓存照写——通用 picker 无禁用项概念。拉取落地后由 loader 移除。 */
   function loadingRow() {
     return { type: "item", text: "(loading…)", action: "none", placeholder: true }
+  }
+
+  /** 占位/不可选行 Enter 的原因行（向导回退批 · 台账 #252 评审 #3）：按行型归因——拉取占位 ⇒ 仍在拉；
+   *  空态行（`empty:true`——零模型拉到的渠道）⇒ 行文本本身即原因读数（失败详情已在 header 与会话流），
+   *  回显它作答；其余 action:"none" 行 ⇒ 不可选。两消费点（openProviderMenu ∥ pickModelForSlot）共用。
+   *  归因标记用行型而非文本前缀——改文案不断链。 */
+  function notSelectableNote(e) {
+    if (e.placeholder) return "[model] still loading models for this provider…"
+    if (e.empty === true) return `[model] ${e.text} — nothing to select`
+    return "[model] nothing selectable on this row"
   }
 
   /** 清占位行 + 在 `Available models` header 后填行（空结果/失败也给一条不可选行——
@@ -198,7 +214,7 @@ export function createModelPicker(ctx) {
     if (headerIdx < 0) return
     entries[headerIdx].text = rows.length ? `Available models (${rows.length} — type to filter)` : "Available models (none)"
     if (rows.length) entries.splice(headerIdx + 1, 0, ...rows)
-    else entries.splice(headerIdx + 1, 0, { type: "item", text: emptyText, action: "none" })
+    else entries.splice(headerIdx + 1, 0, { type: "item", text: emptyText, action: "none", empty: true })
   }
 
   /** 渠道菜单的模型区填充（M2——候选 = 运行期拉取）：拉取结果直接可选，并入 `Available models` header 之后。
@@ -225,7 +241,7 @@ export function createModelPicker(ctx) {
       const phIdx = entries.findIndex((e) => e.placeholder)
       if (phIdx >= 0) entries.splice(phIdx, 1)
       entries[headerIdx].text = `Available models (fetch failed: ${sliceByWidth(error.message, 30)})`
-      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none" })
+      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none", empty: true })
       pushLine(modelListFailureText(error), C.error)
     }
     restoreSelection(entries, selKey)
@@ -306,7 +322,13 @@ export function createModelPicker(ctx) {
         pushLine(`[model] fetch models failed: ${err.message}`, C.error)
       })
       const me = await showPicker(`${e.provider} models`, entries)
-      if (!me?.model) continue // Esc from model list → back to provider list
+      if (!me) continue // Esc from model list → back to provider list
+      if (!me.model) {
+        // 向导回退批（台账 #252）：占位/不可选行的 Enter 不再静默弹回——给一行原因（同 openProviderMenu 支，
+        // 归因见 `notSelectableNote`）。
+        pushLine(notSelectableNote(me), C.dim)
+        continue
+      }
       return { provider: e.provider, model: me.model }
     }
   }
@@ -336,7 +358,7 @@ export function createModelPicker(ctx) {
       const phIdx = entries.findIndex((e) => e.placeholder)
       if (phIdx >= 0) entries.splice(phIdx, 1)
       entries[headerIdx].text = `Available models (fetch failed: ${sliceByWidth(error.message, 30)})`
-      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none" })
+      entries.splice(headerIdx + 1, 0, { type: "item", text: "(no models — provider unavailable)", action: "none", empty: true })
     }
     restoreSelection(entries, selKey)
     renderPickerLines()

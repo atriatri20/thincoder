@@ -33,7 +33,7 @@ export function normalizePlanningNextMoves(raw) {
       : { ...DEFAULTS.agent.planningNextMoves }
 }
 
-/** 渠道条目丢弃原因（`docs/core/design/PROVIDER.md` §6.29「丢弃要看得见」）：返回闭集四种之一，
+/** 渠道条目丢弃原因（`docs/core/design/PROVIDER.md` §7 模型选择「丢弃要看得见」）：返回闭集四种之一，
  *  可进使用面 ⇒ `null`。**判据单源**——准入谓词 `isUsableProviderEntry` 就是本函数的 `null` 判定，
  *  所以「收不收」与「记什么原因」永远对着同一处代码判，不会给同一条目判出两种说法。
  *  为什么只出原因、不出条目内容：载体会进日志 ∥ 报错 ∥ 别人的调试输出，而一条「有 apiKey 却缺 name」

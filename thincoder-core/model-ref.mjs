@@ -3,7 +3,7 @@
  * A model is an explicit "provider:model" composite — config.defaultModel (top level,
  * new-session starting point) and session slots both speak this language. 有效域 = **provider 存在
  * + 双段非空**：清单不再人工维护（模型清单由 provider 运行期 `GET /models` 拉取决定——
- * PROVIDER.md §16），候选成员校验**已废除**——显式 `p:m` 一律放行（含多冒号首分割）。
+  * PROVIDER.md §5 规格），候选成员校验**已废除**——显式 `p:m` 一律放行（含多冒号首分割）。
  * 渠道不携模型——单值 `providers[].model` 与候选清单字段 `models[]` 均已退场（2026-10-09 清除批：
  * 渠道模型面零读写）；模型身份唯二 = 顶层 `defaultModel` 复合串 ∥ 会话槽选定。
  *
@@ -12,7 +12,7 @@
  * are gone with activeProvider/activeModel (F-1) — 本解析面（`defaultModel` ∥ 槽）一律显式
  * `p:m`（裁定③——裸 provider 拒）；子代理覆写面另判（`resolveChildProvider`——裸模型名换型）。
  *
- * Runtime model resolution (#841 单源 = resolveProviderPlan——机制全文 PROVIDER.md §6.22):
+ * Runtime model resolution (#841 单源 = resolveProviderPlan——机制全文 PROVIDER.md §7):
  *   parseModelRef(ref, providers)      → { ok, provider, model } | { ok:false, reason }
  *   resolveChannelModel(entry, defaultModel)
  *                                      → 渠道模型面单值：defaultModel 属本渠道 ⇒ 其模型段 ∥
@@ -96,7 +96,7 @@ export function resolveChannelModel(entry, defaultModel) {
   return null // ② 档：渠道不携模型（2026-10-09 清除批）——不回退渠道单值
 }
 
-/** 运行时渠道/模型统一解析（#841 核单源——机制全文 PROVIDER.md §6.22；纯函数 · 零 I/O）。
+/** 运行时渠道/模型统一解析（#841 核单源——机制全文 PROVIDER.md §7；纯函数 · 零 I/O）。
  *  三端（CLI ∥ VSC ∥ 桌面）消费同一函数：`loadConfig` 运行时 provider 取值 = 本函数产物（CLI ∥ 桌面
  *  经装配自动同源）；VSC 回合面直调（接入面自建链收正）。
  *
@@ -111,8 +111,12 @@ export function resolveChannelModel(entry, defaultModel) {
  *  defaultModel 独立成立（解析通过 ∧ 该渠道持 key）⇒ 零明示；`fallback` =「无有效 defaultModel」类
  *   ∧ 全局有可运行渠道 ⇒ 可运行 + 明示必达；`invalid` =「无 provider/key」类 ⇒ 真无效 + 引导配置。
  *  `reason` = state≠ok 的语义源（消费者按 `state` 出词——**禁串嗅探**，非契约）。
+ *  **`sessionUsable`（会话可用性 · 2026-12-07 三端一致批）**：`model !== null` —— 「这一回合跑不跑得起来」。
+ *  与 `state` 是**两把尺子**：`state` 问「config 里有没有有效 defaultModel」（配置健康度，KD-841-3
+ *  不动），`sessionUsable` 问「本会话此刻能否开工」（传了 `slot` 时含会话槽选定）。用户已在界面选定模型 ⇒
+ *  `state` 仍 `fallback` 而 `sessionUsable` 为真 —— 提示行/横幅按 `sessionUsable` 判退场，不用 `state`。
  *  @param {{providers?: object[], defaultModel?: string|null, slot?: {provider?: string|null, model?: string|null}|null}} [input]
- *  @returns {{state: "ok"|"fallback"|"invalid", source: "slot"|"defaultModel"|"registry"|null, channel: string|null, model: string|null, provider: object, reason: string|null}} */
+ *  @returns {{state: "ok"|"fallback"|"invalid", source: "slot"|"defaultModel"|"registry"|null, channel: string|null, model: string|null, provider: object, reason: string|null, sessionUsable: boolean}} */
 export function resolveProviderPlan({ providers, defaultModel, slot } = {}) {
   const list = Array.isArray(providers) ? providers : []
   const slotName = typeof slot?.provider === "string" && slot.provider ? slot.provider : null
@@ -158,6 +162,40 @@ export function resolveProviderPlan({ providers, defaultModel, slot } = {}) {
     model,
     provider: entry ? { ...entry, model } : {},
     reason,
+    // 会话可用性（2026-12-07 三端一致批）：与 `state` 并列的第二把尺子 —— 「这一回合跑不跑得起来」。
+    // 模型面三步都落空（无入选渠道 ∥ 无模型）⇒ false。提示行/横幅按本字段判退场，不按 `state`
+    //（`state` 是 config 级配置健康度，KD-841-3 不动 —— 见档头）。
+    sessionUsable: model !== null,
+  }
+}
+
+/** 会话级 provider 态**投影**（2026-12-07 三端一致批 · 判据单源）：三端（桌面 ∥ VSC ∥ 未来面）
+ *  播同一个六键载荷 `{ state, channel, model, reason, invalidReason, sessionUsable }` —— 前五键 = config 级
+ *  解析产物（与 `providerStateOf` 旧形逐字同）；第六键 `sessionUsable` = **会话级可用性**（喂了 `slot` ⇒
+ *  含会话槽）。纯函数 · 零 I/O。
+ *
+ *  **为什么需要它**：`state` 只答「config 里有没有有效 defaultModel」（KD-841-3 明文），用户已在
+ *  界面选定模型（写会话槽、不写回 `defaultModel` —— 2026-11-30 裁定）时 `state` 仍是 `fallback`
+ *  ⇒ 提示行/横幅恒在、与事实相悖。`sessionUsable` 答「本会话此刻能否开工」——提示面按它判退场。
+ *
+ *  @param {object|null} config — `loadConfig()` 产物（或同形对象；不可读 ⇒ 调用方传 null）
+ *  @param {{provider?: string|null, model?: string|null}|null} [slot] — 会话槽复合（缺 ⇒ 纯 config 级，
+ *   等价于旧 `providerStateOf(config)` 的 `sessionUsable` = config 面是否有模型）
+ *  @returns {{state: string|null, channel: string|null, model: string|null, reason: string|null, invalidReason: string|null, sessionUsable: boolean}} */
+export function sessionProviderState(config, slot = null) {
+  const str = (value) => (typeof value === "string" && value !== "" ? value : null)
+  const plan = resolveProviderPlan({
+    providers: config?.providers,
+    defaultModel: config?.defaultModel,
+    slot,
+  })
+  return {
+    state: str(config?.providerState),
+    channel: str(config?.provider?.name),
+    model: str(config?.provider?.model),
+    reason: str(config?.providerStateReason),
+    invalidReason: str(config?.providerInvalidReason),
+    sessionUsable: plan.sessionUsable === true,
   }
 }
 

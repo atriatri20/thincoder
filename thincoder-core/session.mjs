@@ -109,6 +109,8 @@ function digestFromStore(fields, counters, mtimeMs) {
   if (fields.activeModel) meta.activeModel = fields.activeModel
   // 创建端（SLOT-END-PARAM 批 §6.20 判据句 4 读面——有值才带；老槽无键 ⇒ 键缺席 = 未知）
   if (fields.createdBy) meta.createdBy = fields.createdBy
+  // GH#35：与 `slotDigest` 同形——槽键 `usageTotals` ⇒ 摘要键 `tokens`，缺则不写（不回填 0）。
+  if (fields.usageTotals && typeof fields.usageTotals === "object") meta.tokens = fields.usageTotals
   return { ts: digestTs(mtimeMs), ...meta }
 }
 
@@ -131,8 +133,8 @@ export function saveSession(agent, opts = {}) {
   // （模式 F：thincoder chat/测试/未覆盖路径）→ 既有全量物化路径逐字保留（D-SE26 模式 F 零回归）。
   // Machine line (contextHistory)：机读线本身（SESSION.md §2）——保存当刻 `agent.history` 的嵌套形态，
   // 逐元素归一（白名单只有 `messages`）：外层每个元素是一轮，内层是该轮自己的消息。
-  // 注入不在线上（机读线上只有真实对话）⇒ 不再按 `transient` 滤一遍——有标记的就是旧槽带回来的注入，
-  // 按原样装回（设计档 §1.1「槽与迁移」）。恢复面逐条装回这条线，不按 `turns` 重投影。
+  // 已落线的注入（#325）与旧槽带回的注入都带 `transient` 标记 ⇒ 不再按 `transient` 滤一遍、按原样装回
+  //（设计档 §1.1「注入的落线」∥「槽与迁移」）。恢复面逐条装回这条线，不按 `turns` 重投影。
   const turns = Array.isArray(agent._turns) ? agent._turns : []
   // 压缩检查点（SESSION §2 表行）：内存载体 = `agent._compactCheckpoint`（`applyCompression` 产出）；
   // 归一不过（无压缩 ∥ 形态坏）⇒ `null` ⇒ **键缺**（不写 `null`、不写空对象）。
@@ -166,6 +168,9 @@ export function saveSession(agent, opts = {}) {
     // §6.17.1 链二写面：估算校准样本 `{key,num,den,est}`——空样本落 null（不造空对象）；
     // 只随回合尾保存走，不新增写路径、不逐样本落盘。
     estimateSample: tokenSampleOf(agent),
+    // GH#35（2026-12-07）：会话级用量聚合——随这次保存进槽，槽摘要再以 `tokens` 键进 manifest。
+    // 没有就**不落键**（不造空对象：空对象会让「从没拿到过 usage」看起来像「用了 0」）。
+    ...(agent._usageTotals ? { usageTotals: agent._usageTotals } : {}),
     // 轮记录（SESSION §2：每项形如 `{ userRequest, finalResponse, taskState }`）——人读回查、VSC 端恢复
     // `_turns` 与折叠续记读它；不作机读线的恢复依据。
     ...(compactCheckpoint ? { compactCheckpoint } : {}),

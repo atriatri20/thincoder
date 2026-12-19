@@ -22,7 +22,7 @@ import { probeOwnersSync, ownerState, filterDeadOwners } from "./process-probe.m
 import { getSessionId, manifestPath, slotPath } from "./session-slots.mjs"
 // 清单读写（落盘单源住原档——静态环见头注；反向 re-export 保 import 面）。
 import { loadManifest, saveManifest } from "./session-slots-manifest.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：分到全新号时落 `slot:allocate`。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：分到全新号时落 `slot:allocate`。
 import { logEvent } from "./log.mjs"
 
 /** 本进程**残留认领集**（F-CR1 释放谓词 —— **判据单源** · SESSION.md §6.2 / §6.16）：

@@ -27,13 +27,31 @@ function stripAnsi(s) {
   return s.replace(/\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
 }
 
-/** Keep only output lines matching a regex (bash filter, case-insensitive). */
+/** Keep only output lines matching a regex (bash filter, case-insensitive).
+ *
+ * 入参只收**输出面**（生产方的 `body`）—— 终止状态面永不传进来。它不是“可能也会被滤掉的一行”，
+ * 而是失败判据族的输入（`render-core/lib.mjs` 的 `toolFailureStatus` 逐行扫状态位）：滤掉它等于把
+ * 「命令失败」读成「命令成功」。零命中时返回的占位行仍只是 body，状态面由 `rejoin` 原样拼回。
+ * （与核 `tools/bash.mjs` 同口径——台账 #244 端侧对齐。） */
 function applyLineFilter(output, filter) {
   let re
   try { re = new RegExp(filter, "i") } catch (e) { return `Error: filter regex invalid: ${e.message}` }
   const lines = output.split("\n").filter((l) => re.test(l))
   if (lines.length === 0) return `(no output lines matched filter "${filter}")`
   return truncate(lines.join("\n"))
+}
+
+/** 两面重组（台账 #244 · 与核 `tools/bash.mjs` 的 `{ body, status }` 契约对齐）：只收两面对象
+ *  （10 处生产方全部返回它）。filter 只缩窄输出面（body），终止状态面（状态位 ∥ Error 面 ∥
+ *  截断注 ∥ 后台警告）永不进过滤器，按原位拼回——`statusFirst` = visible 出口 timeout/abort 面
+ *  的首行状态位形（位置即形，工具卡摘要取首个非空行，不动）。body 为空的 status-only 路径
+ *  （含 `Error:` 面）跳过过滤——失败必须可见。 */
+function rejoin(result, filter) {
+  const { body, status, statusFirst } = result
+  if (!status) return filter && body ? applyLineFilter(body, filter) : body
+  if (!body) return status
+  const filtered = filter ? applyLineFilter(body, filter) : body
+  return statusFirst ? `${status}\n${filtered}` : `${filtered}\n${status}`
 }
 
 /** Mode B — inject: fill the command into the user's terminal WITHOUT running it.
@@ -89,20 +107,22 @@ async function runInVisibleTerminal(command, timeout, ctx) {
     const timer = setTimeout(() => {
       interrupt()
       // 状态位族形态（族单源 = `webview/lib.js` `isToolFailure`——#677 I4：旧破折号形判据不认）
-      finish(`(killed: timeout ${timeout || BASH_TIMEOUT_MS}ms)\n[stdout]:\n${out.trim() || "(empty)"}`)
+      // 两面拆分（#244）：状态面在首行（statusFirst）——形保真，无 filter 时重组逐字同改前。
+      finish({ body: `[stdout]:\n${out.trim() || "(empty)"}`, status: `(killed: timeout ${timeout || BASH_TIMEOUT_MS}ms)`, statusFirst: true })
     }, timeout || BASH_TIMEOUT_MS)
     if (ctx.signal) {
       // 中止面对齐核形（#677 I3：`killed: user interrupted` = 核 `runBash` 同词；旧自报形退场）
-      const onAbort = () => { interrupt(); finish(`(killed: user interrupted)\n[stdout]:\n${out.trim() || "(empty)"}`) }
+      const onAbort = () => { interrupt(); finish({ body: `[stdout]:\n${out.trim() || "(empty)"}`, status: "(killed: user interrupted)", statusFirst: true }) }
       if (ctx.signal.aborted) onAbort()
       else ctx.signal.addEventListener("abort", onAbort, { once: true })
     }
     ;(async () => {
       try {
         for await (const chunk of stream) out += stripAnsi(chunk)
-        finish(`[stdout]:\n${out.trim() || "(empty)"}\n(exit code unavailable in terminal mode)`)
+        finish({ body: `[stdout]:\n${out.trim() || "(empty)"}`, status: "(exit code unavailable in terminal mode)" })
       } catch (e) {
-        finish(`Error: terminal execution failed: ${e.message}`)
+        // Error 面归状态面：body 空 ⇒ rejoin 跳过过滤，失败必须可见（#244）。
+        finish({ body: "", status: `Error: terminal execution failed: ${e.message}` })
       }
     })()
   })
@@ -203,7 +223,7 @@ export const bashTool = {
     if (terminal === "visible") {
       const out = await runInVisibleTerminal(command, timeout, ctx)
       if (out != null) {
-        const final = filter ? applyLineFilter(out, filter) : out
+        const final = rejoin(out, filter)
         const marked = markProcessDocLines(final, ctx.cwd) // §6.28 visible 出口
         return guard ? `${guard.notice}\n\n${marked}` : marked
       }
@@ -212,13 +232,13 @@ export const bashTool = {
 
     return new Promise((resolve) => {
       let settled = false
-      const finish = (out) => {
+      const finish = (result) => {
         if (settled) return
         settled = true
         // Output shows in the in-conversation tool card (finishTool auto-expands
         // it) — NOT the side tool panel (that duplication read as an intrusive
         // overlay; reported as jarring).
-        const final = filter ? applyLineFilter(out, filter) : out
+        const final = rejoin(result, filter)
         const marked = markProcessDocLines(final, ctx.cwd) // §6.28 子进程出口
         resolve(guard ? `${guard.notice}\n\n${marked}` : marked)
       }
@@ -247,14 +267,15 @@ export const bashTool = {
           // 进程 → 本回调**先于**下方 onAbort 到达（实验：callback@3501 vs onAbort@3502）
           // ——必须同带已收集输出（否则 partial 丢——裸状态位回归）——与 onAbort
           // 的 collectedResult 语义一致；进程已死——outBuf 已含全部已到数据
-          finish(outBuf.trim() || errBuf.trim() ? collectedResult("killed: user interrupted") : "(killed: user interrupted)")
+          finish(outBuf.trim() || errBuf.trim() ? collectedResult("killed: user interrupted") : { body: "", status: "(killed: user interrupted)" })
           return
         }
         if (error && error.killed) {
           // 超时形态收正（2026-09-18 工具失败判据同族残项批）：判据族认 `killed: ` 冒号形
           // （既有成员——本档背景/exit 面 `killed: <signal>` 已是冒号形）；旧破折号形判据不认
           // ⇒ 卡读绿 + 折叠；终端可见路同形 = #677 I4 已按族改写（`runInVisibleTerminal`）。
-          finish(`(killed: timeout ${timeout || BASH_TIMEOUT_MS}ms)`)
+          // 两面拆分（#244）：status-only 路径——body 空，rejoin 跳过过滤，状态位必现。
+          finish({ body: "", status: `(killed: timeout ${timeout || BASH_TIMEOUT_MS}ms)` })
           return
         }
         // 退出码槽只接受数字（设计 §4.3「状态位族三成员」）：非数字 `error.code` 不许塞进退出码槽。
@@ -268,17 +289,15 @@ export const bashTool = {
             spawnFailed ? `Command failed: ${error.message}` : "",
             stdout ? `[stdout]:\n${stdout}` : "",
             stderr ? `[stderr]:\n${stderr}` : "",
-            spawnFailed ? "(spawn failed)" : "(killed: output limit exceeded)",
           ].filter(Boolean).join("\n")
-          finish(out)
+          finish({ body: out, status: spawnFailed ? "(spawn failed)" : "(killed: output limit exceeded)" })
           return
         }
         const out = [
           stdout ? `[stdout]:\n${stdout}` : "",
           stderr ? `[stderr]:\n${stderr}` : "",
-          `(exit code ${error ? error.code ?? 1 : 0})`,
         ].filter(Boolean).join("\n")
-        finish(out)
+        finish({ body: out, status: `(exit code ${error ? error.code ?? 1 : 0})` })
       })
       // Incremental capture (CLI parity): decode bytes with chunk-boundary safety
       // (multi-byte UTF-8 split across chunks would mojibake with per-chunk
@@ -305,10 +324,11 @@ export const bashTool = {
       }
       const collectedResult = (status) => {
         flushDecoders()
+        // 两面拆分（#244）：只有 `[stdout]:` ∥ `[stderr]:` 两段进过滤器；状态行与截断注归状态面。
+        // 拼回用单换行——本函数改前就是 `parts.join("\n")`（核端是 `"\n\n"`，端侧不跟）。
         const parts = [`[stdout]:\n${outBuf.trim() || "(empty)"}`]
         if (errBuf.trim()) parts.push(`[stderr]:\n${errBuf.trim()}`)
-        parts.push(`(${status})`)
-        return truncate(parts.join("\n")) + truncatedNote
+        return { body: truncate(parts.join("\n")), status: `(${status})${truncatedNote}` }
       }
       // Stop: resolve IMMEDIATELY on abort (don't wait for stdio pipes to close —
       // exec's callback hangs when a grandchild survives the kill). Kill the WHOLE
@@ -318,7 +338,7 @@ export const bashTool = {
         const onAbort = () => {
           killProcessTree(child)
           const collected = collectedResult("killed: user interrupted")
-          finish(outBuf.trim() || errBuf.trim() ? collected : "(killed: user interrupted)")
+          finish(outBuf.trim() || errBuf.trim() ? collected : { body: "", status: "(killed: user interrupted)" })
         }
         if (ctx.signal.aborted) onAbort()
         else ctx.signal.addEventListener("abort", onAbort, { once: true })
@@ -330,7 +350,11 @@ export const bashTool = {
       child.once("exit", (code, exitSignal) => {
         setTimeout(() => {
           const status = exitSignal ? `killed: ${exitSignal}` : `exit code ${code ?? 0}`
-          finish(collectedResult(status) + "\n[background] the shell exited but a child process still holds the output pipe — output may be incomplete; the process may still be running")
+          const collected = collectedResult(status)
+          // 后台警告归状态面（与核 `runBash` 同口径）：不进过滤器，随状态位原样拼回。
+          // 单换行——改前是 `collectedResult(...) + "\n[background] …"`，端侧不凭空多一个空行。
+          collected.status += "\n[background] the shell exited but a child process still holds the output pipe — output may be incomplete; the process may still be running"
+          finish(collected)
         }, 1500)
       })
     })

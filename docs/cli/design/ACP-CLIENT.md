@@ -35,7 +35,7 @@ handler 返回 `{error}` 时按该对象回错；抛出异常映射 internal。�
 | `initialize` | `{protocolVersion?,clientCapabilities?}` | `{protocolVersion,agentCapabilities,authMethods,agentInfo}`，agentInfo 为 `{name:"thincoder",version}`。 |
 | `authenticate` | `{methodId}` | 已宣告 terminal 且已配置时 `{}`；未知方法 -32602，未配置 -32000。 |
 | `session/new` | `{cwd?,mcpServers?}` | `{sessionId,configOptions}`；cwd 非串或不等于进程 cwd 为 -32602，mcpServers 只记忽略日志。装配失败回滚新槽。 |
-| `session/prompt` | `{sessionId,prompt:ContentBlock[]}` | 正常 `{stopReason:"end_turn"}`，AbortError `{stopReason:"cancelled"}`；无可聚合内容为 -32602。 |
+| `session/prompt` | `{sessionId,prompt:ContentBlock[]}` | 正常 `{stopReason:"end_turn"}`，AbortError `{stopReason:"cancelled"}`；无可聚合内容为 -32602；**会话实例无 `model` 亦为 -32602**（2026-12-07 · 台账 #176：`fallback` 态下 `agent.provider.model` 为 `null`，载荷带 `model: null` 会被宿主侧 `assertProviderModel` 拒；文案点名 `session/set_config_option` 的 configId `model` 与 `/config → 默认模型`。判据在**会话实例**而非配置快照——客户端可能已给本会话选过模型）。 |
 | `session/cancel` | `{sessionId}` | 取消当前回合并返回 `{}`；未知会话 -32602。 |
 | `session/close` | `{sessionId}` | 取消、移除并释放认领后 `{}`；未知 id 也返回 `{}`。 |
 | `session/list` | 无 | `{sessions:[{sessionId,cwd,updatedAt?,title}]}`；updatedAt 非法或超 TimeClip 域时缺席。 |
@@ -69,7 +69,9 @@ agentCapabilities = {
 
 clientCapabilities 缺省为 `{}`，之后只读。auth.terminal=true 时 authMethods 含 `{id:"terminal",type:"terminal",name:"Terminal login",description,args:["--login"]}`，否则为空数组。description 指引运行 `thincoder acp --login`。
 
-无 provider key 时认证门要求配置 `providers[].apiKey` 或运行 login；有 key 但 defaultModel/provider 仍不可装配时错误串携带当前 providerInvalidReason。session/new 装配后再次检查 `_providerInvalid`，失败不保留半死会话。
+无 provider key 时认证门要求配置 `providers[].apiKey` 或运行 login。**有 key 但 `defaultModel` 未设时这道门不拒**（2026-12-07 · 台账 #176）：建会话、读历史、列举与 `session/set_config_option(model)` 都必须走得通——客户端「`session/new` → 选模型 → `session/prompt`」是正路，门若把整条通道拒掉，这条路就没了（本批第一版正是这么错的：加了 `&& provider.model`，`requireConfigured` 的所有调用点一起被拒，见批档 §5 评审第 1 轮 #1）。模型缺失只在**发送面**拦：`session/prompt` 在**会话实例**的 `agent.provider.model` 为空时返 `INVALID_PARAMS`，文案点名 `session/set_config_option`（configId `model`）与 `/config → 默认模型`。`session/new` 装配后再次检查 `_providerInvalid`，失败不保留半死会话。
+
+**会话级可用性由 ACP 自己的响应面承载，不另设推送**（2026-12-07 · 台账 #178）。`initialize` 在 `session/new` 之前发出，**那时没有会话**，故它的面（`agentCapabilities` / `authMethods`）不含可用性态；`defaultProviderStatus()` 的 `model` / `reason` 是 **config 级**读数，只用于认证门被拒时取文案（②支）。会话级可用性有两条现成出口，都已在推：① `session/new` 响应的 `configOptions` —— `model` 项**在位即本会话已选定模型**（`sessionConfigOptions` 仅在 `provider.model` 可解析时投该 select）；② `session/set_config_option` 成功后的 `config_option_update` 通知（全量数组）。客户端据此判「本会话能否发消息」，无需第二判据。这与桌面 ∥ VSC 的 `sessionUsable` 同语义、不同载体：两端是 banner 判据字段，ACP 是 `configOptions` 的 `model` 项在场性。
 
 ## 3. 会话身份与配置
 

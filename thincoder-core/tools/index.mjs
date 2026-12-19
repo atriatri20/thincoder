@@ -2,6 +2,8 @@
 export { toOpenAISchema } from "./shared.mjs";
 
 import { readTool, writeTool, editTool, insertAfterTool, hashlineEditTool, readImageTool } from "./file.mjs";
+import { screenCaptureTool } from "./screen-capture.mjs";
+import { desktopControlTool } from "./desktop-control.mjs";
 import { applyPatchTool, deleteTool } from "./patch.mjs";
 import { bashTool } from "./bash.mjs";
 import { globTool, grepTool, lsTool } from "./search.mjs";
@@ -60,6 +62,9 @@ export {
 // model accepts image input (`specForModel(model).multimodal`) — the conservative
 // default spec carries no `multimodal`, so an unknown or absent model does NOT get
 // it. The runtime gate in `tools/file.mjs` stays as a second line of defence.
+  // `screen_capture` (台账 #277) follows the same gate — its receipt carries an image part too.
+  // `desktop_control` (台账 #278) follows the same gate — its coordinates are read off a
+  // screen_capture image, so a model that cannot see images has nothing to locate on.
 export async function assembleBuiltinTools({ memory, cwd, projectDir = null, author = "unknown", team = null, model = null } = {}) {
   const { specForModel } = await import("../model-specs.mjs");
   const { memoryTools, codeSearchTool, docSearchTool } = await import("../memory.mjs");
@@ -72,7 +77,7 @@ export async function assembleBuiltinTools({ memory, cwd, projectDir = null, aut
   const imageOk = Boolean(specForModel(model)?.multimodal);
   return [
     ...builtinTools,
-    ...(imageOk ? [readImageTool] : []),
+    ...(imageOk ? [readImageTool, screenCaptureTool, desktopControlTool] : []),
     ...memoryTools(memory, { cwd, projectDir, author, team }),
     codeSearchTool(memory),
     docSearchTool(memory),

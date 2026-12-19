@@ -1,5 +1,5 @@
 /**
- * client-identity.mjs — 客户端标识单源（产品名 ∥ 端类型 ∥ 版本）——PROVIDER.md §6.17
+ * client-identity.mjs — 客户端标识单源（产品名 ∥ 端类型 ∥ 版本）——PROVIDER.md §8 请求头
  *   「客户端标识头（`User-Agent`）」。
  *
  * 核件**不猜自己在哪个端**：不读 `process.argv` ∥ 环境变量 ∥ 任何 `package.json`。四端（cli ∥ vscode ∥
@@ -10,8 +10,10 @@
  * 渠道配置 `providers[].headers` 因此盖不掉它（`fetch` 的 `Headers` 对大小写变体同名键是合并语义，
  * 只靠「后写覆盖」会得 `evil, ThinCoder/…` 双值）。
  *
- * 同一入口也是定制头值位模板 `${sessionId}` 的解析单源（PROVIDER.md §6.17「会话标识头」）：
+ * 同一入口也是定制头值位模板 `${sessionId}` 的解析单源（PROVIDER.md §8 请求头）：
  * **每次请求现取** `getSessionId()`，值不冻结进 provider 对象；只有声明该模板的渠道才发对应的头。
+ * #320：同一入口还给每个请求写 `x-session-id: <getSessionId()>`（所有通路都带）——先删任何大小写变体
+ * 的同名键，渠道配置盖不掉。
  */
 
 import { getSessionId } from "./session-identity.mjs"
@@ -23,9 +25,13 @@ const SURFACES = Object.freeze(["cli", "vscode", "desktop", "server"])
 /** 进程级单值（初值 = 哨兵；见档头注）。 */
 let identity = { surface: "core", version: "0.0.0" }
 
-/** 会话标识头的值位变量（PROVIDER.md §6.17）：定制头值里的 `${sessionId}` 于每次请求装配时替换为
+/** 会话标识头的值位变量（PROVIDER.md §8 请求头）：定制头值里的 `${sessionId}` 于每次请求装配时替换为
  *  本进程会话 id。只认这一个固定串——别的 `${…}` 不是变量，不加变量词表。 */
 const SESSION_REF = "${sessionId}"
+
+/** 会话标识头名（#320 · PROVIDER.md §8 请求头）：每个 provider 请求都带，值 = 本进程会话实例 id
+ *  （每次请求现取 `getSessionId()`）。 */
+const SESSION_HEADER = "x-session-id"
 
 /** 声明本进程的客户端标识（端壳在进程启动期一次）。两个入参都在声明点校验——场景 = 端接线笔误
  *  （surface 写错字面 / 漏传 version），抛在启动期求值处，不进生产请求（落哨兵或 `undefined`
@@ -59,12 +65,15 @@ function resolveSessionRefs(value) {
 }
 
 /** 装配面入口：① 解析值位模板 `${sessionId}` → ② **删任何大小写变体的 `user-agent` 键** →
- *  ③ 写本产品值。消费形态 = 各 transport 的 header 对象内联展开：
+ *  ③ 写本产品值 → ④ 删任何大小写变体的 `x-session-id` 键并写本进程会话 id（#320）。
+ *  消费形态 = 各 transport 的 header 对象内联展开：
  *  `{ ...withUserAgent(provider.headers), ...内置头 }`。 */
 export function withUserAgent(headers = {}) {
   const out = {}
   for (const [key, value] of Object.entries(headers ?? {})) out[key] = resolveSessionRefs(value)
   for (const key of Object.keys(out)) if (key.toLowerCase() === "user-agent") delete out[key]
   out["User-Agent"] = userAgent()
+  for (const key of Object.keys(out)) if (key.toLowerCase() === SESSION_HEADER) delete out[key]
+  out[SESSION_HEADER] = getSessionId()
   return out
 }

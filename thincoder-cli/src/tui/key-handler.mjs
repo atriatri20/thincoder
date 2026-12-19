@@ -98,12 +98,16 @@ export function createKeyHandler(ctx) {
     // 序 2：模态族（key-handler-modals.mjs）——picker 导航 / 初始配置 wizard / 团队问句面
     if (state.picker) { handlePickerKeys(str, key, ctx); return }
     if (state.wizard) {
-      // 守卫 = wizard 块内返回分支（route ∥ provider 列表步恒返回；团队步焦点在场恒返回（全键归面——
-      // 焦点在行上时零输入）；文本步仅 escape / return / ↑↓ / PgUp·PgDn 返回，其余编辑键落空至编辑族）
+      // 守卫 = wizard 块内返回分支（route ∥ provider 列表步恒返回；团队步 ∥ 向导回退行焦点在场恒返回
+      //（全键归面——焦点在行上时零输入；#252 评审 #1 回核后补齐 backFocus——此前聚焦时可打印键会漏进编辑族）；
+      // 文本步仅 escape / return / ↑↓ / PgUp·PgDn 返回，其余编辑键落空至编辑族）
       const w = state.wizard
-      if (w.step === "provider" || w.step === "route" || w.teamFocusBack === true ||
+      // 守卫含裸 `\r`（向导回退批 · 台账 #252 评审 #2）：Enter 判据若只认 key.name 变体，终端 LF 上报时
+      // 裸 `\r` 落不进来、直接掉进编辑族（同 picker 族 ∥ busy 闸 ∥ 凭据窗的既有防御形）。
+      if (w.step === "provider" || w.step === "route" || w.teamFocusBack === true || w.backFocus === true ||
           key.name === "escape" || key.name === "return" ||
           (key.name === "enter" && !key.ctrl && !key.meta) ||
+          (str === "\r" && !key.meta) ||
           key.name === "up" || key.name === "down" || key.name === "pageup" || key.name === "pagedown") {
         handleWizardKeys(str, key, ctx)
         return

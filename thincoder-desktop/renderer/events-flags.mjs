@@ -4,11 +4,16 @@
  * 旧 engineering 只在 mode 缺席时读取迁移，不写回渲染状态。
  */
 
-export const WORK_MODES = Object.freeze(["tiny", "normal", "engineering"])
+// 档位值域单源 = render-core `work-mode.mjs`（browser 面唯一可达单源；与核 `config-migrate.mjs`
+// 的 parity 由 `test/integration/work-mode-parity.test.mjs` 锁死）。import + export 两件——
+// 纯 re-export 不产生本地绑定，本档 `modeOfFlags` ∥ `applyFlags` 自用会 ReferenceError。
+// 消费方（九个 importer）导入面零改。#263「都 import 单源、不各自硬编码」裁定。
+import { WORK_MODES, LEGACY_MODE_ALIASES } from "/rc/work-mode.mjs"
+export { WORK_MODES }
 const BOOLEAN_FIELDS = ["planMode", "autoApprove", "advisorGuard"]
 
-/** 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法。只在此读取口归一，写面不收旧值。 */
-const LEGACY_MODE_ALIASES = Object.freeze({ minimal: "tiny" })
+// 旧值读取别名同取镜像单源（CONFIG §5.4：`minimal` 是 tiny 的历史写法，只在读取口归一，写面不收旧值）——
+// 与 `composer/controls.mjs` 同形：值域与别名**同表同源**，加档与改别名不会只动一边。
 
 /** 读取唯一 mode；旧布尔仅在 mode 键缺席时参与迁移。 */
 export function modeOfFlags(flags, fallback = "normal") {

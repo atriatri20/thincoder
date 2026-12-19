@@ -22,7 +22,9 @@ import { basename, isAbsolute, relative, resolve } from "node:path"
 import { ALLOWED_MIGRATIONS, newUid, nowIso, openLedger, PENDING_STATUSES, resolveLedgerRoot } from "./ledger-db.mjs"
 import { declaredPublicRoots, resolveDeclaredRef } from "./declaration.mjs"
 import { batchDirs, isBatchFace } from "./doc-check/existence.mjs" // 批档根集与前缀包含判据单源（§6.4 第三支——不另造根枚举）
+import { contentHashOf } from "./ledger-content-hash.mjs"
 import { assertAnchorBatchSettleable, assertCloseOutProof, filePartOf, isReservedPointer, namesPointer, RESERVED_POINTER_MARKER } from "./ledger-close-proof.mjs"
+import { notifySync } from "./team-sync-notify.mjs"
 
 /** 解析基准（设计档 §6.1 口径 2 同一子表达式——与台账库键同源）：`resolveLedgerRoot(cwd, boundary)?.root
  *  ?? resolve(cwd ?? ".")`。`boundary` = 会话锚（与 `openLedger` 同一枚上界——同一笔动作的判据不能两界）。 */
@@ -170,8 +172,11 @@ export function applyRowUpdateTx(db, cwd, row, patch, executorSessionId, boundar
     wroteBatchTrigger: !returning && patch.trigger === "归批",
   }, boundary) // → 写门 → UPDATE
   const now = nowIso()
-  db.prepare(`UPDATE items SET status = ?, title = ?, board = ?, req_doc = ?, task_book = ?, evidence = ?, trigger = ?, resume_when = ?, executor = ?, updated_at = ? WHERE id = ?`)
-    .run(to, patch.title ?? row.title, patch.board ?? row.board, patch.req_doc ?? row.req_doc, nextTaskBook, nextEvidence, nextTrigger, patch.resume_when ?? row.resume_when, nextExecutor, now, row.id)
+  // 内容指纹随本笔同写（同步「相等即跳过」判据——见 `ledger-content-hash.mjs`）：写成后的四列值，
+  // 与本笔 UPDATE 同一行落盘，不另开一次写。`closed_at` 在本函数不变（归档走 `applyRowClose`）。
+  const nextHash = contentHashOf({ status: to, title: patch.title ?? row.title, detail: nextEvidence, closedAt: row.closed_at })
+  db.prepare(`UPDATE items SET status = ?, title = ?, board = ?, req_doc = ?, task_book = ?, evidence = ?, trigger = ?, resume_when = ?, executor = ?, updated_at = ?, content_hash = ? WHERE id = ?`)
+    .run(to, patch.title ?? row.title, patch.board ?? row.board, patch.req_doc ?? row.req_doc, nextTaskBook, nextEvidence, nextTrigger, patch.resume_when ?? row.resume_when, nextExecutor, now, nextHash, row.id)
   return { id: Number(row.id), status: to, ...(returning ? { reason: patch.evidence } : {}), ...(anchor ? { notices: [{ id: Number(row.id), ...anchor }] } : {}) }
 }
 
@@ -218,7 +223,8 @@ export function applyRowClose(db, row, status, evidence, evidenceReplace, proof 
     ? assertAnchorBatchSettleable("ledgerClose", { taskBook: row.task_book, base: proof.base, to: status, from: row.status })
     : null
   const now = nowIso()
-  db.prepare("UPDATE items SET status = ?, closed_at = ?, updated_at = ?, executor = ?, evidence = ? WHERE id = ?").run(status, now, now, status === "已废弃" ? null : row.executor, nextEvidence, row.id)
+  const nextHash = contentHashOf({ status, title: row.title, detail: nextEvidence, closedAt: now })
+  db.prepare("UPDATE items SET status = ?, closed_at = ?, updated_at = ?, executor = ?, evidence = ?, content_hash = ? WHERE id = ?").run(status, now, now, status === "已废弃" ? null : row.executor, nextEvidence, nextHash, row.id)
   return { id: Number(row.id), status, ...(anchor ? { notices: [{ id: Number(row.id), ...anchor }] } : {}) }
 }
 
@@ -400,6 +406,7 @@ export async function ledgerBindBatch({ cwd, ledgerNo = null, newDebt = null, ta
           const normalized = isReservedPointer(row.task_book)
           if (normalized) applyRowUpdateTx(db, cwd, row, { task_book: plainPointerOf(row.task_book) }, executorSessionId, boundary, { base, agent })
           db.exec("COMMIT")
+          notifySync(cwd, boundary)
           return { id, created: false, tookOver: "live", normalized, sameFace }
         }
       }
@@ -410,6 +417,7 @@ export async function ledgerBindBatch({ cwd, ledgerNo = null, newDebt = null, ta
       // 该行此后是普通行集成员（`filePartOf` 同址，选行判据零改）。
       applyRowUpdateTx(db, cwd, row, { status: "在途", task_book: taskBook, trigger: "归批" }, executorSessionId, boundary, { base, agent })
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return { id, created, claimed: !!claim, normalized: false, tookOver: created ? "new" : row.status === "待设计" ? "designed" : "discussed", sameFace }
     } catch (e) {
       try { db.exec("ROLLBACK") } catch { /* 事务未开 / 已结 */ }
@@ -455,8 +463,11 @@ const reclaimResult = (batch, { reclaimed = [], unreclaimable = [], failed = nul
  * 与 `ledgerReanchorBatch` 同形对称：同一行集 `resolveBatchRows`（行集判据单源）、`BEGIN IMMEDIATE`
  * 单事务、失败 `ROLLBACK` 零行改、**不抛**（返回形 `failed`——由调用方 `ledgerAfterRecordWrite` 转成
  * 「回滚档 + 抛拒」：重开与回收要么一起成、要么一个都不成）。
- * `trigger` / `resume_when` / `evidence` / `updated_at` **零触**（机器回收不是人工推进，行龄读数照旧）；
- * `executor` = 本会话 `sessionId`（行回工作位、干活的就是重开会话——AC-M2-7 在机器径上也成立）。
+ * `trigger` / `resume_when` / `evidence` **零触**（机器回收不是人工推进）；`executor` = 本会话 `sessionId`
+ * （行回工作位、干活的就是重开会话——AC-M2-7 在机器径上也成立）。
+ * **`updated_at` 随本笔推进**：这是双向同步的硬要求——拉取按 `updated_at` 判新（`team-ledger.mjs`
+ * `runSync`），本机状态改了却不推进时间戳，下一轮同步会把团队侧的旧状态原样拉回来，等于把用户刚做的
+ * 重开并档静默撤销。代价是这次回收会把该行的行龄重置——机器回收确实是一次落笔，账面上不该装作没发生。
  * @returns {{batch:string, reclaimed:{id:number,status:string,title:string}[], unreclaimable:{id:number,status:string,title:string}[], failed:string|null}}
  */
 export function ledgerReclaimBatch({ cwd, batch, boundary, executorSessionId = null } = {}) {
@@ -476,10 +487,12 @@ export function ledgerReclaimBatch({ cwd, batch, boundary, executorSessionId = n
         const face = { id: Number(row.id), status: row.status, title: row.title }
         if (row.status === "已核销") { unreclaimable.push(face); continue }
         if (row.status !== "待核销") continue // 其余（条件 / 待讨论 / 待设计 / 已废弃 / 在途）不动、不点名
-        db.prepare("UPDATE items SET status = ?, executor = ? WHERE id = ?").run("在途", executorSessionId, row.id)
+        db.prepare("UPDATE items SET status = ?, executor = ?, updated_at = ?, content_hash = ? WHERE id = ?")
+          .run("在途", executorSessionId, nowIso(), contentHashOf({ status: "在途", title: row.title, detail: row.evidence, closedAt: row.closed_at }), row.id)
         reclaimed.push(face)
       }
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return reclaimResult(batch, { reclaimed, unreclaimable })
     } catch (e) {
       try { db.exec("ROLLBACK") } catch { /* 事务未开 / 已结 */ }

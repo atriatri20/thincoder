@@ -24,9 +24,13 @@
   --fg-muted: light-dark(#6f757d, #98a0a8);
   --line: light-dark(#e4e4e7, #262a31);
 
-  /* 新槽：用户气泡底 ∕ 卡片微填充（两态）。 */
+  /* 新槽：用户气泡底 ∕ 卡片微填充（两态）；同步接管上游 0.12.2+ 新增的 --surface-1 ∕ --surface-2 ∕ --accent-soft，
+     保持本皮肤中性灰双态（避免退回上游偏蓝暗底 #171e2d ∕ #edf1f8）。 */
   --bubble: light-dark(#e9e9eb, #1d2126);
   --card: light-dark(#f4f4f5, #171a1f);
+  --surface-1: var(--bg-raised);
+  --surface-2: var(--card);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
 
   /* 投影：双层柔和（弹层 ∕ 下拉 ∕ 药丸共用）。 */
   --shadow: 0 6px 24px var(--overlay), 0 1px 4px var(--overlay);
@@ -40,7 +44,8 @@
 
 /* ── 中区骨架（chrome.css 覆盖）：双列间细分割线 + 状态栏发丝线 ───────────── */
 .pool { border-left-color: var(--line); }
-.status { border-top-color: var(--line); }
+/* 状态栏通栏贴底（上游 0.12.2+ 卡式 `.status` 的 `--radius` 圆角一并归零——透明底 + 仅顶线，圆角只在两端的线头弯曲）。 */
+.status { border-top-color: var(--line); border-radius: 0; }
 /* 状态行整体降阶（状态行弱存在感）：12px 小字。 */
 .status { font-size: 12px; }
 .status .status-bar > [data-seg],
@@ -352,6 +357,17 @@ select.settings-field { min-inline-size: 12rem; }
 .app {
   grid-template-columns: auto minmax(0, 1fr) clamp(15rem, var(--pool-w), max(36rem, 100vw - 30rem));
   grid-template-rows: auto minmax(0, 1fr) auto; /* 统一 Header 批：首行 = Header（auto）*/
+  gap: 0; /* 覆盖上游 0.12.2+ chrome.css 的 12px 卡片缝：三列贴边 ∕ 统一 Header 满顶 ∕ 状态栏贴底 */
+  padding: 0;
+}
+.session, .pool { border-radius: 0; box-shadow: none; } /* 保持平铺三栏 + 发丝分割线（撤销上游卡片圆角投影） */
+/* 窄窗守卫：上游 chrome.css 在 <=1100px 会把 .app 覆写成两列并重加 8px 缝，吞掉侧栏列 ⇒ 此处保三列零缝。 */
+@media (max-width: 1100px) {
+  .app { grid-template-columns: auto minmax(0, 1fr) clamp(15rem, min(var(--pool-w), 38vw), 28rem); gap: 0; padding: 0; }
+  body.pool-collapsed .app { grid-template-columns: auto minmax(0, 1fr) 30px; }
+}
+@media (max-width: 640px) {
+  .app { grid-template-columns: auto minmax(0, 1fr) clamp(12rem, min(var(--pool-w), 36vw), 18rem); gap: 0; padding: 0; }
 }
 
 /* ── 统一 Header（fork 2026-10-06 —— 双层 Top Bar 合并）：单行 40px 承载品牌 ∕ 全局菜单 ∕ 会话控制 ──
@@ -599,8 +615,15 @@ body.sidebar-collapsed .sidebar-settings { justify-content: center; padding: 0; 
   padding-right: 52px;
 }
 
-/* ── 发送钮 = 圆盘（圆盘 ↑）────────────────────────────────────────── */
-.composer #controls-row #send-btn { width: 30px; height: 30px; padding: 0; border-radius: 50%; }
+/* ── 发送钮 = 圆盘（圆盘 ↑）；特异度 (1,2,0) 胜过上游 0.12.2+ chat-composer.css 的 #controls-row #send-btn ── */
+.composer #controls-row #send-btn {
+  width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent-solid) 55%, var(--bg-raised));
+  border-color: transparent; color: #fff; font-weight: 500; box-shadow: none;
+}
+.composer #controls-row #send-btn:hover { background: color-mix(in srgb, var(--accent-solid) 70%, var(--bg-raised)); filter: none; opacity: 1; box-shadow: none; }
+.composer #controls-row #send-btn:active { opacity: 0.78; transform: none; }
+.composer #controls-row #send-btn:disabled { background: var(--hover-bg-strong); color: var(--fg); opacity: 0.4; box-shadow: none; transform: none; }
 .composer #controls-row #send-btn::after { content: "↑"; font-size: 15px; font-weight: 600; }
 
 /* ══════════════════════════════════════════════════════════════════════════

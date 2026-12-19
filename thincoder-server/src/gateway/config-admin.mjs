@@ -23,7 +23,7 @@ import { dirname, resolve } from "node:path"
 
 import { recordAudit } from "../accounts/audit.mjs"
 import { requireAdmin } from "../accounts/session.mjs"
-import { DEFAULT_AUTO_UPDATE, DEFAULT_DB, DEFAULT_PORT, DEFAULT_RATE_LIMITS, DEFAULT_TLS_PUBLIC_PORT, DEFAULT_USAGE_RETENTION_DAYS, RATE_LIMIT_KEYS, TLS_KEYS, resolveEnvRefs, validateConfig } from "../ops/config.mjs"
+import { DEFAULT_AUTO_UPDATE, DEFAULT_DB, DEFAULT_PORT, DEFAULT_RATE_LIMITS, DEFAULT_TLS_PUBLIC_PORT, DEFAULT_USAGE_RETENTION_DAYS, RATE_LIMIT_KEYS, TLS_KEYS, defaultConfigObject, resolveEnvRefs, validateConfig } from "../ops/config.mjs"
 import { HttpError, sendJson } from "./errors.mjs"
 import { maskApiKey } from "./provider-admin.mjs"
 import { loadTlsMaterial, readJsonBody } from "./server.mjs"
@@ -50,12 +50,16 @@ export function isMaskEcho(value) {
   return typeof value === "string" && value.startsWith("…") && value.length <= 5
 }
 
-/** 读配置档（GET ∥ PATCH 前置——每次请求实读；读档失败 ⇒ 500：不盲写）。 */
-export function readConfigFile(configPath, { fs: fsImpl = FS } = {}) {
+/** 读配置档（GET ∥ PATCH 前置——每次请求实读；读档失败 ⇒ 500：不盲写）。
+ *  **`allowDefaults` 为真且文件不存在（ENOENT）⇒ 回落内置缺省对象**——仅「无配置档启动」那一态走这条；
+ *  文件态即便运行期档丢失也**仍 500**（否则会把 `0.0.0.0` + 新空库当有效值回显，并在下次保存时改绑）。
+ *  读出的对象带 `host`，故保存生成的文件可被 `--config` 正常载入。其余读错一律 500。 */
+export function readConfigFile(configPath, { fs: fsImpl = FS, allowDefaults = false } = {}) {
   let text
   try {
     text = fsImpl.readFileSync(configPath, "utf8")
   } catch (e) {
+    if (e?.code === "ENOENT" && allowDefaults === true) return defaultConfigObject()
     throw new HttpError("internal_error", `配置档不可读：${configPath}（${e.message}）`)
   }
   try {
@@ -215,20 +219,20 @@ export function writeConfigAtomic(configPath, config, { fs: fsImpl = FS } = {}) 
  * 注入口径（单元测试档替身）：`env`（`env:` 引用解析面）∥ `fs`（读/写/改名/删四件——写失败分支注入）∥
  * `recordAuditFn`（审计失败分支注入）走可覆盖参数（缺省 = 生产行为不变）。
  */
-export function registerConfigAdminRoutes(routes, { db, configPath, log = null, env = process.env, fs: fsImpl = FS, recordAuditFn = recordAudit } = {}) {
+export function registerConfigAdminRoutes(routes, { db, configPath, log = null, env = process.env, fs: fsImpl = FS, recordAuditFn = recordAudit, allowDefaults = false } = {}) {
   if (!db || typeof configPath !== "string" || configPath === "") {
     throw new Error("registerConfigAdminRoutes：缺少 db ∥ configPath（装配面须传全）")
   }
 
   routes.add("GET", "/api/admin/config", (req, res) => {
     requireAdmin(db, req) // user ⇒ 403 ∥ 无/过期会话 ⇒ 401（同族口径）
-    sendJson(res, 200, { config: configView(readConfigFile(configPath, { fs: fsImpl })) }) // 读档失败 ⇒ 500
+    sendJson(res, 200, { config: configView(readConfigFile(configPath, { fs: fsImpl, allowDefaults })) }) // 读档失败 ⇒ 500（缺省态 ENOENT 除外）
   })
 
   routes.add("PATCH", "/api/admin/config", async (req, res) => {
     const session = requireAdmin(db, req)
     const body = await readJsonBody(req)
-    const raw = readConfigFile(configPath, { fs: fsImpl }) // 前置：原档（读档失败 ⇒ 500——不盲写）
+    const raw = readConfigFile(configPath, { fs: fsImpl, allowDefaults }) // 前置：原档（读档失败 ⇒ 500——不盲写；缺省态 ENOENT 除外）
     let merged
     try {
       merged = mergeConfigPatch(raw, body) // ① 白名单 ∥ ② 合并保未知键

@@ -1,5 +1,5 @@
 /**
- * session-identity.mjs — 进程会话 id 单源（零 import 叶档）——PROVIDER.md §6.17「会话标识头」。
+ * session-identity.mjs — 进程会话 id 单源（零 import 叶档）——PROVIDER.md §8 请求头。
  *
  * 为什么单立一叶：请求装配面 `client-identity.mjs` 是零依赖叶子，而每个 transport 都 import 它；
  * 会话 id 又要「每次请求现取」。若从 `session-slots.mjs` 取，会把它的依赖链（config 读盘 ∥ 会话

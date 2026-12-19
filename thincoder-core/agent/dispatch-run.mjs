@@ -7,6 +7,7 @@
  * ——零环。
  */
 import { logEvent, errText, headText } from "../log.mjs"
+import { resolveWorkMode } from "../config.mjs"
 import { offloadToolResult, FILE_MUTATORS, toolTouchPaths } from "./helpers.mjs"
 import { runHooks } from "../hooks.mjs"
 import { snapshotForUndo } from "../undo-stack.mjs"
@@ -78,6 +79,12 @@ function recordSessionGraphRead(agent, args) {
 
 async function computeEditGraphNote(agent, tool, args) {
   if (!agent?.cwd) return null
+   // 图谱被动注入开关（agent.injectGraphHints · CONFIG.md §5.9 / 台账 #262）：关 = 改码软提示不出——
+   // 与 turn-loop 被动未读包同判据同键（那边在 passiveGraphGuard 上闸）。显式 repo_graph 查询不读本键。
+   if (agent.config?.agent?.injectGraphHints === false) return null
+   // 躺平档（台账 #263）：图谱被动注入关闭——与 turn-loop passiveGraphGuard 同判据同键源。
+   // 躺平档与裸奔档（台账 #263 ∥ #264）：图谱被动注入关闭——两档都把「交给模型自己决定」写进了语义。
+   if (resolveWorkMode(agent.config?.agent) === "tangping" || resolveWorkMode(agent.config?.agent) === "naked") return null
   const rawPaths = toolTouchPaths(tool, args)
   const codePaths = rawPaths
     .filter((p) => typeof p === "string" && GRAPH_CODE_FILE_RE.test(p))
@@ -182,7 +189,7 @@ export async function runPreparedItem(item, agent, depth, signal, callbacks) {
       error: (...a) => capturedPush("[err] " + a.map(String).join(" ")),
     }
     let rawResult
-    // ctx 对象提升为变量（docs/cli/design/TUI.md §6.8）：subagent 阻塞 execute 返回前在 ctx 上留
+    // ctx 对象提升为变量（docs/cli/design/TUI.md §2）：subagent 阻塞 execute 返回前在 ctx 上留
     // _subagentKey（relayPrefix 去尾）——runOne 在 execute 返回后读它作 onToolResult
     // 第 4 参（普通工具/错误路径无此字段——undefined 兼容既有签名）。每次工具调用
     // 独立 ctx——并行同名工具（批并行 runOne）各自带自己的 key，互不串扰。

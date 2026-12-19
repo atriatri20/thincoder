@@ -96,7 +96,9 @@ async function runPass(cwd, prefix) {
       const m = loadManifest(cwd)
       m.slots ??= {}
       // `ts` 地板 = 该档 mtime（平台文件时间戳可领先 `Date.now()` 数 ms——延迟盖章）：无地板则刚核完的档被判「陈旧」再读；判据比较（`ts ≥ mtime`）零改。
-      for (const [slot, r] of results) m.slots[slot] = { ts: Math.max(Date.now(), r.mtime), ...r.meta }
+      // 整槽替换会抹掉本档**扫不出**的键：`tokens` 是保存面写的（GH#35），而核实只数它读得出的
+      // messageCount/turnCount/firstMessage 那几个。故先摊开旧条目、再用新摘要覆盖同名键。
+      for (const [slot, r] of results) m.slots[slot] = { ...m.slots[slot], ts: Math.max(Date.now(), r.mtime), ...r.meta }
       if (saveManifest(cwd, m) !== false) _verifyState.verified += results.size // 拒写（边界 ⑩）不计
     }
   } finally {

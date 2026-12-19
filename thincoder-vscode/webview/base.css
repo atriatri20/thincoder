@@ -16,8 +16,13 @@
   --accent: var(--vscode-focusBorder, #007acc);
   --tool-bg: var(--vscode-textBlockQuote-background, #2a2a2a);
   --error-fg: var(--vscode-errorForeground, #f44747);
-  --msg-user-bg: var(--vscode-button-background, #007acc);
-  --msg-assistant-bg: var(--vscode-textBlockQuote-background, #2a2a2a);
+  --surface-1: var(--vscode-editorWidget-background, var(--bg));
+  --surface-2: var(--vscode-textBlockQuote-background, var(--tool-bg));
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-pill: 999px;
+  --msg-user-bg: color-mix(in srgb, var(--accent) 13%, transparent);
+  --msg-assistant-bg: var(--surface-1);
   /* overlay / surface — adapt to theme */
   --hover-bg: rgba(255,255,255,0.08);
   --hover-bg-strong: rgba(255,255,255,0.16);
@@ -75,6 +80,7 @@ body {
   font-size: var(--vscode-editor-font-size, 14px);
   color: var(--fg);
   background: var(--bg);
+  line-height: 1.5;
 }
 
 /* ─── Layout ──────────────────────────────────── */
@@ -93,7 +99,7 @@ body {
 #messages {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 12px 12px;
+  padding: 12px 16px 20px;
 }
 
 /* 活动区（2026-09-11 回归——WEBVIEW.md §12.3 第 5/6 条）：live 块全程驻留；空区
@@ -103,7 +109,7 @@ body {
   max-height: 32vh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 12px;
+  padding: 4px 16px;
 }
 
 #subagent-activity:empty { display: none; }
@@ -153,17 +159,19 @@ body {
 .scroll-bottom-btn.visible:hover { opacity: 1; }
 
 #toolbar {
-  padding: 8px 12px;
+  padding: 12px 16px 14px;
   border-top: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--surface-1);
 }
 
 /* ─── Provider Banner ─────────────────────────── */
 
 .provider-banner {
-  padding: 5px 12px;
+  margin: 8px 12px 0;
+  padding: 7px 12px;
   font-size: 11px;
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -202,7 +210,7 @@ body {
   margin: 12px 0;
   padding: 10px 14px;
   border: 1px solid var(--vscode-inputValidation-warningBorder, rgba(204,167,0,0.35));
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--vscode-inputValidation-warningBackground, rgba(204,167,0,0.06));
   font-size: 12px;
   line-height: 1.5;
@@ -215,7 +223,7 @@ body {
 .digest-status {
   margin: 6px 0;
   padding: 6px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--vscode-editorWidget-background, rgba(128,128,128,0.08));
   border: 1px solid var(--vscode-editorWidget-border, rgba(128,128,128,0.25));
   font-size: 11px;
@@ -273,7 +281,7 @@ body {
   padding: 4px 14px;
   font-size: 11px;
   font-weight: 600;
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-family: inherit;
   border: 1px solid;
@@ -308,7 +316,7 @@ body {
   margin: 12px 0;
   padding: 10px 14px;
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   font-size: var(--vscode-editor-font-size, 14px);
   line-height: 1.5;
@@ -371,7 +379,7 @@ body {
   color: var(--fg);
   background: var(--vscode-input-background, transparent);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
   outline: none;
 }
 .question-input:focus { border-color: var(--accent); }
@@ -412,7 +420,7 @@ body {
   margin: 12px 0;
   padding: 10px 14px;
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   font-size: var(--vscode-editor-font-size, 14px);
   line-height: 1.5;
@@ -449,7 +457,7 @@ body {
   color: var(--fg);
   background: var(--vscode-input-background, transparent);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-sm);
   outline: none;
 }
 .secret-input:focus { border-color: var(--accent); }
@@ -491,7 +499,7 @@ body {
   padding: 3px 8px;
   font-size: 11px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--overlay);
   color: var(--fg);
   opacity: 0.4;
@@ -506,7 +514,7 @@ body {
 .diff-preview {
   margin: 8px 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   max-height: 300px;
   overflow-y: auto;
@@ -544,6 +552,7 @@ body {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 /* Interactive custom elements need visible focus */
@@ -563,6 +572,7 @@ body {
 #task-badge:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
   border-radius: 3px;
 }
 
@@ -574,4 +584,11 @@ body {
   overflow: hidden;
   clip: rect(0,0,0,0);
   border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

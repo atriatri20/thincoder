@@ -7,11 +7,24 @@
  * 副本即漂移源：VSC 全族一形 `null` 与 CLI 自定义族支 `undefined` 两处漂移已实证）。
  */
 
+/** `thinkOffVia: "enableThinking"` 族的族判别据（**单源**）。
+ *  消费面 = 本档三处判定（`thinkOffShape` / `thinkOffPath` / `isThinkingRequest`）。
+ *  `generate-title.mjs` / `session-lifecycle.mjs` / `render-frame.mjs` **不引**本函数：
+ *  它们需要的是更宽的「所有 `null` 形族」（`offShape === null`），比本族宽——那里判的是形，不是族。 */
+export function usesEnableThinkingOff(spec) {
+  return spec?.thinkOffVia === "enableThinking"
+}
+
 /** 写面取形（族别判据的单一实现，单源 = `docs/core/design/MODEL-SPECS.md` §4）：`spec → null | { type:"disabled" }`。
  *  effort 族（`thinkApi === "effort"`）⇒ `null`——载荷层 off 门首款要求 `thinking === null`
  *  （判据住 `provider/core.mjs` 的载荷门；`{type:"disabled"}` 不开门 ⇒ 关思考静默失效）；
+ *  `enableThinking` 族 ⇒ 也是 `null`（宿主侧 `enable_thinking:false` 送达，不走 effort 枚举）；
  *  其余（type 族默认 / 自定义开值族）⇒ `{ type: "disabled" }`——type 机制原生 off 形。 */
+
 export function thinkOffShape(spec) {
+  // `enableThinking` 族（百炼 qwen）：off 形 = `null`，载荷层据它发 `enable_thinking:false`
+  // （`config.mjs` 的 `resolveEnableThinking`）——它不靠 effort 枚举，故不走下面那支。
+  if (usesEnableThinkingOff(spec)) return null
   return spec?.thinkApi === "effort" ? null : { type: "disabled" }
 }
 
@@ -34,10 +47,14 @@ export function googleThinkingOff(spec) {
 
 /** 有效 off 路径（「何时可宣称 OFF」判据本体，单源 = `MODEL-SPECS.md` §4）——由 `thinkOffShape` 派生（防两处漂移）：
  *  `null` 形只有 effort 族的载荷门据它补发 `reasoning_effort:"none"` ⇒ 须枚举含 `"none"`
- *  （无枚举 / 无 `none` ⇒ 形不发任何字段）；`{type:"disabled"}` 形 ⇒ 达载荷层。
+ *  （无枚举 / 无 `none` ⇒ 形不发任何字段）；`thinkOffVia: "enableThinking"` 族的 `null` 形走宿主侧
+ *  `enable_thinking:false`，不靠枚举。
  *  两形共门 = `thinkAlwaysOn !== true`（服务端强制族：形被拒 / 恒思考 ⇒ 无效）。 */
 export function thinkOffPath(spec) {
   if (spec?.thinkAlwaysOn === true) return false
+  // `enableThinking` 族：off 由宿主侧 `enable_thinking:false` 送达（`isBailianHost` 判据在生产侧），
+  // 不靠 `reasoningEffortEnum` 含 `"none"`。
+  if (usesEnableThinkingOff(spec)) return true
   if (thinkOffShape(spec) === null) return (spec?.reasoningEffortEnum ?? []).includes("none")
   return true
 }
@@ -48,9 +65,10 @@ export function thinkOffPath(spec) {
  *  次序（自上而下，先命中先返回）：
  *   ① `thinkAlwaysOn === true` 或非空且非 `"none"` 的 `reasoningEffort` ⇒ `true`（显式要思考 / 服务端强制）；
  *   ② `reasoningEffort === "none"` ∥ `thinking.type === "disabled"` ⇒ `false`（两枚显式 off 形）；
- *   ③ `thinking === null` 且该族的 off 形本来就是 `null`（`spec.thinkApi === "effort"`）且 `thinkOffPath(spec)` 为真
- *      ⇒ `false`——只有 effort 族有资格把 `null` 读成关闭：它的 off 形 = 置 `null` + 删 effort，且枚举含 `"none"`
- *      时载荷层才补发 `reasoning_effort:"none"`（`provider/core.mjs` 的支），此时它才是有效关闭；
+ *   ③ `thinking === null` 且该族的 off 形本来就是 `null` ⇒ `false`——**两类 `null` 形族**才有资格把 `null` 读成关闭：
+ *      `thinkOffVia === "enableThinking"` 族靠宿主侧 `enable_thinking:false`（不看枚举）；
+ *      `thinkApi === "effort"` 族靠置 `null` + 删 effort，枚举含 `"none"` 时载荷层才补发
+ *      `reasoning_effort:"none"`（`provider/core.mjs` 的支），此时它才是有效关闭；
  *   ④ 其余 ⇒ `true`：没有任何 off 证据就不按「已关思考」静默省键（kimi 式 `thinking:null` 而枚举无 `none`、
  *      以及 type 族的 `thinking:null`——`null` 不是它的 off 形，载荷层的 `if (modelParams?.thinking)` 会跳过它、
  *      服务端默认照旧思考——两处都落这一支）。
@@ -65,7 +83,11 @@ export function isThinkingRequest(modelParams, spec) {
   if (typeof effort === "string" && effort.trim() !== "" && effort !== "none") return true
   if (effort === "none") return false
   if (modelParams?.thinking?.type === "disabled") return false
-  // `null` 只有 effort 族读得成关闭（它的 off 形就是 null + 删 effort）；type 族的 off 形是 {type:"disabled"}，
+  // `enableThinking` 族：`null` 就是它的 off 形（`resolveEnableThinking` 据此发 `enable_thinking:false`）——
+  // 不能落到下面第 ④ 支被读成「没配」。本判据不看宿主（`isBailianHost` 生产侧才判）——
+  // 非百炼宿上这里仍会判「已关」而请求不发 off 字段，属已知限制（`MODEL-SPECS.md` §4 已标边界）。
+  if (modelParams?.thinking === null && usesEnableThinkingOff(spec)) return false
+  // 上面那支之外，`null` 只有 effort 族读得成关闭（它的 off 形就是 null + 删 effort）；type 族的 off 形是 {type:"disabled"}，
   // 收到 null 只表示「没配」——载荷层 `if (modelParams?.thinking)` 会跳过它、服务端照旧思考，不能据此判合规省键。
   if (modelParams?.thinking === null && spec?.thinkApi === "effort" && thinkOffPath(spec)) return false
   return true

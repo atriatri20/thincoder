@@ -1,3 +1,65 @@
+## [0.12.91] — 2026-12-18
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.7`（随核本次发行——核含 qwen4 reasoningEcho ∥ 注入落线 prompt append-only；CLI 自身代码零改动）。
+
+## [0.12.90] — 2026-12-18
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.6`（随核本次发行——核含 x-session-id 请求头、timer 参数面收严、上下文摘要契约收正、屏捕画光标等；CLI 自身代码零改动）。
+
+## [0.12.89] — 2026-12-15
+
+### Added
+
+- **状态栏工作模式横幅五档恒显**：tiny ∥ normal ∥ engineering ∥ tangping ∥ naked 均显式标出（`resolveWorkMode` 单源读取；normal/tangping/naked 不再零显式）。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.5`（随核本次发行——含 desktop_control ∥ screen_capture 工具、browser 可观测与输入扩展、read_image 远端取图、bash 描述执行器身份等）。
+- **`/naked` ∥ `/config` 的 naked 文案改列三件工具**（bash ∥ read_image ∥ websearch）。
+
+## [0.12.88] — 2026-12-15
+
+### Added
+
+- **`/tangping` ∥ `/naked` 斜杠命令**：直达两个新工作模式（躺平 = 单行人设仅工具；裸奔 = 单行提示词仅 bash），与 `/eng` ∥ `/tiny` ∥ `/normal` 同族切换。
+- **`/config` 面补全五档**：模式选择菜单、`agent.contextCaps` 与模式档补 tangping ∥ naked 两键；新增 `agent.injectGraphHints` 开关项。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.4`（随核本次发行——核含新工作模式、glob 方言修订、图谱信号面改进等）。
+
+## [0.12.87] — 2026-12-14
+
+### Added
+
+- **菜单系统 UX 四改进**：`/config` 主菜单按域分组为 7 段；生效时机词表单源——按真实消费点标注，纠正一刀切的 `(restart to apply)`；向导文本步明示 Esc 取消整个向导；picker 标题栏补 Esc 取消提示。
+- **向导逐步回退**：Custom 文本步「← 上一步」回退行——↑ 聚焦 ∥ Enter 确认 ∥ ↓ 回输入框，回退时输入框预填该步已存值。
+- **MCP 失败引导**：AI 生成失败从单行报错改为 Retry ∥ 三传输 ∥ 取消的改选面；加连失败提示指向 `/mcp connect <name>`；模型拉取占位行 Enter 给原因。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.3`（随核本次发行——核含团队台账自动同步、图谱面 10 语言、工具参数名统一等）。
+- **bash filter 面与图谱链接面**：四批收口——状态行与锚点链接口径随核对齐。
+
+## [0.12.86] — 2026-12-07
+
+### Added
+
+- **`thincoder stats [--json]`**：跨会话 token 用量（按模型与 provider 列 prompt ∥ completion ∥ cache hit-miss ∥ calls），未知份数如实回报、不并进 0。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.2`（随核本次发行）。
+- **剪贴板与进程枚举改走 PowerShell 宿主单源**：PATH 里的 `pwsh.exe` 优先，未装则回退 5.1。
+
+### Fixed
+
+- **MCP 启动警告分支崩溃**：`tuiCommand` 调 `pushInject` 而缺对应 import ⇒ 有 MCP 连接失败时交互界面以 `ReferenceError` 退出。
+
 ## [0.12.85] — 2026-12-03
 
 ### Added

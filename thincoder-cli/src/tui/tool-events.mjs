@@ -31,7 +31,7 @@ import { RELAY_PREFIX_RE } from "@thincoder/core/agent/relay-prefix.mjs"
 import { TURN_CAP_MARK, STOPPED_MARK } from "@thincoder/core/agent/spawn-child.mjs"
 // SSH 凭据窗无 UI 拒件（SSH-SESSION 批 §6.22 ⑧/E6——端面单源单句）
 import { refuseSecretInput } from "./secret-prompt.mjs"
-// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（消费面禁各自枚举——PROVIDER.md §6.20）
+// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（消费面禁各自枚举——PROVIDER.md §9 onWait 与凭证）
 import { waitStatusText } from "@thincoder/core/provider/wait-status.mjs"
 // 2026-09-05 module-split：ticks/maps/sweep/slim/settle/探测/find 族迁 tool-display.mjs——
 // buildToolCallbacks 内部引用用本地 import；sweepToolBlocks re-export（agent-turn 消费面）

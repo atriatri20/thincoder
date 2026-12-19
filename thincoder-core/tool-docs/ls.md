@@ -4,6 +4,4 @@ Directory rows always carry a size summary (`1640 code, 75 test (2 at this level
 
 `recursive` descends into subdirectories; `byDirectory` drops the file rows, puts the recursive counts on each directory row, and omits the file-level Relations block. Graph folding never hides directory entries.
 
-For a known file or symbol's ownership and impact, use `repo_graph(context)`; use `glob` for filename-pattern discovery.
-
 {{knowledge:tool-ls}}

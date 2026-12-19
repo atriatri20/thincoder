@@ -24,7 +24,7 @@
 | 发布 | `RELEASE.md` | 各发布单元如何验证和发布 |
 | 测试环境 | `TEST-ENV-ECS.md` | 内部测试机器如何访问、部署和自检 |
 | 批次 | `batches/` | 一轮工作如何设计、实施、评审和收口 |
-| 集成追溯 | `../test/RTM.md` · `../test/rtm/` | 业务故事由哪些集成用例覆盖 |
+| 集成追溯 | `../test/RTM.md` · `../test/rtm/` | 用户故事由哪些集成用例覆盖 |
 
 项目台账不在工作树内，通过 `ledger` 工具查询。提示词的唯一副本在 `thincoder-core/prompts/`，不是本目录的文档层。
 
@@ -38,6 +38,7 @@
 | 核心统一与模块关系 | `core/requirements/CORE-UNIFICATION.md` · `core/design/CORE-UNIFICATION.md` |
 | 文档体系需求与落点 | `core/requirements/DOC-SYSTEM.md` · `core/design/DOC-SYSTEM.md` |
 | 文档体系诊断 | `DOC-SYSTEM-ASSESSMENT.md`（带日期的诊断报告，不作当前规范） |
+| 能力定位评估 | `CAPABILITY-POSITIONING-ASSESSMENT.md`（带日期的诊断报告，不作当前规范） |
 | 文档写作与失效处置 | `core/design/DOC-DISCIPLINE.md` |
 | 证据纪律 | `core/design/EVIDENCE-DISCIPLINE.md` |
 | 文档机械检查 | `core/requirements/DOC-CHECK.md` · `core/design/DOC-CHECK.md` |
@@ -236,3 +237,9 @@
 | 标签页 | — | `server/design/webui/TABS.md` |
 | 终端界面 | — | `server/design/webui/TERMINAL.md` |
 | WebUI 总体 | — | `server/design/webui/WEBUI.md` |
+
+## 10. Sidebar 文档索引
+
+| 主题 | 需求 | 设计 |
+|---|---|---|
+| 项目 | `sidebar/requirements/PROJECT.md` | `sidebar/design/PROJECT.md` |

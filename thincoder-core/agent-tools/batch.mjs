@@ -97,7 +97,7 @@ const PROFILE_SEGMENTS = { "eng-designer": 2, "eng-coder": 5, coder: 5, review: 
 const PROFILE_DOCS = { "eng-designer": "batch-eng-designer", "eng-coder": "batch-eng-coder", coder: "batch-eng-coder", review: "batch-review" }
 /** profile 面保留的参数（其余参数只服务 create / attach / close / path，profile 执行不到 ⇒ 不出现）。
  *  `offset` 只服务 `read` 的窗口形，`entries` 服务 `update` 的批量同笔写——profile 面同样可用。 */
-const PROFILE_PROPS = ["segment", "text", "oldText", "newText", "entries", "value", "note", "offset"]
+const PROFILE_PROPS = ["segment", "text", "old_string", "new_string", "entries", "value", "note", "offset"]
 /** profile 面的 `segment` 参数（只点名自己那段——全量档那句把六个身份的白名单一起列出来，
  *  子代理读到的是别的身份的写域）。 */
 function profileSegmentProp(profileKey) {
@@ -134,11 +134,11 @@ function fullParameters() {
         type: "string",
         description: "append only — the markdown to append (for a design review §3: the round's conclusion table — one row per finding, its evidence a pointer — plus the VERDICT line and the counts; the report's own text stays out). Limit 20000 characters per call; longer content is refused — split it into multiple calls (each call becomes its own section, N continues). A line that STARTS with the status-line form (`**状态行**：…`) is refused — that line has one writer (`status`); quote it with a leading `> ` instead, or write it as prose.",
       },
-      oldText: {
+      old_string: {
         type: "string",
-        description: "edit only — oldText must match exactly once, byte for byte (line endings included), inside the section body; newText replaces that range, and an empty newText deletes it. Refused with nothing written: a blank oldText, zero hits, two or more hits (the matching lines are named), an anchor crossing the section boundary, an anchor touching the section's PROTECTED status line (the first `**状态行**：` line of its header zone — one writer: `status`; deleting a status line elsewhere, e.g. a surplus copy, is allowed), any replacement that introduces a `**状态行**：` line, and any edit that would leave MORE status lines in the header zone than before.",
+        description: "edit only — the anchored range to replace. Parameter names match the `edit` file tool's old_string/new_string on purpose (2026-12-14 ruling: one concept, one name across tools); the matching rules here are batch's own and STRICTER than the file tool's — this anchor must match exactly once, byte for byte (line endings included), inside the section body, with no fuzzy or whitespace-tolerant fallback. Refused with nothing written: a blank old_string, zero hits, two or more hits (the matching lines are named), an anchor crossing the section boundary, an anchor touching the section's PROTECTED status line (the first `**状态行**：` line of its header zone — one writer: `status`; deleting a status line elsewhere, e.g. a surplus copy, is allowed), any replacement that introduces a `**状态行**：` line, and any edit that would leave MORE status lines in the header zone than before.",
       },
-      newText: {
+      new_string: {
         type: "string",
         description: "edit only — the replacement text for the anchored range; an empty string deletes the range. Limit 20000 characters per call (same cap as append); longer is refused — split it into several edits of one anchored range each. Credentials are stripped mechanically (same as append); a `## §N` heading line is refused (skeleton protection), and on §3 a `### 轮次 N（评审子代理）` line is dropped (the round stamp is tool-generated only).",
       },
@@ -150,7 +150,7 @@ function fullParameters() {
             op: {
               type: "string",
               enum: ["append", "edit"],
-              description: "Operation for this entry: \"append\" (requires text) or \"edit\" (requires oldText + newText). May be omitted when unambiguous from its fields.",
+              description: "Operation for this entry: \"append\" (requires text) or \"edit\" (requires old_string + new_string). May be omitted when unambiguous from its fields.",
             },
             segment: {
               type: "string",
@@ -160,11 +160,11 @@ function fullParameters() {
               type: "string",
               description: "For op:\"append\" — markdown to append to the end of that section (≤ 20000 chars).",
             },
-            oldText: {
+            old_string: {
               type: "string",
-              description: "For op:\"edit\" — exact unique anchor inside that section body.",
+              description: "For op:\"edit\" — exact unique anchor inside that section body (byte-for-byte, no fuzzy fallback).",
             },
-            newText: {
+            new_string: {
               type: "string",
               description: "For op:\"edit\" — replacement text (empty string deletes; ≤ 20000 chars).",
             },

@@ -33,7 +33,7 @@ import { recordWrite } from "@thincoder/core/tools/write-path.mjs"
 import { makeBufferedEditFace } from "./buffered-edit.mjs"
 // 第 27 批 §12.3①/③：relay 前缀文法单一权威（模块直连——不自持正则副本）。
 import { parseRelayPath } from "@thincoder/core/agent/relay-prefix.mjs"
-// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（本面仅日志——PROVIDER.md §6.20）
+// 批 1 CORE-DEFECT-FIXES B3：onWait 相位值域 + 文案单源（本面仅日志——PROVIDER.md §9 onWait 与凭证）
 import { waitStatusText } from "@thincoder/core/provider/wait-status.mjs"
 // §2.1（ACP-PROTOCOL-COMPLIANCE）：usage_update.size = **有效窗口** `min(模型窗口, 档位上限)`——
 // `policyBudget` 单源（与状态行 ∥ 压缩线 ∥ 桌面打开态读数同一个窗口；档位另有 §2.1 裁决参与）。

@@ -148,7 +148,7 @@ test("CLI 50-1 mode command changes the next real request, narrows three injecti
   }
   assert.ok(tinyText.includes("mode: tiny"), "the next request sees the new mode")
   // 注入面从机读线搬到 `_pendingInject`（B 段一次性投递）之后，两档的比法换到新面：normal 档真的注∗过∗
-  // （先断这一半——没有它，下面那条零量断言在注入整体坏掉时也成立），tiny 档不再产生新的注入。
+  // （先断这一半——没有它，下面那条持平断言在注入整体坏掉时也成立），tiny 档不再产生新的注入。
   // 量的是**以注入头开头的文本块数**（请求面把相邻 user 消息并成一条多段文本消息，段才是注入单位）；
   // 不用全文包含：助手回复会回显上一句注入正文，正文当探针两边都命中。
   const textPieces = (messages) => (messages ?? [])
@@ -158,11 +158,15 @@ test("CLI 50-1 mode command changes the next real request, narrows three injecti
   // 依赖大纲换载体（本批）：它现在住会话头块里，是块内的一段、不再自成一个以注入头开头的文本块——
   // 数的是「哪几段文本里带这一节」，normal 仍 1、tiny 仍 0（tiny 的会话头块没有大纲那两段）。
   const outlineSections = (messages) => textPieces(messages).filter((t) => t.includes("· project dependency outline:")).length
-  assert.equal(injectBlocks(normal.messages, "[Relevant documentation"), 1, "normal 档真的注入了相关文档（这一半缺了，下面那条零量断言就是空转）")
+  assert.equal(injectBlocks(normal.messages, "[Relevant documentation"), 1, "normal 档真的注入了相关文档（这一半缺了，下面那条持平断言就是空转）")
   assert.equal(injectBlocks(normal.messages, "[Relevant memories"), 1, "normal 档真的注入了相关记忆")
   assert.equal(outlineSections(normal.messages), 1, "normal 档的依赖大纲只出现在会话头块那一处（不另成消息）")
-  assert.equal(injectBlocks(tiny.messages, "[Relevant documentation"), 0, "切到 tiny 不再产生新的文档注入（前一轮那一条已随回合结束清空）")
-  assert.equal(injectBlocks(tiny.messages, "[Relevant memories"), 0, "切到 tiny 不再产生新的记忆注入")
+  // #325 起注入随请求落机读线（transient）并留在 history：tiny 轮会带着上一轮的落款项——契约断的是
+  // 「不再产生**新的**注入」：条数与 normal 末次请求持平（不增），而不是归零。
+  const docsNormal = injectBlocks(normal.messages, "[Relevant documentation")
+  const memNormal = injectBlocks(normal.messages, "[Relevant memories")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant documentation"), docsNormal, "切到 tiny 不再产生新的文档注入（上一轮落款项在场、条数不增）")
+  assert.equal(injectBlocks(tiny.messages, "[Relevant memories"), memNormal, "切到 tiny 不再产生新的记忆注入")
   assert.equal(outlineSections(tiny.messages), 0, "切到 tiny 的会话头块没有大纲那两段")
 
   const restored = await agentOf(root, endpoint.port, { mode: "normal", memory })

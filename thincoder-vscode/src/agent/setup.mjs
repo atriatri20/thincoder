@@ -117,7 +117,7 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
   // 浏览器域名收束（BROWSER-TOOL.md §3.2）：核读点 = `browser/session.mjs` 的 `ctx?.agent?.config?.browser?.allowDomains`
   // ——本端原本不传该段 ⇒ 用户在 config.json 里配的 allowDomains 在 VSC 端恒空（白名单完全失效）。
   let cfgBrowser = { ...DEFAULTS.browser }
-  // 顶层 defaultModel（PROVIDER.md §6.16 M3）：核读点 = `session-lifecycle.mjs` 的 `agent.config?.defaultModel`
+  // 顶层 defaultModel（PROVIDER.md §7 模型选择）：核读点 = `session-lifecycle.mjs` 的 `agent.config?.defaultModel`
   // （会话恢复的模型面）——本端原本不传 ⇒ 该段在 VSC 端恒 undefined。归一规则同核 `loadConfig`。
   let cfgDefaultModel = null
   let rawAgent = null // 盘上 agent 段原文——`loadConfig()` 抛时的回落基底
@@ -316,6 +316,18 @@ export async function hydrateRun(agent, { provider, cwd, input, opts, depth, rol
 
   // #823 装配尾（晚于 resetRunState 清队 ∥ 槽回填）：MCP 失败提醒入队——指纹去重、零警告零写。
   applyMcpWarnings(agent, mcpWarnings)
+
+  // 团队台账自动双向同步（2026-12-08 用户裁定「放核里」）：核 `assembleAgent` 已为 CLI ∕ 桌面 ∥
+  // 服务端沙盒成员 agent 装好；本端自建装配面（不走核装配）⇒ 在此单独接线，行为与核侧一致。
+  // 仅顶层会话（子代理不装）；`startAutoSync` 幂等（**按 `cwd` 登记**）⇒ 同一目录每轮是空操作
+  // （不同目录各留一个定时器，生产面无注销口——设计档 §1 已知边界）。
+  // 注入缝 = `opts.autoSync`（与核 `deps.autoSync` 同形）：测试面注入空实现 ⇒ 零网络、零定时器。
+  if (depth === 0 && typeof cwd === "string" && cwd !== "") {
+    const run = opts?.autoSync
+      ? () => opts.autoSync(cwd) // 注入面（测试用：空实现 ⇒ 零网络、零定时器）
+      : () => import("@thincoder/core/team-sync-auto.mjs").then((m) => m.startAutoSync(cwd))
+    void Promise.resolve().then(run).catch(() => { /* 同步编排不可用 ⇒ 会话照常 */ })
+  }
 
   return { agent, history, fullHistory, input }
 }

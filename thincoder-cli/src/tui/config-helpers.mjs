@@ -58,6 +58,36 @@ export function compactThresholdHint(auto) {
     : " — 只收非负整数；输 auto 删键回自动（0 = 自动——压缩线按当前窗口与输出预留现算）"
 }
 
+/** `/config` 保存回执的生效时机词表（菜单 UX 批 · 台账 #250）：单源函数——键 ⇒ 时机串，未知键 ⇒ null（不发时机行）。
+ *  每条读数的出处 = 该键的真实消费点（不是推测）：
+ *   maxTurns ∥ compactThreshold ∥ keepToolTurns → 每 run 现读（setup.mjs prepareRun ∥ turn-tool-process.mjs）⇒ 下条消息生效
+ *   subagentTurns → 每次 spawn 读（subagent-async.mjs）⇒ 下个 spawn 生效
+ *   goalTurns → 环内每轮读（turn-loop.mjs）⇒ 下轮生效
+ *   consultTurns ∥ consultTimeoutMs → 每次会诊现读（consult.mjs）⇒ 下次会诊生效
+ *   traces.retentionHours → 两条清理路径都现读：每写 prune（`trace-store.mjs` recordChatTrace 内
+ *   `loadConfig()?.traces?.retentionHours` 现读传参，10 分钟窗节流 + 在飞合并）∥ 启动清理（`bin/thincoder.mjs`
+ *   scheduleTraceCleanup）⇒ 下次清理扫描起生效——不是「重启才生效」。
+ *  旧的 `(restart to apply)` 一刀切对前五族全是错的（保存即热却让用户白重启），本词表取代它。 */
+export function applyTiming(key) {
+  switch (key) {
+    case "agent.maxTurns":
+    case "agent.compactThreshold":
+    case "agent.keepToolTurns":
+      return "（下条消息生效——每个 run 现读）"
+    case "agent.subagentTurns":
+      return "（下个 spawn 生效）"
+    case "agent.goalTurns":
+      return "（下轮生效）"
+    case "agent.consultTurns":
+    case "agent.consultTimeoutMs":
+      return "（下次会诊生效）"
+    case "traces.retentionHours":
+      return "（下次清理起生效——启动 ∥ 轨迹写入每写 prune，约 10 分钟节流）"
+    default:
+      return null
+  }
+}
+
 export function createConfigHelpers(agent, opts = {}) {
   const cfgPath = opts.configPath ?? null // null → 默认 configPath（动态 import 解）
 

@@ -20,7 +20,8 @@
  *  NOTE: returns true for an EMPTY string content — rule 1 layers a trim() check on top.
  *  Null-safe（非对象 / 缺内容 ⇒ false——调用面含批量过滤）。 */
 export function isRealUserMsg(m) {
-  return m?.role === "user" && typeof m?.content === "string" && !m.content.startsWith("[System reminder:")
+  return m?.role === "user" && m?.transient !== true && typeof m?.content === "string"
+    && !m.content.startsWith("[System reminder:") && !m.content.startsWith("[Planning next moves")
 }
 
 /** Page size for lazy history loading (initial paint + scroll-back pages).

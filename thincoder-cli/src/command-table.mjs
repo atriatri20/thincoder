@@ -16,7 +16,7 @@ import { distillCommand } from "./cli/distill-command.mjs"
 import { chatCommand, tuiCommand, acpCommand } from "./command-interactive.mjs"
 import { teamCommand } from "./cli/team-command.mjs"
 
-// 客户端标识声明（PROVIDER.md §6.17）：本端进程启动期一次——落点 = 每个命令都过的分发点（headless ∥ ACP ∥ distill ∥ embedding 四条模型路径都不经 `tui/startup.mjs`）。
+// 客户端标识声明（PROVIDER.md §8 请求头）：本端进程启动期一次——落点 = 每个命令都过的分发点（headless ∥ ACP ∥ distill ∥ embedding 四条模型路径都不经 `tui/startup.mjs`）。
 const CLI_VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
 setClientIdentity({ surface: "cli", version: CLI_VERSION })
 
@@ -157,6 +157,15 @@ export async function runCommandTable(command, args, ctx) {
       break
     }
 
+    case "stats": {
+      // GH#35（2026-12-07）：本地 token 用量汇总——数据面 = 各会话清单的 `slots[*].tokens`。
+      // 壳只分发（先例 = `session` ∥ `graph` 双档：判据与读盘全在核里，`stats-command.mjs`）。
+      const { runUsageStats } = await import("@thincoder/core/stats-command.mjs")
+      const code = runUsageStats(args)
+      if (code) exitSoon(code)
+      break
+    }
+
     case "graph": {
       // 知识图谱缓存库的显式维护面（P2-8 挂账收尾）：`graph gc [--dry-run|--confirm] [--vacuum] …`。
       // 自动清理只在 sync 内按 7 天节流跑且不压实；压实没有入口时，唯一办法是改代码。
@@ -174,7 +183,16 @@ export async function runCommandTable(command, args, ctx) {
         if (code) exitSoon(code)
         break
       }
-      console.error("Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--keep <key>] [--dir <path>] | thincoder graph rebuild [--root <dir>]")
+      // `graph golden [--root <dir>]`：跑图谱回归面（`doc-graph/golden-set.mjs` 的判据）。
+      // 它是那批判据此前唯一的可跑出口——此前零调用方，回归面只是注释里的一句话。
+      // 失败退出码非零，所以它既能手工跑，也能直接进发布门。
+      if (args[0] === "golden") {
+        const { runGraphGolden } = await import("@thincoder/core/doc-graph/golden-cmd.mjs")
+        const code = await runGraphGolden(args.slice(1))
+        if (code) exitSoon(code)
+        break
+      }
+      console.error("Usage: thincoder graph gc [--dry-run | --confirm] [--vacuum] [--stale-days <N>] [--max-db-mb <N>] [--max-total-mb <N>] [--keep <key>] [--dir <path>] | thincoder graph rebuild [--root <dir>] | thincoder graph golden [--root <dir>]")
       exitSoon(1)
       break
     }

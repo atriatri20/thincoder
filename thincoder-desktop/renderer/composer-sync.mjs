@@ -21,13 +21,12 @@ import { degradedCode, degradedNotice } from "./attach.mjs"
 import { reasonOf } from "./composer-wire.mjs"
 import { modeOfFlags } from "./events-flags.mjs"
 import { build, clear } from "./dom.mjs"
+// 候选行投影：纯函数已抬到 `model-rows.mjs`（零依赖 ⇒ Node 可直接测；见本批 §2）。
+import { REASONING_NONE, modelRowOf } from "./model-rows.mjs"
 import { t } from "./i18n.mjs"
 import { setModelCandidates } from "./store.mjs"
 import { busyOf, suspActiveOf } from "./views/chrome.mjs"
 import { paintPendingOverflow, pendingGroupNode } from "./views/chat-pending.mjs"
-
-/** 核件「关思考」档字面（`reasoning.none` —— 两向映射的锚值）。 */
-const REASONING_NONE = "none"
 
 /** 重探链轮数上限 ∕ 步进（ms）—— 对位 VSC `PROBE_RETRY_MAX` ∕ `PROBE_RETRY_DELAY_MS`
  *  （`provider-probe-window.mjs`）；**宿主忙证据（S3 · #673）住主进程采样器** `src/main/loop-sampler.mjs`
@@ -53,7 +52,7 @@ function noticeSig(row) {
 }
 
 /** 派生面工厂（一次装配 —— 会话期常驻；宿主锚与 `panel` 装配期后置位 ⇒ 访问器读面）。 */
-export function createComposerSync({ store, activeKey, call, push, pushSubs, wire, panelOf, noticesOf, retryDelayMs: retryDelayIn, delay: delayIn }) {
+export function createComposerSync({ store, activeKey, call, push, pushSubs, wire, panelOf, noticesOf, openModelMenu, retryDelayMs: retryDelayIn, delay: delayIn }) {
   let lastBusy = null // 忙态派生读数（防重派；`null` = 未派生）
   let lastFlags = null // 模式位推送签名（同签名零重推）
   let lastNotices = null // 提示带行集记账（`{ sigs, nodes }` —— #606⑤ 零写门）
@@ -98,37 +97,40 @@ export function createComposerSync({ store, activeKey, call, push, pushSubs, wir
    *  #840 键」使可运行态读起来像错误 ⇒ 失败词 ∥ 态词分家——用户反馈「显示未配置模型但能用」）；
    *  `state === "ok"` ⇒ 零行（负向锁）；invalid 类（合成式 = `state === "invalid"` ∨ `invalidReason` 非空）
    *  ⇒ 本行零行（归发送失败行 —— #840 面）。判据 ∥ 行序单源 = `docs/desktop/design/IPC.md` §2「provider
-   *  态投影注」∥ `docs/desktop/design/COMPOSER.md` §2 本批注（轮八收正 ∥ 2026-10-09 清除批两字面）。 */
+   *  态投影注」∥ `docs/desktop/design/COMPOSER.md` §2 本批注（轮八收正 ∥ 2026-10-09 清除批两字面）。
+   *  **动作钮（2026-12-07 · issue IL11C3 ∥ Gitee）**：fallback 行附「选择默认模型」钮 —— **消除与 VSC 的端差**
+   *  （VSC `webview/ui.js` `showBanner` 的 `if (fallback)` 支同钮；键名 ∥ 词值照搬 `banner.chooseDefaultModel`）。
+   *  **同语义 = 只开会话级模型菜单**（`openModelMenu` 访问器 —— 与 `/model` 斜径同出口），选定写会话槽；
+   *  **不写回 `defaultModel`**（2026-11-30 用户裁定照旧）。钮在场判据=本行在场（候选空 ∥ 非空皆出钮——菜单自持空态）。 */
   function providerNotice(state1) {
     const face = state1?.providerState
     if (face === null || typeof face !== "object" || Array.isArray(face)) return null
     if (face.state !== "fallback") return null // ok ∥ invalid ⇒ 零行（负向锁）
+    // 2026-12-07 三端一致批：`sessionUsable` = 会话级可用性 —— 用户已在本会话选定模型 ⇒ 能干活 ⇒ 零行。
+    // `state` 语义不动（KD-841-3 config 级）：它仍说「config 里没有有效 defaultModel」，但不再单独
+    // 决定本行在场（用户选完还留着提示 = 与事实相悖）。
+    if (face.sessionUsable === true) return null
     if (typeof face.invalidReason === "string" && face.invalidReason !== "") return null // invalid 类合成式（第二分支）
     const word = typeof face.model === "string" && face.model !== ""
       ? t("composer.send.noDefaultModelFallback")
       : t("composer.send.noDefaultModelFallbackUnset")
-    return { tag: "div", props: { class: "composer-notice", "data-notice": "provider-fallback" }, children: [word] }
+    const choose = {
+      tag: "button",
+      props: {
+        type: "button", class: "composer-notice-btn", "data-action": "composer:chooseDefaultModel",
+        // 零静默：`openModelMenu` 未注入（装配期早于后置位）∥ 面板缺位（返回 `false`）⇒ 当场记错，
+        // 不让点钮变成一个无声的死控（范式同本档 `land()` 的 model:catalog 记错）。
+        onClick: () => {
+          const opened = openModelMenu?.()
+          if (opened !== true) console.error(`[composer] chooseDefaultModel failed: ${opened === undefined ? "openModelMenu not wired" : "model menu unavailable"}`)
+        },
+      },
+      children: [t("banner.chooseDefaultModel")],
+    }
+    return { tag: "div", props: { class: "composer-notice", "data-notice": "provider-fallback" }, children: [word, choose] }
   }
 
-  /** 候选行投影（全渠扇出行 `{ provider, id, effortEnum, thinkOff, effortDefault }` ⇒ 核件面形 —— VSC
-   *  `provider-probe-window.mjs:64-67` 同形）：`reasoning` 值域 = 端两判据（§2.2 A9）—— `thinkOff` 真 ⇒ 首项
-   *  `none`（核件「关闭」档），余项 = `effortEnum` 去空去重；**`effortDefault`**（2026-10-10 接线）=
-   *  主侧 `modelEntry` 经核 `effortDefaultFor` 的注册默认档（内置前缀表 ∕ 用户覆写）——透传给核件
-   *  `effortSelection(levels, current, registeredDefault)`（`render-core/composer/model-menu.mjs:37`）⇒
-   *  会话无显式 effort 时钮显**真档**而非中性「—」（原「端无读数 ⇒ 键缺席」就此消解）；缺 ⇒ 键缺席
-   *  （核件落「—」——禁假造）；`id` 缺 ⇒ `null`（弃项）。 */
-  function modelRowOf(row, provider) {
-    const levels = []
-    if (row?.thinkOff === true) levels.push(REASONING_NONE)
-    for (const member of Array.isArray(row?.effortEnum) ? row.effortEnum : []) {
-      if (typeof member !== "string" || member === "" || levels.includes(member)) continue
-      levels.push(member)
-    }
-    const id = typeof row?.id === "string" ? row.id : ""
-    if (id === "") return null
-    const effortDefault = typeof row?.effortDefault === "string" && row.effortDefault !== "" ? row.effortDefault : null
-    return { id, label: id, provider, group: provider, reasoning: levels, ...(effortDefault === null ? {} : { effortDefault }) }
-  }
+  // 候选行投影（`modelRowOf`）已迁 `model-rows.mjs`（零依赖纯函数，可在 Node 里直接测；含 fork `effortDefault` 透传）。
 
   /** 现值供给（核件 `models` 推送的 `prefs` 件）：端会话元 `{ provider, model, effort }` ⇒ 核件形 `{ model, provider,
    *  reasoning }`（缺 ⇒ 空串 —— 核件按空面处理）。 */

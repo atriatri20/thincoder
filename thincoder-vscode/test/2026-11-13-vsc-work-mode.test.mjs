@@ -105,9 +105,9 @@ after(() => {
   removeTempDirBestEffort(work)
 })
 
-test("共享 MODE 固定三选项，三值均经 setMode 出站并同步单一 S._mode", () => {
-  assert.deepEqual([...modeSelect().options].map((o) => o.value), ["tiny", "normal", "engineering"])
-  for (const mode of ["tiny", "normal", "engineering"]) {
+test("共享 MODE 固定五选项，五值均经 setMode 出站并同步单一 S._mode", () => {
+  assert.deepEqual([...modeSelect().options].map((o) => o.value), ["tiny", "normal", "engineering", "tangping", "naked"])
+  for (const mode of ["tiny", "normal", "engineering", "tangping", "naked"]) {
     posted.length = 0
     modeSelect().value = mode
     change(modeSelect())

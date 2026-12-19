@@ -1,9 +1,6 @@
 aliases: 进程, 结束进程
 list 每个进程返回一行（名称 / PID，Windows 上另加内存）；kill 返回一行确认。
 
-**改用 process，而不是 bash：**
-- `tasklist`（Windows）/ `ps aux`（POSIX）→ process
-
 参数：
 - action（可选，默认 'list'）：list —— 显示运行中的进程；kill —— 终止一棵进程树（target: pid）或一个后台任务（target: id）
 - name：（list）子串过滤（不区分大小写），例如 "node"、"python"

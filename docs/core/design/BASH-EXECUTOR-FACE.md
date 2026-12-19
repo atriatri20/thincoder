@@ -5,9 +5,9 @@
 
 ## 1. 规则与理由
 
-**执行器身份写进会话头，工具描述不写执行器。** 会话头是环境事实那一面：它回答「这台机器上 bash 工具背后的执行器是什么」，模型读了自己决定写什么命令。
+**执行器身份写进会话头，也随工具描述动态携带（台账 #273，2026-12-15 用户裁定方案 B）。** 会话头是环境事实那一面：它回答「这台机器上 bash 工具背后的执行器是什么」，模型读了自己决定写什么命令。描述面携带它治的是另一半病：工具名叫 `bash`、执行器却是 PowerShell 时，模型按名字猜语法连撞几发才自纠；且 naked 档（#270）关掉了会话头，那行真话只剩描述这一个落点。
 
-工具描述在会话启动时装配一次、进程内不刷新，写死的一句语法承诺会在执行器或版本变化时说反，且模型无法从描述上察觉它已经过期。
+**描述里的身份是锚替换，不是烘死的断言。** `tool-docs/bash.md` 写 `{{identity:shell-line}}` 锚行，`prepareRun` 每次装配用 `shellVersionLine(resolveShellIdentity(config.shell))` 替换——与会话头同一探测缓存、同一新鲜度源。旧裁定「描述不写执行器」反对的是启动期烘死的语法承诺（执行器一换就说反、模型无法察觉过期）；锚替换后描述持有的是位置而不是事实，每次装配现取，该反对理由不再成立。其余五面（`advisor/loop.mjs` ∥ `thincoder-server` 的 `chat-env-tools.mjs` ∥ bench 两处 ∥ `scripts/prompt-behavior-eval.mjs`）不传身份行，锚行原样保留（零变路径）。
 
 **会话头那一项带可检索标签 `Shell:`。** 知识主题要能把模型指到这一项，只写值就指不到；标签是这条指路的落点，不是装饰。
 
@@ -84,18 +84,17 @@
 - 会话头不写语法提示（`&&` 能否用、`2>/dev/null` 换成什么之类）——语法差异留在知识主题 `tool-bash.md`，会话头只回答环境是什么。
 - 不改 `thincoder-core/tools/bash.mjs` 的 `posixSyntaxHint` 判断：它读 `resolveShellIdentity` 的 `kind` 与 `name`，本机制不触碰那次调用，也不往 hint 文案里加版本。
 - 不改 `resolveShellIdentity` 的出参形状与 memo 键。
+- 辅助 PowerShell 路径（剪贴板 / 进程枚举 / 浏览器进程）**不在执行器身份链上**：它们问的是「这台机器上有更新的 PowerShell 宿主吗」，由 `thincoder-core/ps-host.mjs` 判定（`pwsh` 优先、`powershell.exe` 回退），与本档的 `resolveShellIdentity(configShell)` 是两件事。混在一起会把「shell 设为 bash」的用户拖去用 pwsh 跑剪贴板。`agent-tools/ssh-vault.mjs` 例外，理由见 `docs/core/design/TOOLS.md` §4。
 - 不探测 VSC 的 `terminal: "visible"` 面：那里跑的是用户自己的终端，执行器由宿主 shell integration 决定，工具侧看不见。
 - 版本不做磁盘缓存：跨进程复用会引入失效判据（升级、shim 换指向），而每进程一次的代价已在预算内。
 - 会话头的 `· Shell:` 行不是语法判据的替代品：模型据它自己判断怎么写命令，写错了照旧读命令的报错。
 
 ## 4. 工具描述面
 
-**bash 工具描述不带执行器声明。** `thincoder-core/tool-docs/bash.md` 没有 `{{inject:bash-terminal-face}}` 这一行，锚名 `bash-terminal-face` 不在锚名集合里；三端 `prompt-injections.mjs` 的取值表只有 `question-ui-face`。
+**bash 工具描述携带执行器身份行（台账 #273 改判，2026-12-15 用户裁定方案 B；旧裁定「不带执行器声明」退役）。** 机制 = 锚替换：`thincoder-core/tool-docs/bash.md` 的 `{{identity:shell-line}}` 锚行由 `prepareRun` 在每次装配时用 `shellVersionLine(resolveShellIdentity(config.shell))` 替换——`thincoder-core/tools/shared.mjs` 的 `toOpenAISchema(tool, mode, { shellIdentityLine })` 第三参；不传该参 = 锚行原样保留（advisor ∥ server ∥ bench 两处 ∥ `scripts/prompt-behavior-eval.mjs` 五面零变）。替换值与会话头 `· Shell:` 行同源同缓存，两面不会互相说反。需求锚 = `docs/core/requirements/PROMPT-SYSTEM.md` §7「常驻面还可含进入运行时注入位置的锚，该锚在装配期被替换成运行期事实」。
 
-那条描述行退役的理由与 §1 同一条：执行器身份与语法断言写在启动期烘死的描述里，执行器一换就说反，而模型无法从描述上察觉它过期。身份与语法断言同源，留半句等于留下同一份不可靠的断言，因此整行退场，不做半句保留。
-
-**退役的槽不留空壳。** 取值表里的键、它带来的 `resolveShellIdentity` ∥ `executorLine` ∥ `loadConfig` import 与端侧 `configShell()` 兜底函数都不在档上——一个永远写空值的键只是把同一个错误藏进下一处。
+旧的 `{{inject:bash-terminal-face}}` 注入面仍退役不回头：三端 `prompt-injections.mjs` 的取值表只有 `question-ui-face`，本批的锚替换是 `prepareRun` 调用点的第三参，不经端侧注入链，退役的槽不留空壳。
 
 **VSC 的 `terminal` 参数语义住在参数自己的描述里。** 那段说的是 VSC 宿主独有的参数（`visible` 把命令送进用户自己的可见终端、继承其 shell 状态；`inject` 只填入不执行），与执行器身份无关，因此跟着参数走：它住在 `thincoder-vscode/src/tools/shell.mjs` 的 `terminal` 参数 `description` 上，只在该参数出现的工具表里出现；CLI 与桌面没有这个参数。
 
-**知识主题的指路指向会话头的 `Shell:` 项。** `thincoder-core/prompts/knowledge/tool-bash.md` 的 `- Shell 身份：` 行写「当前执行器声明在会话头的 `Shell:` 项里，连同它报告的版本」；该行后半句「命令失败时读它的错误输出以确认实际的 shell」原样保留，它是这条指路失效后的兜底。
+**知识主题的指路指向描述顶部的身份行。** `thincoder-core/prompts/knowledge/tool-bash.md` 的 `- Shell 身份：` 行写「当前执行器声明在本工具描述顶部（`Actual executor:` 那一行，随每次装配按当次实测值填入）」；该行后半句「命令失败时读它的错误输出以确认实际的 shell」原样保留，它是这条指路失效后的兜底。会话头的 `· Shell:` 行照旧在场（naked 档除外——那正是描述面成为唯一落点的原因）。

@@ -16,6 +16,7 @@ export const ACTION_BUDGETS = {
   click: 30_000,
   evaluate: 30_000,
   screenshot: 30_000,
+  shot: 30_000, // 单段式截图（#274）——与 screenshot 同担（同一 CDP 捕获 + 一次 pageInfo）
   close: 30_000,
   press: 30_000,
   hover: 30_000,
@@ -26,19 +27,29 @@ export const ACTION_BUDGETS = {
   insert: 30_000,
   clipboard: 30_000,
   cookies: 30_000, // 取全量时随条数线性，仍在本帽内（§2.9）
+  select: 15_000, // 单页内快动作（#275——同 type）
+  upload: 30_000, // CDP 三步（DOM.getDocument ∥ querySelector ∥ setFileInputFiles）+ 一次 tag 读（#275）
+  back: 45_000, // = 一次导航（#275——同 navigate：就绪轮询 + 快照，不含自启）
+  resize: 15_000, // 单条 CDP + 一次页内读（#275）
+  find: 15_000, // 一次快照 + 行过滤（零额外 CDP 命令——#275）
+  console: 15_000, // 读会话内环，零 CDP 命令（#275）
+  network: 15_000, // 同上（list ∥ detail ∥ clear 三形都只读环——#275）
   type: 15_000, // 单页内快动作
   snapshot: 15_000,
   storage: 15_000, // 单次页内求值（§2.9）
-  wait: 45_000, // = 谓词帽缺省 30s + 15s 余量（timeoutMs 给出时按帽 + 余量重解——§2.9 表）
+  // wait 的**生效预算不住本表**：`budgetFor` 对 wait 单独解算（谓词帽 `timeout` 缺省 30s + 15s 余量）。
+  // 此格只为一件：机检「在册动作都有预算」（§2.9 三层帽）。改它不会改到 wait 的生效值——写死 45_000 而不引用
+  // 那两个常量是有意的：`WAIT_MARGIN_MS` 定义在本表之后，在这里引用它会撞 TDZ（`ReferenceError`——整档加载失败）。
+  wait: 45_000,
 }
 export const BUDGET_FALLBACK_MS = 30_000 // 未在册动作的兜底预算（防御——全部在册动作已列）
-export const BUDGET_MAX_MS = 120_000 // `timeoutMs` override 硬上限（§2.9）
+export const BUDGET_MAX_MS = 120_000 // `timeout` override 硬上限（§2.9）
 export const WAIT_MARGIN_MS = 15_000 // wait 预算余量（谓词帽之上——§2.9 表）
 export const QUEUE_WAIT_STEP = "queue wait"
 
-/** 预算解算（§2.9）：`timeoutMs` = 动作预算 override（硬上限 120s）；wait = 谓词帽 + 15s 余量（语义零变）。 */
+/** 预算解算（§2.9）：`timeout` = 动作预算 override（硬上限 120s）；wait = 谓词帽 + 15s 余量（语义零变）。 */
 export function budgetFor(action, args = {}) {
-  const wanted = Number(args?.timeoutMs)
+  const wanted = Number(args?.timeout)
   const given = Number.isFinite(wanted) && wanted > 0
   if (action === "wait") {
     return (given ? Math.min(wanted, WAIT_TIMEOUT_MAX) : WAIT_TIMEOUT_DEFAULT) + WAIT_MARGIN_MS

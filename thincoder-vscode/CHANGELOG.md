@@ -2,6 +2,65 @@
 
 All notable changes to ThinCoder VS Code are documented here.
 
+## [0.12.7] — 2026-12-18
+
+### Changed
+
+- **随核升 0.12.7**：内嵌核带 qwen4 reasoningEcho ∥ 注入落机读线（prompt append-only）。
+- **依赖核声明收正**：`^0.12.7`（随核本次发行）。
+
+## [0.12.6] — 2026-12-18
+
+### Changed
+
+- **随核升 0.12.6**：内嵌核带 x-session-id 请求头、timer 参数面收严、上下文摘要契约收正、屏捕画光标、图谱工具文档两处。
+- **依赖核声明收正**：`^0.12.6`（随核本次发行）。
+
+## [0.12.5] — 2026-12-15
+
+### Added
+
+- **新工具上架**：`desktop_control` ∥ `screen_capture` 进 VSC 工具表与多模态门（`tool-table.mjs` ∥ `src/tools/index.mjs`）；browser `shot` ∥ `console` ∥ `network` ∥ `select` ∥ `upload` ∥ `back` ∥ `resize` ∥ `find` 随核同步到 26 动作。
+
+### Changed
+
+- **随核升 0.12.5**：内嵌核带 desktop_control ∥ screen_capture ∥ browser 可观测输入扩展 ∥ read_image 远端取图 ∥ bash 描述执行器身份。
+- **依赖核声明收正**：`^0.12.5`（随核本次发行）。
+
+## [0.12.4] — 2026-12-15
+
+### Added
+
+- **两个新工作模式上 UI**：工具栏模式钮（TANGPING ∥ NAKED）、设置面板默认模式与上下文上限五键（中英双语文案）。
+- **`injectGraphHints` 设置项**：图谱提示注入开关（未读文档提醒与改码软提示）。
+
+### Changed
+
+- **模式值域改走 render-core 单源**：webview 模式列表 import `work-mode.mjs` 的 `WORK_MODES`，与核 parity 锁死，不再端侧各抄数组。
+- **随核升 0.12.4**：内嵌核带新工作模式、glob 方言修订、图谱信号面改进。
+- **依赖核声明收正**：`^0.12.4`（随核本次发行）。
+
+## [0.12.3] — 2026-12-14
+
+### Added
+
+- **随核升 0.12.3**：内嵌核带团队台账自动双向同步、repo_graph 10 语言面、工具参数名统一。
+- **bash filter 面状态行**：与 CLI 同批收口对齐。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.3`（随核本次发行）。
+
+## [0.12.2] — 2026-12-07
+
+### Added
+
+- **随核升 0.12.2**：内嵌核补上 Anthropic 思考与 prompt caching 请求面、工具参数与图像尺寸护栏、会话写盘与跨实例取件健壮性。
+
+### Changed
+
+- **依赖核声明收正**：`^0.12.2`（随核本次发行）。
+
 ## [0.12.1] — 2026-12-03
 
 ### Added

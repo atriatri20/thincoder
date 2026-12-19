@@ -81,6 +81,62 @@ export function mountModelMenus() {
       slot.appendChild(clr)
     }
   }
+  // 规划步模型槽（CONFIG.md §5.7）：与 subagent 槽同形（值 = `provider:model` 复合串；空 = 继承会话模型）。
+  // 挂载早于 consult 行——id 独立（`planning-model-slot`，非 `submodel-slot-*` 族），故单独注册一次。
+  // 保存发 `planning-model-changed` 事件（`settings-agent.js` 监听 ⇒ `autoSaveAgent(["planningNextMoves"])`）：
+  // `fireAgentSave()` 走 `SLOT_FIELDS`（含 subagentModel/subagentModels/advisor/consultModels，**不含** planningNextMoves），
+  // 复用它会让用户选了规划模型却静默不保存。✕ 亦自建（不走 `refreshClearBtn`——那个 ✕ 调 `fireAgentSave()`，
+  // 同样丢本组；也不走 `mountSlot` 的 `if (onClear && provider && model)`——本槽 provider 恒空，初挂载不渲染 ✕）。
+  {
+    const planSlot = document.getElementById("planning-model-slot")
+    if (planSlot && planSlot.dataset.mounted !== "1") {
+      planSlot.dataset.mounted = "1"
+      const firePlanSave = () => planSlot.dispatchEvent(new window.Event("planning-model-changed", { bubbles: true }))
+      const btn = document.createElement("button")
+      btn.type = "button"
+      btn.className = "key-btn model-menu-btn"
+      btn.textContent = planSlot.dataset.value || t("settings.pickModel")
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation()
+        // 现值即时读 `dataset.value`（**不捕获挂载时的 `raw`**——否则 pick 后再开菜单以旧值预选）。
+        const cur = planSlot.dataset.value || ""
+        const sep = cur.indexOf(":")
+        openModelMenu({
+          anchorEl: btn,
+          models: SS.getModels?.() || [],
+          value: sep > 0 ? { provider: cur.slice(0, sep), model: cur.slice(sep + 1) } : null,
+          onPick: ({ provider, model }) => {
+            planSlot.dataset.value = provider + ":" + model
+            btn.textContent = provider + ":" + model
+            planSlot.querySelector(".model-menu-clear")?.remove()
+            planSlot.appendChild(clearBtn())
+            // 强度档候选随新规划模型重建（面板 push 不重绘——见 `refreshPlanningEffort`）。
+            refreshPlanningEffort(model)
+            firePlanSave()
+          },
+        })
+      })
+      const clearBtn = () => {
+        const clr = document.createElement("button")
+        clr.type = "button"
+        clr.className = "model-menu-clear"
+        clr.title = t("settings.inherit")
+        clr.textContent = "✕"
+        clr.addEventListener("click", (e) => {
+          e.stopPropagation()
+          planSlot.dataset.value = ""
+          btn.textContent = t("settings.pickModel")
+          clr.remove()
+          // 回继承会话模型 ⇒ 强度档候选随会话模型重算。
+          refreshPlanningEffort("")
+          firePlanSave()
+        })
+        return clr
+      }
+      planSlot.replaceChildren(btn)
+      if (planSlot.dataset.value) planSlot.appendChild(clearBtn())
+    }
+  }
   document.querySelectorAll("#consult-rows .consult-row").forEach((row) => {
     mountSlot(row.querySelector(".consult-model-slot"), {
       provider: row.dataset.provider || "",
@@ -163,6 +219,31 @@ function refreshAdvisorEffort(model) {
   sel.id = "adv-effort"
   sel.addEventListener("change", fireAgentSave)
   wrap.querySelector("select")?.replaceWith(sel)
+}
+
+/** 规划步强度档候选随规划模型 pick 重建（CONFIG.md §5.7）：候选 = 该规划模型 `effortEnum`。
+ *  沿 `refreshAdvisorEffort` 同形——面板 push 不重绘（`notifyAgentSettingsRefreshed` 只 fire waiter），
+ *  故换模型后必须就地重建 select，否则档位仍列旧模型的枚举、选中即被原样下发。
+ *  `change` 绑到规划组的保存（`planning-model-changed` 的同组——直接 `autoSaveAgent` 在本档不可达，
+ *  走 `planning-model-changed` 事件，由 `settings-agent.js` 监听发 `["planningNextMoves"]`）。 */
+function refreshPlanningEffort(model) {
+  const slotWrap = document.getElementById("planning-model-slot")?.closest(".key-field")
+  if (!slotWrap) return
+  const existing = document.getElementById("ag-planning-effort")
+  const wrap = existing?.closest(".key-field")
+  const sel = buildEffortSelect({ model, current: existing?.value, className: "" })
+  if (!sel) { wrap?.remove(); return } // 新模型无枚举 ⇒ 退场（控件不出现）
+  sel.id = "ag-planning-effort"
+  sel.addEventListener("change", () => document.getElementById("planning-model-slot")?.dispatchEvent(new window.Event("planning-model-changed", { bubbles: true })))
+  if (wrap && existing) { existing.replaceWith(sel); return }
+  // 首帧无枚举 ⇒ 控件缺席：按新模型就地补建该行（插在规划模型槽之后——沿 `refreshRowEffort` 插入形）。
+  const row = document.createElement("div")
+  row.className = "key-field"
+  const label = document.createElement("label")
+  label.title = t("settings.planningEffortHelp")
+  label.textContent = t("settings.planningEffort")
+  row.append(label, sel)
+  slotWrap.after(row)
 }
 
 /** Show/hide the ✕ clear button next to a submodel trigger based on current value. */

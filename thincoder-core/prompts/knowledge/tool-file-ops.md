@@ -1,9 +1,4 @@
 aliases: 移动, 复制, 改名, 文件操作
-**改用 file_ops，而不是 bash：**
-- `mv a b` → file_ops action=move
-- `cp a b` / `copy` → file_ops action=copy
-- `ren a b` / `rename a b` → file_ops action=rename
-
 参数：
 - action（必填）：move | copy | rename
 - source（必填）：源路径，相对于 cwd 或绝对路径

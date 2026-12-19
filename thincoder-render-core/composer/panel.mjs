@@ -48,6 +48,7 @@ import { createAtMenu } from "./atmenu.mjs"
 import { createAttachBar, withAttachedFiles } from "./attach.mjs"
 import { createControlsRow } from "./controls.mjs"
 import { createModelMenu } from "./model-menu.mjs"
+import { shouldBlockSendForModel } from "./model-menu-state.mjs"
 import { routeSlash } from "./slash.mjs"
 
 /**
@@ -322,6 +323,24 @@ export function createComposerPanel(deps = {}) {
     // ── 斜径拦截（§2 KD-RC-12 ∥ §5 条 6：段序 =「空文本 → 无会话守卫」之后、「忙态入队」之前）——
     // 命中 ∥ 未知回落一律**不进消息径**；非斜径（`routeSlash` 返 `null`）⇒ 照下方既有径（忙态分流不动）。
     if (slashCommands !== null && handleSlash(text)) return
+    // ── 发之前查模型（2026-12-07 · 台账 #176）────────────────────────────────────────────────────
+    // `modelMenu.selection().model` 为空（新装未配 `defaultModel`、会话槽也未选）时，下面两径的载荷
+    // 都会带 `model: null`，宿主侧 `assertProviderModel` 随即拒绝——用户看到的是「发出去了又失败」。
+    // 这里先拦住：零 `post` ∥ 零 `setLoading` ∥ 零 `onUserEcho`（不出假气泡），就地打开模型菜单
+    // 让用户选，选完再按一次发送（不自动重发——换模型 ≠ 授权发送本条）。
+    // **位置判据**：斜径之后（`/model` 一类不是消息径，照旧可用）、忙态分流之前（排队径同样要带 model）。
+    const pickedModel = modelMenu.selection().model
+    // **读数面**：候选走 `modelMenu.models()`（访问器），**不能**摸 `state.models`——那是创建期传给
+    // `createModelMenu` 的**函数**，`Array.isArray(函数)` 恒假 ⇒ 判定永远落 `loading` ⇒ 门形同不存在
+    // （2026-12-07 评审第 3 轮 #1：我上一版正是这么写的，三端从未真的拦过一次）。
+    // 判据单源 = `shouldBlockSendForModel`（纯件可测）：只在「候选已到且非空」而用户未选时拦。
+    // 其余态放行——`_models` 初值与 `applyModels([])` 都落空表，而空表时用户可能其实有 prefs 里的模型
+    // （`applyModels` 在 `_models` 空时不回落 `prefs`），拦下去就是误伤；两态交宿主侧 `assertProviderModel` 兜底。
+    if (shouldBlockSendForModel(modelMenu.models, pickedModel)) {
+      modelMenu.open(ctx.modelBtn)
+      showToast(t("input.pickModel"))
+      return
+    }
     // C-B2-6（busy-injection 批 2026-09-21 · busy-extend 批 2026-09-22 扩面 · queue-visible 批 2026-09-24
     // 多槽 + 待发送标记 · `WEBVIEW-INPUT.md` §1）：busy 提交**一律排队**——判据 = `running`（`_suspended`
     // 不再分流：挂起会话内与普通回合同判据）⇒ 端侧 hooks.onUserEcho 自落（VSC 忙态零泡——待发送带；桌面按端面）+ 出泡即标记

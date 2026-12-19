@@ -24,7 +24,7 @@ server 单进程单 SQLite 库，runner 为远程 Docker API 节点。server 自
 
 ## 4. 团队协同
 
-客户端直登后派生 server provider，登录态控制团队功能；退出吊销登录 token。个人本地台账与团队服务端台账独立，团队账全局编号、按 git 源标识，显式上送，不自动双向同步或离线缓存。
+客户端直登后派生 server provider，登录态控制团队功能；退出吊销登录 token。个人本地台账与团队服务端台账独立（两账以 `uid` 关联、**自动双向同步**：本机账写成功后自动上送，另有定时对账把团队端的新行／新改动拉回本地；机制正文 = `docs/core/design/TEAM-LEDGER.md` §1），团队账全局编号、按 git 源标识，**不做离线缓存**。
 
 团队项目与权限先于台账：git 源/PAT、多平台仓列表、三档权限、负责人、单向成员同步、事件或定时/手动同步、删除防护与审计。
 
@@ -39,6 +39,8 @@ server 单进程单 SQLite 库，runner 为远程 Docker API 节点。server 自
 节点、容器、镜像/镜像源、卷、私有仓凭据、底座派生、可选 TLS 和容器真 PTY 终端均有管理面与审计；秘密零回显。出网管控当前不建立。
 
 管理 agent 提供成员/provider/model/usage/audit/runner/docker/SSH exec/MCP 与环境工具，走本 server 网关计量，timer 与异步任务可交付，工具调用可审计。
+
+管理 agent 的回合执行复用核回合环（与成员面、三端同环），管理面自持会话落库、帧协议、模型出口与管理工具；核环机制的演进须自动惠及管理面，不要求管理面自持副本。设计 = `../design/agent/ADMIN-AGENT-CORE-LOOP.md`。
 
 成员 web 开发经浏览器→server→盒内 agent，盒只出向；复用 @thincoder/core 与 render-core，不另造会话实现。盒壳自更新须校验和回退，不要求重建镜像。
 

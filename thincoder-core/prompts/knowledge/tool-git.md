@@ -1,5 +1,5 @@
 aliases: git, 版本库, 提交, 分支
-**改用 git，而不是 bash** —— 每个子命令映射到同名的动作：
+每个子命令映射到同名的动作：
 
 status / log / diff / show / add / rm / commit / push / tag / branch / checkout / restore / stash / fetch / pull / reset / revert / merge / cherry-pick / ls-remote / clone / init / rebase / remote / clean / switch / apply / worktree / archive / blame / mv。
 

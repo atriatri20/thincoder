@@ -1,8 +1,9 @@
 /**
  * skip-dirs.mjs — 目录排除名单**零依赖叶档**（本批 E12：四份名单合一份）。
  *
- * 四份并存曾是漂移源：`index-discover.mjs`（8 项）· `tools/shared.mjs`（6 项，名 `IGNORED_DIRS`）·
- * `tools/tree.mjs`（13 项）· `memory/schema.mjs`（39 项 + 折叠集 + 前缀族）。同一个问题
+ * 四份并存曾是漂移源：`index-discover.mjs`（8 项，该档已于 2026-12-10 随死码清除）·
+ * `tools/shared.mjs`（6 项，名 `IGNORED_DIRS`）· `tools/tree.mjs`（13 项）·
+ * `memory/schema.mjs`（39 项 + 折叠集 + 前缀族）。同一个问题
  * （「哪些目录不是人要读的东西」）四个答案；索引面与检索面各剪各的，同一批文件在两个面上一进一出。
  * 单源 = 本档，四个消费面只 import 名单，不各自持有副本。
  *
@@ -48,6 +49,14 @@ export const SKIP_DIRS_FOLD = new Set([
 
 /** 目录名前缀族（`bazel-<workspace>` 无法枚举——workspace 名任意）。 */
 export const SKIP_DIR_PREFIXES = ["bazel-"]
+
+/** 二进制扩展名（小写）——预览与计数面直接跳过：二进制档既不是代码也不是文档，
+ *  给它们算「N 个档」只会把「这目录有什么」搅浑。`tools/tree.mjs` 与 `doc-graph/ls-work-graph.mjs`
+ *  共用这一份：同一目录在两个工具里不能一个算进去、一个不算。 */
+export const BINARY_EXTS = new Set([
+  ".exe", ".dll", ".png", ".jpg", ".jpeg", ".gif", ".pdf", ".docx", ".xlsx", ".pptx",
+  ".zip", ".7z", ".mp3", ".mp4", ".woff", ".woff2", ".ico",
+])
 
 /**
  * 构建产物目录族——**只在大纲编撰面生效**，不进 `SKIP_DIRS`、不改索引准入：

@@ -49,20 +49,21 @@ import { initTeamState, teamAskCancel, teamAskSubmit } from "./cmd-team.mjs"
 export { upgradeFailureText, pendingNoticeReady } from "./update-notice.mjs"
 
 /**
- * SESSION.md §2 槽 JSON 与恢复 — TUI 启动首帧前的 provider 分流（判据单源 = PROVIDER.md §6.22）：
+ * SESSION.md §2 槽 JSON 与恢复 — TUI 启动首帧前的 provider 分流（判据单源 = PROVIDER.md §7）：
  * · **invalid 类**（`state === "invalid"` ∨ `providerInvalidReason` 非空——核「provider 不完整面」
  *   快照的合成式）→ 先弹模型选择 picker（复用 openModelPicker，展示当前可用 providers）；
  *   用户选定后继续正常启动。选择取消（Esc）→ 仍进入 TUI，推送提示行（措辞指渠道 ∕ 密钥——
  *   绝不因无 provider 拒绝进入）。
- * · **`fallback`**（无有效 defaultModel 但可运行）→ **不弹 picker**（不打断）+ 提示行明示
+ * · **`fallback`**（无有效 defaultModel 但可运行）→ **无模型时弹 picker**（2026-12-07 · 台账 #176：
+ *   无模型时请求必挂，弹 picker 是唯一能让用户当场发出消息的处置，不算打断）；**带模型**则只推提示行
  *   （「尚未设置默认模型：本次使用 `<渠道>[:<模型>]`——…」；`model` 缺省 ⇒ 仅渠道名）。
  * 返回 true 表示弹过选择流程。
  */
 export async function promptProviderIfInvalid(agent, openModelPicker, pushLine) {
   const cfg = agent.config ?? {}
-  // invalid 类（合成式——单源 = PROVIDER.md §6.22）：`state === "invalid"` ∨ `providerInvalidReason`
+  // invalid 类（合成式——单源 = PROVIDER.md §7）：`state === "invalid"` ∨ `providerInvalidReason`
   // 非空（核 provider 不完整面快照）；`!agent.provider`（`{}` 已被上游清成 null）同判。
-  // 结构不全（缺 baseURL 等）不在本门——归发送失败面（#840 `provider` 类词）；负向锁 = PROVIDER.md §6.22。
+  // 结构不全（缺 baseURL 等）不在本门——归发送失败面（#840 `provider` 类词）；负向锁 = PROVIDER.md §7。
   const invalidClass = cfg.providerState === "invalid"
     || (typeof cfg.providerInvalidReason === "string" && cfg.providerInvalidReason !== "")
     || !agent.provider
@@ -74,13 +75,23 @@ export async function promptProviderIfInvalid(agent, openModelPicker, pushLine) 
     }
     return true
   }
+  // 2026-12-07（台账 #176）：`fallback` 与 invalid 类**同法弹 picker**。原实现只推一行提示就让人
+  // 进去——但该态的 `provider.model` 是 `null`（`resolveProviderPlan` 模型面第③档「无 ⇒ null」），
+  // 请求会以空 model 发出而必然失败：用户进了界面，第一条消息就挂。「可运行 + 明示」在当时是假判断。
+  // 选定后 `selectModel` 写会话槽（不写回 `config.defaultModel`——新会话起点仍靠 /config → 默认模型）；
+  // Esc 取消 ⇒ 仍进 TUI（绝不因无模型拒绝进入），提示行改指 picker。
   if (cfg.providerState === "fallback") {
+    // 2026-12-07（台账 #176）：**只在真的没有模型时**弹 picker。`fallback` 也可能已经带模型
+    // （`defaultModel` 是「其他渠道:模型」而本次渠道从槽里取到了的情形）——那种时候弹 picker 是打断。
+    const hasModel = typeof agent.provider?.model === "string" && agent.provider.model
+    if (!hasModel) await openModelPicker()
     const name = agent.provider?.name
-    if (name) {
-      const model = typeof agent.provider.model === "string" && agent.provider.model ? agent.provider.model : null
-      pushLine(`尚未设置默认模型：本次使用 \`${name}${model ? `:${model}` : ""}\`——/config → 默认模型 设置一次（/model 只改当前会话）`, C.warn)
+    const model = typeof agent.provider.model === "string" && agent.provider.model ? agent.provider.model : null
+    if (!model) {
+      const tail = name ? `本次使用 \`${name}\`（无模型）` : "无可用渠道"
+      pushLine(`尚未设置默认模型：${tail}——用 /model 选一个模型，或 /config → 默认模型 设置一次（/model 只改当前会话）`, C.warn)
     }
-    return false
+    return true
   }
   return false
 }
@@ -224,7 +235,7 @@ export async function startTUI(agent, opts = {}) {
   // First-launch config wizard: implemented in wizard.mjs, closure deps passed via ctx
   // （登录面补全批：新增三个转口——route 屏两件 + 回退行一件——键面 ctx 同源）
   const { startWizard, renderWizard, wizardChooseProvider, wizardSubmitText, cancelWizard, wizardProviderItems,
-          wizardRouteItems, wizardChooseRoute, wizardBackToRoute } = createWizard({
+          wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep } = createWizard({
     agent, state, pushLine, pushLabel, render, persistRaw,
     showPicker, // #1049 补步：向导末问「走 proxy」picker（装配处注入——随 openModelPicker 先例）
     openModelPicker: () => openModelPicker(),
@@ -268,7 +279,7 @@ export async function startTUI(agent, opts = {}) {
     agent, state, render, popPicker, renderPickerLines,
     handleSlash, handleTab, submit, pasteClipboardImage,
     wizardChooseProvider, wizardSubmitText, cancelWizard, wizardProviderItems,
-    wizardRouteItems, wizardChooseRoute, wizardBackToRoute,
+    wizardRouteItems, wizardChooseRoute, wizardBackToRoute, wizardBackStep,
     teamAskSubmit: () => teamAskSubmit(teamCtx), teamAskCancel: () => teamAskCancel(teamCtx),
     renderWizard, pushLine, cleanup, showPicker, loadOlder,
   })
@@ -278,9 +289,9 @@ export async function startTUI(agent, opts = {}) {
 
   // ---------------------------------------------------------- Startup screen + background indexing
 
-  // SESSION.md §2 槽 JSON 与恢复：startTUI 首帧前——按核统一态分流（单源 = PROVIDER.md §6.22）：
+  // SESSION.md §2 槽 JSON 与恢复：startTUI 首帧前——按核统一态分流（单源 = PROVIDER.md §7）：
   // invalid 类 → 先弹模型选择 picker（keyStream 已挂 keypress，Esc/Enter 可用）；Esc → 提示行，仍进 TUI；
-  // fallback → 不弹 picker + 提示行明示（本次使用 `<渠道>[:<模型>]`）
+   // fallback → 无模型时弹 picker（#176）；带模型则只推提示行（本次使用 `<渠道>[:<模型>]`）
   await promptProviderIfInvalid(agent, () => openModelPicker(), pushLine)
 
   showStartup({ agent, state, opts, pushLine, pushLabel, render, startWizard })

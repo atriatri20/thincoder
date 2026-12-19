@@ -2,8 +2,8 @@
  * agent/planning-prompt.mjs — 规划步的**文案面**（2026-12-03 批，台账 #135 拆出）。
  *
  * 本档只负责把规划步的触发事实渲染成尾部规划指令消息，以及把规划结论截到有界长度；
- * 状态追踪、触发判定与执行仍住 `agent/planning-step.mjs`。公开面由该档原样再导出。
- * 拆分是行为不变的搬运：判据 = 既有常驻集成用例 + 本批单测 + 逐字节文案金标（54 例参数矩阵）。
+ * 状态追踪、触发判定与执行住 `agent/planning-step.mjs` 与 `planning-runner.mjs`。
+ * 公开面由 `planning-step.mjs` 原样再导出；判据 = 公开入口行为与真实模型行为回归。
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -11,20 +11,58 @@ import { join } from "node:path"
 import { PROMPTS_DIR } from "../prompt-files.mjs"
 import { graphMissingRows } from "../doc-graph/format.mjs"
 import { buildPlanningTaskHint } from "./task-lifecycle.mjs"
+import { flattenHistory } from "../context.mjs"
 
-/** B 段注入规划结论的最大字符数（以及空正文回退原始思考流时的尾部截断上限，防止数千字草稿灌爆下轮上下文）。 */
+/** B 段注入规划结论的最大字符数。`PLAN_REASONING_FALLBACK_MAX_CHARS` 仅为公开面兼容保留（思考流不回注）。 */
 export const PLAN_INJECT_MAX_CHARS = 1200
 export const PLAN_REASONING_FALLBACK_MAX_CHARS = 900
+
+/**
+ * 规划模型失败告知行里引用的错误原文上限（台账 #211）。
+ *
+ * 告知行走规划块、不进 B 段：它是运行期事实（「这次规划模型没调通、已回退」），不是给模型的指令。
+ * 上游 `requestWithRetry` 的 verb 已自报形态（`Rate limit not resolved` ∥ 具体 HTTP 码），
+ * 所以这里只截不断语义——agent 层不另判 HTTP 状态码，不造第二套状态词表。
+ */
+export const PLAN_FAIL_NOTIFY_MAX_CHARS = 300
 
 /** 单回合执行满该工具轮数后，规划步追加显式偏航核对提醒（防陷入支线技术细节忘掉主任务）；之后每隔若干轮再点一次，不每轮刷屏。 */
 export const PLAN_DRIFT_WARN_TURN = 8
 export const PLAN_DRIFT_WARN_STRIDE = 12
+
+/**
+ * searchHint 衰减重武装阈值（2026-12-12 批 #227 第二轮，用户裁定：搜索密度上升优先于防打扰）。
+ * 此前任一联网搜索调用后「联网查一手」提示行在本 run 永久消失；现在搜索之后距上次搜索
+ * 又过了该轮数的工具轮，该行重新出现 —— 长 run 里新的外部问题照样获得搜索推动。
+ */
+export const PLAN_SEARCH_HINT_REARM_TURNS = 6
 
 /** 将用户本回合原始诉求压成单行主任务锚点（用于长回合中后段与异步消化轮防偏航）。 */
 export function summarizeGoalForAnchor(input, maxChars = 160) {
   const clean = typeof input === "string" ? input.replace(/\s+/g, " ").trim() : ""
   if (!clean) return ""
   return clean.length <= maxChars ? clean : `${clean.slice(0, maxChars - 1)}…`
+}
+
+const SYNTHETIC_USER_PREFIX_RE = /^\s*\[(?:System reminder:|Async result:|User interrupt:|Planning next moves)/i
+
+/** 从历史中逆向提取最近一条真实用户输入，跳过系统提醒与异步注入；返回原话，不做语义改写。 */
+export function extractLastRealUserGoal(history) {
+  const flat = flattenHistory(history)
+  for (let i = flat.length - 1; i >= 0; i--) {
+    const m = flat[i]
+    if (m?.role !== "user") continue
+    if (m?.transient === true) continue
+    const text = typeof m.content === "string"
+      ? m.content
+      : Array.isArray(m.content)
+        ? m.content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n")
+        : ""
+    const clean = text.trim()
+    if (!clean || SYNTHETIC_USER_PREFIX_RE.test(clean)) continue
+    return clean
+  }
+  return ""
 }
 
 export const TRIGGER_LABELS = Object.freeze({
@@ -40,15 +78,15 @@ export const TRIGGER_LABELS = Object.freeze({
 })
 
 const TRIGGER_REASONS = Object.freeze({
-  start: "先拆清用户的真正目标与隐含约束：先用 `repo_graph` 定位并拿齐归属需求/设计档与上下游清单；要改代码或设计时再 `read` 完整读入目标源码后动笔；涉及外部软硬件/框架/模型问题首轮即并行上网查官方文档与社区 issue。",
-  timerWake: "定时唤醒：先对照用户主目标核对最新状态与是否达到决策条件；任务仍在进行且无其他独立可并行动作时，继续设非阻塞 `timer` 等待。",
+  start: "先逐字确认最新用户指令的动作与范围。已明确就直接列出交付动作，只补会改变执行结果的关键缺口；指代影响写盘范围且无安全默认时先问、不写。先用 `repo_graph` 定位并拿齐归属需求/设计档与上下游清单：它是每个查探动作的起手，纯只读问答、业务介绍与状态核对同样先经它定位归属，不以是否写盘为条件；初次查探省略 `target`，不猜子项目；涉及外部软硬件/框架/模型问题首轮即并行上网查官方文档与社区 issue。",
+  timerWake: "定时唤醒：先对照用户主目标核对最新状态与是否达到决策条件；任务仍在进行且无其他独立可并行动作时，继续按等待态收尾，让定时器唤醒。",
   advisor: "刚收到 advisor 评审结论：动手前先把每条高优先级发现映射到具体 `file:line` / 权威文档 / 实跑命令逐条核实，区分真实缺陷、误判与越界，不照单全收也不盲从返工。",
   engDesigner: "刚收到设计席（eng-designer）交付：实现前先审视设计有无过度设计（多余抽象层、新档、门禁、开关），能削薄的先减再落地。",
-  milestone: "刚收回子代理/后台任务/分叉调研结果：对照主目标与实盘核验关键结论后再定下一步。",
+  milestone: "刚收回子代理/后台任务/分叉调研结果：对照主目标与实盘核验关键结论后再定下一步；报告中对外部软件行为、版本、限额、报错码的断言，采信前用一手来源核验一次。",
   error: "同一方向已连续失败：先从报错原文判断是前提、状态还是用法问题，需要时用 `repo_graph` 的 `context` 动作核对文档约束，或上网查该报错的一手文档与已知 bug，再换路径。",
   probe: "已连续多轮跑探针仍未定根因：跳出命令链，用 `repo_graph` 的 `context` 动作核对项目约定、上网查已知 issue，并设计能区分竞争假设的对照实验。",
   compaction: "上下文刚压缩：重新对齐用户原始目标、已证伪的死路与尚未核查的文档，再定下一步。",
-  interval: "本回合已连续多轮工具：对照原始任务检查是否被支线带偏，只补直接推进核心交付的关键缺口。",
+  interval: "本回合已连续多轮工具：对照原始任务逐一核对最近几轮工具调用在推进什么——哪几次推进核心交付、哪几次在支线；支线查探一律记备忘、不续查，下一动作只排直接推进核心交付的动作。",
   queuedInput: "用户插话后重定锚：逐字读最新用户消息，判断是补充、修正还是改道——补充或修正并入主线，改道则按新诉求重排。",
 })
 
@@ -70,37 +108,6 @@ export function describeAdvisorScope(types = []) {
   return { label: TRIGGER_LABELS.advisor, scope: "文档/代码评审（advisor）" }
 }
 
-/**
- * 规划轮工具分工速查（一行一工具，只给选型判据）。
- * 规划轮禁止调工具，模型不会去读 schema 里的描述全文；但选型又必须看得到分工，
- * 所以只给一句判据。全文仍在工具 schema 里，不重复。只列实际装配了的工具。
- */
-const TOOL_ROUTING = [
-  ["repo_graph", "结构/归属/定位/上下游/影响面——先手；可全工作区查，不必先知道在哪个子项目"],
-  ["read", "整档读入"],
-  ["grep", "字面词出现行"],
-  ["glob", "按文件名找路径"],
-  ["code_search", "语义找代码"],
-  ["doc_search", "找设计意图"],
-  ["manifest", "项目状态与文档根"],
-  ["question", "问用户"],
-  ["execute", "跑 JS/测试"],
-  ["bash", "跑 CLI"],
-  ["websearch", "查外网"],
-  ["advisor", "独立评审"],
-]
-
-export function buildToolRouting(toolSchemas) {
-  const names = new Set(
-    (Array.isArray(toolSchemas) ? toolSchemas : [])
-      .map((s) => (s?.function ?? s)?.name)
-      .filter((n) => typeof n === "string" && n),
-  )
-  if (names.size === 0) return ""
-  const parts = TOOL_ROUTING.filter(([n]) => names.has(n)).map(([n, d]) => `\`${n}\` ${d}`)
-  return parts.length ? `工具分工：${parts.join("；")}。` : ""
-}
-
 /** 构造规划步尾部指令消息（挂在现有对话前缀之后，保前缀缓存）。 */
 export function buildPlanningPromptMessage({
   trigger, searched, preferredSearch, canAskUser = false, canSyncTask = false, pendingTimerCount = 0,
@@ -108,7 +115,7 @@ export function buildPlanningPromptMessage({
   advisorReviewTypes = [], asyncDeliveredRoles = [], autoTurn = false, timerTurn = false,
   bashCodeReadCount = 0, keyholeReadCount = 0,
   hasReadDocs = false, hasReadCode = false, hasMutatedFiles = false, mutatedCodeFiles = false, usedSsh = false,
-  graphMissing = null, checklist, shortCadence = false, driftWarnDue = null, toolRouting = "",
+  graphMissing = null, checklist, shortCadence = false, driftWarnDue = null, turnsSinceSearch = 0,
 }) {
   const reason = (trigger === "interval" && shortCadence)
     ? "先对照主任务检查自己是在推进核心交付还是被支线细节吸引走；只看自上次规划之后这 1–2 轮刚返回的新结果；非阻塞旁枝只记备忘，不偏离主目标。"
@@ -119,11 +126,11 @@ export function buildPlanningPromptMessage({
   const showDriftWarn = driftWarnDue === null ? turn >= PLAN_DRIFT_WARN_TURN : Boolean(driftWarnDue)
   const goalHint = cleanGoal && (turn > 0 || autoTurn)
     ? (turn > 0
-      ? `\n主任务锚点（本回合已执行 ${turn} 轮工具）：「${cleanGoal}」${showDriftWarn ? "——已运行较多轮，请优先核对是否仍停留在基线复核或支线技术细节里而尚未推进核心交付；非阻塞旁枝只记备忘，立刻回到主线，或用 `question` 让用户决定是否改道。" : ""}`
-      : `\n主任务锚点（${timerTurn ? "定时唤醒轮" : "异步消化轮"}）：「${cleanGoal}」——请把刚到达的异步结果/唤醒信号放回该主任务下判断下一步。`)
+      ? `\n主任务锚点（本回合已执行 ${turn} 轮工具）：「${cleanGoal}」——动作和范围已明确就必须执行，不得因成本、返工、耗时或 token 重新提方案；只有新客观阻塞才可暂停报告。${showDriftWarn ? " 已运行较多轮，请优先核对是否仍停留在基线复核或支线技术细节里而尚未推进核心交付；非阻塞旁枝只记备忘。" : ""}`
+      : `\n主任务锚点（${timerTurn ? "定时唤醒轮" : "异步消化轮"}）：「${cleanGoal}」——动作和范围已明确就必须执行，不得因成本重开；只有新客观阻塞才可暂停报告。请把刚到达的异步结果/唤醒信号放回该主任务下判断下一步。`)
     : ""
   const advisorHint = trigger === "advisor"
-    ? `\n评审核实专项（${describeAdvisorScope(advisorReviewTypes).scope}）：动手前列出每条关键评审意见的核查动作（\`read\`/\`grep\`/\`repo_graph\` 或实跑命令核对被指代码行、文档与真实行为），逐条判清「成立 / 待核 / 误判或越界」再修改或回复评审表。`
+    ? `\n评审核实专项（${describeAdvisorScope(advisorReviewTypes).scope}）：动手前逐条核实——判清「成立 / 待核 / 误判或越界」再修改或回复评审表，不照单全收也不盲从返工。核实完成后，须在给用户的回复里交代这次评审的情况：评审类型、共几条发现、哪些成立、哪些是误判或越界、各自如何处置；不得只字不提或一笔带过。`
     : ""
   const engDesignerHint = trigger === "engDesigner"
     ? "\n防过度设计专项（eng-designer 交付）：实现前先核查这份设计有无过度设计（多余抽象层、重复文档、可省的门禁或配置开关），写清哪里可以削薄后再推进。"
@@ -132,48 +139,49 @@ export function buildPlanningPromptMessage({
     ? `\n异步消化来源：刚收到后台任务结果（${asyncDeliveredRoles.join(" / ")}）——先核对其中与主目标直接相关的关键发现、报错或未闭环项，再定下一步动作。`
     : ""
   const taskHint = buildPlanningTaskHint(tasks, turnsSinceTaskUpdate, { trigger, canSyncTask })
-  const searchHint = !searched && preferredSearch
-    ? `\n联网查一手：外部系统/框架/引擎异常或排障，或对用法/行为/配置没把握、准备断言其行为时，下一步直接调用 \`${preferredSearch}\` 并给出带组件名/版本/症状的具体查询词。`
+  // C 衰减重武装（2026-12-12 用户裁定）：搜过之后距上次搜索又过了 PLAN_SEARCH_HINT_REARM_TURNS 个
+  // 工具轮即再现 —— 长 run 里新的外部问题照样获得搜索推动，不再是「一搜整程静默」。
+  const searchHint = preferredSearch && (!searched || turnsSinceSearch >= PLAN_SEARCH_HINT_REARM_TURNS)
+    ? `\n联网查一手：训练记忆经常过时 —— 外部软件/框架/引擎的行为、版本、限额、默认值、报错码与排障，断言前先用一手来源核实，并给出带组件名/版本/症状的具体查询词。`
     : ""
   const askHint = canAskUser
-    ? "\n`question` 可用：缺关键业务约束或遇互斥路线取舍/高耗时支线改道时，下一步直接调 `question` 一次表单问清。"
+    ? "\n可向用户提问：只有缺关键业务约束、指代影响写盘范围且无安全默认、或确需用户在互斥路线中裁定时才问。已裁定任务的落点路径、命名、标题层级、编号、导航文案和偏好差异按最小保真默认直接决定，不问。"
     : ""
   const timerHint = pendingTimerCount > 0
-    ? `\n当前已有 ${pendingTimerCount} 个在途 \`timer\` 定时唤醒：等待长任务结果时直接以等待态文字收尾让定时器唤醒。`
+    ? `\n当前已有 ${pendingTimerCount} 个在途定时唤醒：等待长任务结果时直接以等待态文字收尾让定时器唤醒。`
     : ""
   const codeReadHint = (bashCodeReadCount > 0 || keyholeReadCount > 0)
-    ? `\n读码方式纠偏：刚在靠碎片读源码（${[bashCodeReadCount > 0 ? `\`bash\` 切片 ${bashCodeReadCount} 轮` : "", keyholeReadCount > 0 ? `\`read\` 小窗口 ${keyholeReadCount} 轮` : ""].filter(Boolean).join("、")}）——先用 \`repo_graph\` 的 \`context\` 动作拿齐该读清单，再用 \`read\` 一次读入完整文件。`
+    ? `\n读码方式纠偏：刚在靠碎片读源码（${[bashCodeReadCount > 0 ? `命令切片 ${bashCodeReadCount} 轮` : "", keyholeReadCount > 0 ? `小窗口 ${keyholeReadCount} 轮` : ""].filter(Boolean).join("、")}）——先用 \`repo_graph\` 的 \`context\` 动作拿齐该读清单，再完整读入目标文件。`
     : ""
   let readinessHint = ""
   if (turn > 0 && trigger !== "compaction") {
     if (mutatedCodeFiles && !hasReadCode) {
-      readinessHint = "\n⚠️ 未完整读码即动笔预警：已开始改源码但尚未整档读过任何代码文件——先用 `read` 补读目标源码全文与上下游，再核对刚写下的改动。"
+      readinessHint = "\n⚠️ 未完整读码即动笔预警：已开始改源码但尚未整档读过任何代码文件——先补读目标源码全文与上下游，再核对刚写下的改动。"
     } else if (mutatedCodeFiles && !hasReadDocs) {
       readinessHint = "\n⚠️ 未核原有文档即改源码提醒：已开始改源码但尚未读项目需求/设计档——补读拥有该主题的文档，确认改动未违背原有设计并同轮同步。"
     } else if (!hasMutatedFiles && !(usedSsh && !hasReadDocs && !hasReadCode)) {
       if (!hasReadDocs && !hasReadCode) {
-        readinessHint = "\n动笔前理解闸门（尚未读原有文档或完整源码）：改代码或设计前，先用 `repo_graph` 的 `context` 动作拿齐①需求/设计档、②目标源码、③同类上下游三面清单，再逐一整档 `read`。"
+        readinessHint = "\n动笔前理解闸门（尚未读原有文档或完整源码）：改代码或设计前，先用 `repo_graph` 的 `context` 动作拿齐①需求/设计档、②项目标准层（`docRoot.standards`）、③目标源码、④同类上下游四面清单，再逐一整档读入。"
       } else if (!hasReadDocs && hasReadCode) {
-        readinessHint = "\n动笔前理解闸门（已读码，尚未读原有需求/设计档）：先用 `repo_graph` 的 `context` 动作定位拥有该主题的文档，再 `read` 整档。"
+        readinessHint = "\n动笔前理解闸门（已读码，尚未读原有需求/设计档）：先用 `repo_graph` 的 `context` 动作定位拥有该主题的文档与项目标准层（`docRoot.standards`），再整档读入。"
       } else if (hasReadDocs && !hasReadCode) {
-        readinessHint = "\n动笔前理解闸门（已读文档，尚未整档读入源码）：先用 `repo_graph` 的 `context` 动作拿齐目标源码与同类上下游清单，再逐一 `read` 完整读入。"
+        readinessHint = "\n动笔前理解闸门（已读文档，尚未整档读入源码）：先用 `repo_graph` 的 `context` 动作拿齐目标源码与同类上下游清单，再逐一完整读入。"
       }
     }
   }
   let graphHint = ""
   const graphRows = graphMissingRows(graphMissing)
-  if (graphRows.length > 0) graphHint = `\n图谱必读核对（以下高关联文件本回合尚未整档 read）：\n${graphRows.join("\n")}`
-  const toolHint = toolRouting ? `\n\n${toolRouting}` : ""
-  return `[Planning next moves — trigger: ${trigger}]\n场景提示：${reason}${goalHint}${advisorHint}${engDesignerHint}${asyncScopeHint}${codeReadHint}${readinessHint}${graphHint}${taskHint}${searchHint}${askHint}${timerHint}${toolHint}\n\n${checklist}`
+  if (graphRows.length > 0) graphHint = `\n图谱必读核对（以下高关联文件本回合尚未整档读入）：\n${graphRows.join("\n")}`
+  const taskCapabilityHint = canSyncTask
+    ? "\n需同步任务清单时，正文末另起一行输出 `<task_sync>{...}</task_sync>` 标签。"
+    : ""
+  return `[Planning next moves — trigger: ${trigger}]\n场景提示：${reason}${goalHint}${advisorHint}${engDesignerHint}${asyncScopeHint}${codeReadHint}${readinessHint}${graphHint}${taskHint}${searchHint}${askHint}${timerHint}\n\n${checklist}${taskCapabilityHint}`
 }
 
-/** 截断注入 B 段的规划文本，防止过长规划或数千字空正文回退思考灌爆下一轮上下文。 */
-export function capPlanTextForInject(text, { fromReasoning = false, maxChars = PLAN_INJECT_MAX_CHARS } = {}) {
+/** 截断注入 B 段的规划正文，防止过长规划灌爆下一轮上下文。思考流不回注，故无 reasoning 回退分支。 */
+export function capPlanTextForInject(text, { maxChars = PLAN_INJECT_MAX_CHARS } = {}) {
   const clean = typeof text === "string" ? text.trim() : ""
   if (!clean) return ""
-  const limit = fromReasoning ? Math.min(maxChars, PLAN_REASONING_FALLBACK_MAX_CHARS) : maxChars
-  if (clean.length <= limit) return clean
-  return fromReasoning
-    ? `…（已截断前段思考）\n${clean.slice(-limit)}`
-    : `${clean.slice(0, limit)}\n…（已截断）`
+  if (clean.length <= maxChars) return clean
+  return `${clean.slice(0, maxChars)}\n…（已截断）`
 }

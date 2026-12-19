@@ -74,7 +74,7 @@ export const sshTool = {
       id: { type: "string", description: "send / read / secret_input / close / put / get: session id from connect (`ssh#N`)." },
       data: { type: "string", description: "send: text to type into the session (a trailing newline is passed as-is; otherwise Enter is sent as `\\r`)." },
       settle: { type: "boolean", description: "send: wait for the ready verdict before returning (default true); false returns right after the bytes are written." },
-      timeoutMs: { type: "number", description: "send / read: wait budget override (default 60000). The call returns as soon as the device waits for input (prompt, `--More--`, a y/n or password prompt); on expiry you get partial output plus a line naming what was not seen. put / get: transfer budget override (default 600000); on expiry the process tree is killed." },
+      timeout: { type: "number", description: "send / read: wait budget override (default 60000). The call returns as soon as the device waits for input (prompt, `--More--`, a y/n or password prompt); on expiry you get partial output plus a line naming what was not seen. put / get: transfer budget override (default 600000); on expiry the process tree is killed. Same parameter name as bash / browser / execute / wait_for (one concept, one name across tools)." },
       maxChars: { type: "number", description: "read: return-window override (default 8000) — head 60% + a note + tail 40%; the omitted middle is kept in the session, so the next read collects it." },
       identityFile: { type: "string", description: "connect: private-key path to offer (`-i`, `~` expands); remembered for this host and reused when omitted (optional)." },
       localPath: { type: "string", description: "put / get: local file path (`~` expands; a file, never a directory)." },
@@ -119,9 +119,9 @@ export const sshTool = {
         identityFile: args.identityFile ?? null,
       })
     } else if (action === "send") {
-      res = await mod.sendSsh(parent, ctx, { id: args.id, data: args.data, settle: args.settle !== false, timeoutMs: args.timeoutMs })
+      res = await mod.sendSsh(parent, ctx, { id: args.id, data: args.data, settle: args.settle !== false, timeoutMs: args.timeout })
     } else if (action === "read") {
-      res = await mod.readSsh(parent, ctx, { id: args.id, timeoutMs: args.timeoutMs, maxChars: args.maxChars })
+      res = await mod.readSsh(parent, ctx, { id: args.id, timeoutMs: args.timeout, maxChars: args.maxChars })
     } else if (action === "secret_input") {
       res = await mod.secretInputSsh(parent, ctx, { id: args.id, label: args.label ?? null })
     } else if (action === "close") {
@@ -135,7 +135,7 @@ export const sshTool = {
       const xfer = await import("../agent-tools/ssh-transfer.mjs")
       res = await xfer.transferSsh(parent, ctx, {
         action, id: args.id, localPath: args.localPath, remotePath: args.remotePath,
-        overwrite: args.overwrite === true, protocol: args.protocol ?? null, timeoutMs: args.timeoutMs,
+        overwrite: args.overwrite === true, protocol: args.protocol ?? null, timeoutMs: args.timeout,
       })
     } else {
       res = mod.listSsh(parent)

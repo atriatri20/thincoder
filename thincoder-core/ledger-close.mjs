@@ -13,8 +13,10 @@
  * 判据原文 = `docs/core/design/LEDGER.md` §10.2 ∥ `docs/core/design/BATCH-LEDGER-REVIEW-UNIFY.md` §2.19
  * 写序与补偿；本档只实现。
  */
-import { openLedger, resolveLedgerRoot } from "./ledger-db.mjs"
+import { nowIso, openLedger, resolveLedgerRoot } from "./ledger-db.mjs"
+import { contentHashOf } from "./ledger-content-hash.mjs"
 import { filePartOf } from "./ledger-close-proof.mjs"
+import { notifySync } from "./team-sync-notify.mjs"
 import {
   applyRowClose, applyRowUpdateTx, assertBatchArg, evidenceValue, resolveBatchRows,
 } from "./ledger-write-ops.mjs"
@@ -174,11 +176,14 @@ export function ledgerReanchorBatch({ cwd, batch, boundary, completed, closeEvid
         if (row.trigger === "条件") { alreadyAnchored.push({ ...face, status: row.status }); continue }
         const kept = row.resume_when != null && String(row.resume_when).trim() !== ""
         const nextEvidence = kept ? evidenceValue("ledgerReanchorBatch", row.evidence, sentence, false) : row.evidence
-        db.prepare("UPDATE items SET trigger = ?, resume_when = ?, evidence = ? WHERE id = ?")
-          .run("条件", kept ? row.resume_when : sentence, nextEvidence, row.id)
+        // `updated_at` 随本笔推进（同 `ledgerReclaimBatch` 的理由）：本笔改了 `evidence`，不推进时间戳
+        // 会让推送面判「团队不旧于本机」而跳过，改挂条件的落笔就永远同步不上去。
+        db.prepare("UPDATE items SET trigger = ?, resume_when = ?, evidence = ?, updated_at = ?, content_hash = ? WHERE id = ?")
+          .run("条件", kept ? row.resume_when : sentence, nextEvidence, nowIso(), contentHashOf({ status: row.status, title: row.title, detail: nextEvidence, closedAt: row.closed_at }), row.id)
         conditioned.push({ ...face, status: row.status, sentenceTo: kept ? "evidence" : "resume_when" })
       }
       db.exec("COMMIT")
+      notifySync(cwd, boundary)
       return { batch, settled, conditioned, retreated, alreadyAnchored, failed: null }
     } catch (e) {
       try { db.exec("ROLLBACK") } catch { /* 事务未开 / 已结 */ }

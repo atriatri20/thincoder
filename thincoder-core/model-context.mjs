@@ -1,21 +1,26 @@
 /**
- * model-context.mjs — 模型上下文解析的运行时事实面（`PROVIDER.md` §6.15 · 解析链 L1/L2 两层来源）。
+ * model-context.mjs — 模型上下文解析的运行时事实面（`PROVIDER.md` §6「窗口解析链：五层」· 解析链 L1 ∥ L1b ∥ L2 三层来源）。
  *
- * 组成三件：模块级 `baseURL → (归一 id → 条目表)` 只读缓存 · 键归一（末段 + 小写）· 值域校验
+ * 组成四件：模块级 `baseURL → (归一 id → 条目表)` 只读缓存（窗口 / 输出上限 / 400 实测各一张）· 键归一（末段 + 小写）· 值域校验
  * （`positiveInt` 只认 number；`nonNegativeIntValue` / `positiveIntValue` 另收十进制整数文本，供配置计数值与 `config.modelContext` 归一用）。
  * 本地 import 只有一个零依赖档 `config-warn.mjs`（告警出口闸）——它零 import，所以本档不成环。
  *
  *  - L1 `config.modelContext[模型]`（人工声明，**K** 单位）→ `manualContextK`（返 K）
  *  - L2 `/models` 自报窗口（**token**）→ `listedContextTokens`（返 token）
  *  - L2 `/models` 自报输出上限（**token**）→ `listedOutputTokens`（返 token）
+ *  - L1b 越窗 400 报文自报的窗口（**token**）→ `observedContextTokens`（返 token）——写面 `recordObservedContext`、
+ *    清面 `clearObservedContext`；服务端只在报错里说真话，不取这个数压缩线就立在它不接受的位置
  * 同一份自报里的两个量（窗口预算 / 单次输出天花板）住两张表、两条读面，一个端报窗口不代它报输出上限。
- * 单位进函数名：乘点唯一在 `model-specs.mjs`（L1 ×1024，L2 不乘）——读函数名即知单位。
+ * 单位进函数名：乘点唯一在 `model-specs.mjs`（L1 ×1024，L1b ∥ L2 不乘）——读函数名即知单位。
  *
- * 缓存触发 = 既有列表拉取（写面只在 `provider/list-models.mjs` 成功返回时调 `recordListedContext`）：
- * 六个消费面本来就要拉列表，顺带把窗口留在核里，**零新增请求**（D2）。读面是同步纯查表：未命中返
+ * 缓存触发 = 列表拉取 + 越窗报文（两个写面：`provider/list-models.mjs` 成功返回时调 `recordListedContext`；
+ * 越窗 400 报文经 `recordObservedContext`）。列表拉取的六个消费面本来就要拉，顺带把窗口留在核里；
+ * 另在端壳装配面起跑前补探一次（`ensureListedModels`，每端点每进程一次）——**这一条是新增请求**，
+ * 2026-12-07 因「没打开模型选择器就落静态表、而静态表是模型官方规格不是本部署窗口」而加。
+ * 读面是同步纯查表：未命中返
  * `null`、调用侧落下一层，永不抛、永不等待（R28）。
  *
- * 键归一 = 末段 + 小写（规则单源 = `PROVIDER.md` §6.9）：`qwen/ZHIPU/GLM-5.3` ⇒ `glm-5.3`。
+ * 键归一 = 末段 + 小写（规则单源 = `PROVIDER.md` §5 规格）：`qwen/ZHIPU/GLM-5.3` ⇒ `glm-5.3`。
  * **本面算子 = 末段相等**（不是前缀）：用户键 `glm-5.3` 不命中模型 `glm-5.3-flashx`（R29③）。
  * 同侧两条键归一后相撞 = 同一模型的两种写法 ⇒ **命中即取**（对象键序 ∥ 列表序第一条，不排序、
  * 不比较；R29④）——不拒、不告警、不落下一层。
@@ -59,7 +64,7 @@ export function positiveIntValue(raw) {
   return n === null || n <= 0 ? null : n
 }
 
-/** 模型名归一（末段 + 小写——§6.9 三面同一把尺子）。非串归一等价空串（脏载不抛）。 */
+/** 模型名归一（末段 + 小写——§5 规格 三面同一把尺子）。非串归一等价空串（脏载不抛）。 */
 export function normalizeModelKey(name) {
   const m = (typeof name === "string" ? name : "").toLowerCase()
   const slash = m.lastIndexOf("/")
@@ -88,6 +93,15 @@ const listedByEndpoint = new Map()
 // 同一份自报里的另一个量：窗口是 prompt + output 的总预算，输出上限是单次回答的天花板。
 // **两表同生同灭**：一次成功拉取就整条替换，两条读面互不代偿。
 const listedOutputByEndpoint = new Map()
+
+// ─── L1b 实测窗口：服务端在 400 报文里自己说出的上限 ────────────────────────────
+// 写面 = `provider/errors.mjs` 的 `observedContextFromText` 解析出的数字，经 `recordObservedContext` 落地。
+// 优先级排在 L1（人工声明）之后、L2（列表自报）之前：400 是针对**真实请求**的拒绝，比列表的宣
+// 言更贴近事实；而 L1 是用户明确声明，仍最高。
+// 为什么需要这一层：服务端是唯一知道真实窗口的一方，而它只在越窗报文里说出来。不取这个数，
+// 压缩线就按静态表立在服务端不接受的位置——输入还没长到那条线就已经被拒
+// （2026-12-07 自建 vLLM 事故：表写 1,000,000、服务端 524288、压缩线 768,928 永不可达）。
+const observedByEndpoint = new Map()
 
 /** 条目表构建（两表共用一个函数：同形同建，两条读面的归一与撞键口径不会漂成两份）。 */
 function indexOf(entries) {
@@ -149,9 +163,46 @@ export function manualContextK(provider, settings) {
   return null
 }
 
-/** 测试缝：清空 L2 缓存 + 告警去重（单元档用；生产零调用）。 */
+/** L1b 写面：记录一次服务端在越窗报文里给出的窗口（token，不乘）。非法值丢弃
+ *  （= 该次报文没给数，不覆写己有实测）。同一端点 + 模型的后续实测**覆盖**前值
+ *  （服务端若扩容/降容，最近一次说的更准）。 */
+export function recordObservedContext(baseURL, model, tokens) {
+  const base = normalizeBaseURL(baseURL)
+  const key = normalizeModelKey(model)
+  const value = positiveInt(tokens)
+  if (!base || !key || value === null) return
+  let index = observedByEndpoint.get(base)
+  if (!index) {
+    index = new Map()
+    observedByEndpoint.set(base, index)
+  }
+  index.set(key, value)
+}
+
+/** L1b 读面：服务端实测窗口（token，不乘）。未实测 ⇒ `null`（落下一层）。
+ *  同步纯查表，与两条 L2 读面同形——`providerSpec` 在请求热路径上，不能等待。 */
+export function observedContextTokens(provider) {
+  const base = normalizeBaseURL(provider?.baseURL)
+  const target = normalizeModelKey(provider?.model)
+  if (!base || !target) return null
+  return positiveInt(observedByEndpoint.get(base)?.get(target))
+}
+
+/** L1b 清除面：成功拉到一份新的 `/models` 时，把该端点的实测记录清掉。
+ *  为什么需要：L1b 排 L2 之前 ⇒ 没有清除面时，服务端**扩容后**旧实测值会一直压着新自报（本进程内永不自愈，
+ *  只能重启）。取舍：成功列表 = **现在**的服务端自述，比「过去某次 400」更新——拿现在的盖过去的。
+ *  不做「取较大者」：那会把网关写错的大值当真值。 */
+export function clearObservedContext(baseURL) {
+  const base = normalizeBaseURL(baseURL)
+  if (!base) return
+  observedByEndpoint.delete(base)
+}
+
+/** 测试缝：清空 L2 缓存 + L1b 实测 + 告警去重（单元档用；生产零调用）。
+ *  L1b 必须一起清：它排 L2 之前，残留会让下一条用例的 source 断言凭空变成 "observed"。 */
 export function _resetModelContextForTest() {
   listedByEndpoint.clear()
   listedOutputByEndpoint.clear()
+  observedByEndpoint.clear()
   warned.clear()
 }

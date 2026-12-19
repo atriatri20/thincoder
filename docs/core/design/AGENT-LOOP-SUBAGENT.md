@@ -37,6 +37,8 @@
 
 depth-0 `spawn` 必须显式传 `async`：`true`（异步，结果自动送达）或 `false`（阻塞，本 turn 等结果）；省略即拒。depth>0 必须 `async:false`（escalate 只在 depth-0，故该句只及 spawn）。依据 `thincoder-core/agent-tools/subagent.mjs`「subagent: async is required — pass true for an async spawn or false for a blocking flight」：depth-0 传 `false` 合法。
 
+**工程模式 depth-0 例外（2026-12-04 批 eng-dispatch-async，台账 #149）**：工程模式 depth-0 的 `subagent` 装配面（`thincoder-core/agent/family-tools.mjs` 的 `filteredSubagent`）**固定 `async:true`** —— `eng-designer` / `eng-coder` **恒异步**。理由：工程子代理撞帽须走父侧检查点（父收到上行 `ask` 才有机会裁决续轮，见 `TURN-CAP-CONTINUE.md` §2）；同步族撞帽按用户卡，父收不到上行。装配面固定 = 同 `engChildSubagent` 对 depth>0 通道固定 `async:false` 的对称先例（父侧恒异步、子侧恒同步），不给模型留「必填、自己补值」的空档。调用方仍可显式传 `async`，该固定值只兜未传。普通模式 depth-0 不受影响，仍要求调用方显式传 `async`。
+
 `action:'escalate'` 自带形态——省略仍指异步飞行，`false` 才要阻塞（同档工具描述「action:'escalate' keeps its own form: omission there still means the async flight, and `false` asks for the blocking one」）。
 
 ### 2.2 observe/send

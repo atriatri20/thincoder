@@ -214,6 +214,9 @@ export function settingsModel(state) {
       models: listOf(settings.model?.models).filter((row) => row !== null && typeof row === "object" && typeof row.id === "string" && row.id !== ""),
       provider: str(settings.model?.provider),
       advisorModel: advisorTargetOf(settings),
+      // 规划步强度档归属模型的会话回落面（CONFIG.md §5.7）：核 `resolvePlanningModelParams` 未配规划模型时
+      // 把 effort 叠加到 `agent.modelParams` ⇒ 生效模型 = **会话激活模型**（单档，非渠默认、非顾问模型）。
+      activeModel: modelSegmentOf(settings.model?.current),
       guard: guardFlagOf(state),
     },
     mcp: {

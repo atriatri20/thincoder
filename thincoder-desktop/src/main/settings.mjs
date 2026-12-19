@@ -321,6 +321,9 @@ export function settingsAgent(payload) {
     if (dm) probeDefaultModelWrite(dm[1])
   }
   if (!w.ok) return { ok: false, reason: w.reason, fields: agentFields(loadConfig()), models: modelsFace(loadConfig()) }
+  // 会话级投影（2026-12-07 三端一致批）：本出口 = 全局配置写（`settings:agent` 无会话槽在手）⇒
+  // 纯 config 级（`providerStateOf` 的 slot 缺省 = null，`sessionUsable` = config 面是否有模型）；
+  // 槽面刷新由 `msg:send` ∥ `history:page` 两径承担。
   return { ok: true, reason: null, fields: agentFields(loadConfig()), models: modelsFace(loadConfig()), providerState: providerStateOf(loadConfig()) }
 }
 

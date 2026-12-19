@@ -5,7 +5,7 @@
  * 工具面 = `agent-tools/doc-graph.mjs`（`repo_graph` 六动作：`context` / `impact` / `overview` / `outline` / `refs` / `symbol`，全只读、零手工 scan）。
  *
  * 四层确定性静态边（零向量猜测、零 80% 反引号噪音）：
- *  1. 代码 ↔ 代码（`imports`）：JS/TS/ESM/CJS/动态 import + Python + C# + Go + Rust 全仓依赖与导出表；
+ *  1. 代码 ↔ 代码（`imports`）：JS/TS/ESM/CJS/动态 import + Python + C# + Go + Rust + SQL + C/C++ + Java 全仓依赖与导出表；
  *  2. 文档 ↔ 代码（`doc-covers` / `doc-symbol`）：真实路径引用 + 与仓内导出表求交集（<=3 处定义）的真符号边；
  *  3. 文档 ↔ 文档（`doc-cites`）：需求 ↔ 设计 ↔ 标准的互引与断链（`missing`）；
  *  4. 测试 ↔ 代码（`imports`）：全仓测试文件的导入边自动连到被测源码。
@@ -19,22 +19,56 @@
  *  - `doc-graph/store.mjs`（动态）：库与同步，其下再分 `schema` / `walk` / `resolvers` / `edges`。
  *
  * W8 契约②：库面一律动态 import（`store.mjs` 与 `process-docs.mjs` 的静态闭包都达 `node:sqlite`），
- * 端壳静态闭包零命中 `node:sqlite`。本档静态引的五个子档都不碰 sqlite。
+  * 端壳静态闭包零命中 `node:sqlite`。本档静态引的六个子档都不碰 sqlite。
  */
 import { existsSync } from "node:fs"
 import { basename, dirname, isAbsolute, resolve, relative } from "node:path"
 
-import { buildCodeContextPack, buildDocContextPack } from "./doc-graph/context-pack.mjs"
-import { edgeLabel, fmtItem, formatAmbiguousNote, formatOtherCandidatesNote, pageNote, truncNote } from "./doc-graph/format.mjs"
+import { buildCodeContextPack, buildDocContextPack, standardsDocsOf } from "./doc-graph/context-pack.mjs"
+import { edgeLabel, fmtItem, formatAmbiguousNote, formatOtherCandidatesNote, notProjectText, pageNote, truncNote } from "./doc-graph/format.mjs"
 import { buildDocDistribution, formatDocDistribution, uniqueMigrationCandidate } from "./doc-graph/output-annotations.mjs"
 import { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
 import { normKey, resolveTargetInDb } from "./doc-graph/target-resolve.mjs"
+import { MAX_PACK_TARGETS, PACK_CALLERS, PACK_DOCS, PACK_PINNED_DOCS, PACK_SIBLINGS, PACK_TARGETS_OUT } from "./doc-graph/pack-quotas.mjs"
 
 // 消费者（`advisor/run.mjs` 静态引、`rebuild-cmd.mjs`）的导入路径保持不变：判定逻辑住子档，
 // 公开符号从这里再导出，拆分对它们是零改动。
 export { discoverSubProjects, resolveProjectRootForFile, resolveQueryRoot } from "./doc-graph/roots.mjs"
 
 const slash = (p) => String(p ?? "").replace(/\\/g, "/")
+// `readingPack` 条目的四个角色 + 标准层。未登记的角色按 `doc` 归（旧行为落回同一个桶）。
+const PACK_ROLES = ["doc", "standards", "target", "caller", "sibling"]
+
+/** 解析 `absRoot` 项目声明的标准层根（根相对），筛出已入图的 standards 档。
+ *  `declaration.mjs` 的静态闭包经 `memory/*` 达 `node:sqlite`，故**动态** import（与 `store.mjs` 同一条 W8 契约②）。
+ *  取不到声明（无 manifest / 未声明 standards / 读失败）时返回 `[]` —— 很多仓没有这一层，静默即可，不是错误。 */
+async function standardsDocsForAsync(absRoot, byPath) {
+  try {
+    const { loadProjectDeclaration } = await import("./declaration.mjs")
+    const decl = loadProjectDeclaration(absRoot)
+    const roots = decl?.docRoot?.standards
+    if (!Array.isArray(roots) || roots.length === 0) return []
+    return standardsDocsOf(byPath, roots)
+  } catch {
+    return []
+  }
+}
+
+/** 解析项目的**层上下文**（`docRoot` 声明投影）：`{ layerTable, layers }`。
+ *  `layers` = `docLayers(decl)` 回执（按声明根配对的兄弟层表需要它）；`layerTable` = 前缀→层查表。
+ *  无声明 / 读失败 / 全 `null` ⇒ `null`（下游回落）。 */
+export async function resolveLayerContext(absRoot) {
+  try {
+    const { loadProjectDeclaration, docLayers } = await import("./declaration.mjs")
+    const { layerTableOf } = await import("./doc-graph/doc-types.mjs")
+    const decl = loadProjectDeclaration(absRoot)
+    const layers = docLayers(decl)
+    const layerTable = layerTableOf(layers)
+    return layerTable ? { layerTable, layers } : null
+  } catch {
+    return null
+  }
+}
 
 /** One external operation's per-root sync/db lease. Never shared across operations. */
 export function createGraphLease(syncGraphImpl = null) {
@@ -86,34 +120,58 @@ export async function queryContextPack(root, query, { maxColdFiles = 0, graphLea
   const ownLease = graphLease ? null : createGraphLease()
   const lease = graphLease ?? ownLease
   try {
-    const { db, fileCount, skippedCold } = await lease.sync(absRoot, { maxColdFiles })
-    // 冷仓跳过要把档数带出去：降级说明写「? files exceed 2500」等于没说（需求 F8「可见降级说明」）。
-    if (skippedCold || !db) return { ok: false, skippedCold: true, fileCount, readingPack: [], text: "" }
-    const resolved = resolveTargetInDb(db, query, isProc)
+    const { db, notProject, fileCount, skippedCold } = await lease.sync(absRoot, { maxColdFiles })
+    // 项目闸（批 #245）：不在任何项目里 ⇒ 不建图也不答，给可见拒因而不是空输出。
+    if (notProject || !db) return { ok: false, notProject: !!notProject, skippedCold: !!skippedCold, fileCount, readingPack: [], text: "" }
+    const layerTable = (await resolveLayerContext(absRoot))?.layerTable ?? null
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable })
     if (resolved.kind === "empty") {
       throw new Error("repo_graph(context)：query 缺失（请传源码路径、符号名、文档路径或关键词）")
+    }
+    if (resolved.kind === "path-miss") {
+      // 路径形 query 且图里没有（2026-12-15 · 台账 #260）：分流两条真话。resolver 是纯 DB 函数，
+      // 只知道「图里无」；盘上有、图里没有 = 图可能过期（重建即愈）；盘上也没有 = 路径本身不存在
+      // （同名候选帮拼写，不当答案交付 —— 与 `symbol` 面的近似名同一条纪律）。
+      const absCand = isAbsolute(resolved.query) ? resolve(resolved.query) : resolve(absRoot, resolved.query)
+      if (existsSync(absCand)) {
+        return {
+          ok: false,
+          pathMiss: true,
+          readingPack: [],
+          text: `repo_graph(context)：${JSON.stringify(resolved.query)} 在盘上存在，但不在图谱库里 —— 图库可能过期，先跑 \`graph rebuild\`（或重开 CLI 让它懒增量）再查。`,
+        }
+      }
+      const candNote = resolved.candidates?.length
+        ? `\n图内同名候选（**不是**你传的那个路径，确认拼写或传候选路径重查）：${resolved.candidates.map((c) => c.path).join(" · ")}${resolved.candidatesTruncated ? `；另有 ${resolved.candidatesTruncated} 档未列出` : ""}`
+        : "\n图内无同名候选 —— 这条路径在本仓既不在图上也不在盘上。"
+      return {
+        ok: false,
+        pathMiss: true,
+        readingPack: [],
+        text: `repo_graph(context)：${JSON.stringify(resolved.query)} 形似路径但未命中——已查精确路径 ∥ 后缀 ∥ 子串 ∥ 符号 ∥ 文档候选词 ∥ 标题六面。${candNote}`,
+      }
     }
     if (resolved.kind === "missing") {
       return {
         ok: false,
         readingPack: [],
-        text: `repo_graph(context)：未在仓库（${fileCount} 档）中找到与 ${JSON.stringify(query)} 匹配的文件或导出符号；可先调 action="overview" 查看全仓骨架。`,
+        text: `repo_graph(context)：未在仓库（${fileCount} 档）中找到与 ${JSON.stringify(query)} 匹配的文件、导出符号或章节标题（文件路径 ∥ 导出符号 ∥ 文档章节标题三面已查）；本动作不查文档正文——正文检索用 \`doc_search(query=...)\`。可先调 action="overview" 查看全仓骨架。`,
       }
     }
     if (resolved.kind === "ambiguous") {
       return { ok: false, ambiguous: true, readingPack: [], text: ambiguousText("context", query, resolved) }
     }
 
-    const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates } = resolved
+    const { file, byPath, matchedSymbol, matchedHeading, matchedDocToken, otherCandidates, otherCandidatesTruncated } = resolved
     const pack = file.kind === "doc"
-      ? buildDocContextPack(db, file, byPath, isProc)
-      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc)
+      ? buildDocContextPack(db, file, byPath, isProc, await resolveLayerContext(absRoot))
+      : buildCodeContextPack(db, file, byPath, matchedSymbol, isProc, await standardsDocsForAsync(absRoot, byPath), await resolveLayerContext(absRoot))
     const notes = []
     if (matchedHeading) notes.push(`> 命中章节：${matchedHeading.title} (L${matchedHeading.line})`)
     // 候选词命中必须自报身份：它答的是「哪份文档谈到这个词」，**不是**「符号定义在这里」。
     // 两者混作一谈会让人拿文档当定义档去改代码。
     if (matchedDocToken) notes.push(`> 命中文档候选词：${matchedDocToken.token}（${file.path} L${matchedDocToken.line}）—— 这是反引号里的候选 token，不是符号定义档`)
-    const candNote = formatOtherCandidatesNote(otherCandidates)
+    const candNote = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     if (candNote) notes.push(candNote)
     if (notes.length > 0) {
       const nl = pack.text.indexOf("\n")
@@ -137,14 +195,16 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
   const { processDocPredicate } = await import("./doc-graph/process-docs.mjs")
   const isProc = processDocPredicate(absRoot)
   const { syncGraph } = await import("./doc-graph/store.mjs")
-  const { db } = syncGraph(absRoot)
+  const { db, notProject } = syncGraph(absRoot)
+  // 项目闸（批 #245）：与 `context` 同一份措辞，不在这里就地再写一句。
+  if (notProject || !db) return notProjectText(absRoot, "impact")
   try {
-    const resolved = resolveTargetInDb(db, query, isProc)
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable: (await resolveLayerContext(absRoot))?.layerTable ?? null })
     if (resolved.kind === "ambiguous") return ambiguousText("impact", query, resolved)
     if (resolved.kind !== "file") {
       return `repo_graph(impact)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
     }
-    const { file, byPath, otherCandidates } = resolved
+    const { file, byPath, otherCandidates, otherCandidatesTruncated } = resolved
     const visited = new Set([file.path])
     let frontier = [file.path]
     const impactedCode = []
@@ -179,7 +239,7 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
       if (frontier.length === 0) break
     }
 
-    const note = formatOtherCandidatesNote(otherCandidates)
+    const note = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     const lines = [
       `[Impact · depth=${maxDepth}] ${file.path} (${file.lines} 行)`,
       ...(note ? [note] : []),
@@ -221,9 +281,11 @@ export async function queryImpact(root, query, { depth = 2 } = {}) {
 export async function queryOverview(root, { maxColdFiles = 0, compact = false } = {}) {
   const absRoot = resolve(String(root ?? "."))
   if (!existsSync(absRoot)) throw new Error(`repo_graph(overview)：target 不存在：${absRoot}`)
-  // 多项目父工作区（如 D:\teamcode 下挂多个子仓）：compact 启动大纲直接列子仓清单，避免整父目录超阈值返回空串
+  // 多项目父工作区（如 D:\teamcode 下挂多个子仓）：直接列子仓清单、**不建图**（需求 F4）。
+  // 2026-12-13 项目闸（批 #245）：原来只有 compact 面走这条，完整面会给整个父目录建一张图 ——
+  // 实测长出 72.4MB 且与子仓自己的图重复入图。现在两面同此：工作区根不是项目根，列清单即答案。
   const subs = discoverSubProjects(absRoot)
-  if (compact && subs.length > 0) {
+  if (subs.length > 0) {
     return [
       `[Repo Overview · Multi-Repo Workspace] 当前目录包含 ${subs.length} 个子项目：${subs.map((s) => s.name).join(" · ")}`,
       "查子项目骨架或模块上下文请显式传 `target`：`repo_graph(action=\"overview\"|\"context\"|\"outline\", target=\"<子项目路径>\")`。",
@@ -232,7 +294,10 @@ export async function queryOverview(root, { maxColdFiles = 0, compact = false } 
   const { processDocPredicate } = await import("./doc-graph/process-docs.mjs")
   const isProc = processDocPredicate(absRoot)
   const { syncGraph } = await import("./doc-graph/store.mjs")
-  const { db, skippedCold } = syncGraph(absRoot, { maxColdFiles })
+  const { db, notProject, skippedCold } = syncGraph(absRoot, { maxColdFiles })
+  // 项目闸（批 #245）：compact 面是会话启动大纲，那里给它一段拒因只是噪声 —— 与冷仓跳过同形（空串）；
+  // 完整面给出可操作的两条出路。
+  if (notProject) return compact ? "" : notProjectText(absRoot, "overview")
   if (skippedCold || !db) return ""
   try {
     const files = db.prepare("SELECT path, kind, lang, lines FROM files").all()
@@ -240,7 +305,7 @@ export async function queryOverview(root, { maxColdFiles = 0, compact = false } 
     if (compact && codeFiles.length === 0) return ""
     const testFiles = files.filter((f) => f.kind === "test")
     const docFiles = files.filter((f) => f.kind === "doc" && !isProc(f.path))
-    const docDistribution = buildDocDistribution(docFiles)
+    const docDistribution = buildDocDistribution(docFiles, (await resolveLayerContext(absRoot))?.layerTable ?? null)
     const langCounts = new Map()
     for (const f of codeFiles) langCounts.set(f.lang, (langCounts.get(f.lang) ?? 0) + 1)
 
@@ -356,14 +421,18 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
   const { processDocPredicate } = await import("./doc-graph/process-docs.mjs")
   const isProc = processDocPredicate(absRoot)
   const { syncGraph } = await import("./doc-graph/store.mjs")
-  const { db } = syncGraph(absRoot)
+  const { db, notProject } = syncGraph(absRoot)
+  // 项目闸（批 #245）：与 `context` 同一份措辞。
+  if (notProject || !db) return notProjectText(absRoot, "refs")
   try {
-    const resolved = resolveTargetInDb(db, query, isProc)
+    // 层表解析一次（同时服务候选排序与迁移候选的「同一文档类型根」判据，不各自解析两次）
+    const refLayerTable = (await resolveLayerContext(absRoot))?.layerTable ?? null
+    const resolved = resolveTargetInDb(db, query, isProc, { layerTable: refLayerTable })
     if (resolved.kind === "ambiguous") return ambiguousText("refs", query, resolved)
     if (resolved.kind !== "file") {
       return `repo_graph(refs)：未找到与 ${JSON.stringify(query)} 匹配的文件或导出符号。`
     }
-    const { file, otherCandidates } = resolved
+    const { file, otherCandidates, otherCandidatesTruncated } = resolved
     const typeSql = wantType ? " AND kind = ?" : ""
     const typeArgs = wantType ? [file.path, wantType] : [file.path]
     const outEdges = db.prepare(`SELECT dst, kind, detail, line, state, symbol FROM edges WHERE src = ?${typeSql} ORDER BY kind, dst`).all(...typeArgs)
@@ -371,7 +440,7 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
     const docFiles = outEdges.some((e) => e.state === "missing")
       ? db.prepare("SELECT path, kind FROM files WHERE kind = 'doc'").all()
       : []
-    const note = formatOtherCandidatesNote(otherCandidates)
+    const note = formatOtherCandidatesNote(otherCandidates, otherCandidatesTruncated)
     const nextHint = (label, list) =>
       list.length > pageOffset + pageSizeN
         ? `续读：offset=${pageOffset + pageSizeN}${wantType ? ` · edgeType=${wantType}` : ""}（${label}）`
@@ -387,7 +456,7 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
         : pageOffset >= inEdges.length
           ? [`  - （offset=${pageOffset} 超出入边总数 ${inEdges.length}，调小 offset 回看）`]
           : [
-              ...inEdges.slice(pageOffset, pageOffset + pageSizeN).map((e) => `  - ${e.src} (L${e.line}) --${e.kind}--> 本档${edgeLabel(e)}${e.state === "missing" ? " · missing" : ""}`),
+              ...inEdges.slice(pageOffset, pageOffset + pageSizeN).map((e) => `  - ${e.src} (L${e.line}) --${e.kind}--> 本档${edgeLabel(e)}${e.state === "missing" ? " · missing" : ""}${e.state === "anchor-missing" ? " · [小节断链]" : ""}`),
               ...pageNote(inEdges.length, Math.min(pageOffset + pageSizeN, inEdges.length), "入边尚有", nextHint("入边", inEdges)),
             ]),
       "",
@@ -398,8 +467,10 @@ export async function queryRefs(root, query, { edgeType = "", offset = 0, pageSi
           ? [`  - （offset=${pageOffset} 超出出边总数 ${outEdges.length}，调小 offset 回看）`]
           : [
               ...outEdges.slice(pageOffset, pageOffset + pageSizeN).map((e) => {
-                const candidate = e.state === "missing" ? uniqueMigrationCandidate(e.dst, docFiles) : ""
-                return `  - 本档 (L${e.line}) --${e.kind}--> ${e.dst}${edgeLabel(e)}${e.state === "missing" ? " · [断链 missing]" : ""}${candidate ? ` · 疑似迁移候选：${candidate}` : ""}`
+                const candidate = e.state === "missing" ? uniqueMigrationCandidate(e.dst, docFiles, refLayerTable) : ""
+                // 节级断链（anchor-missing）与文件级断链（missing）分开标：前者目标档在盘上、只是锚点验不到，
+                // 所以**不给**「疑似迁移候选」（那是档被改名/挪走时的提示，对锚点失效无意义）。
+                return `  - 本档 (L${e.line}) --${e.kind}--> ${e.dst}${edgeLabel(e)}${e.state === "missing" ? " · [断链 missing]" : ""}${e.state === "anchor-missing" ? " · [小节断链]" : ""}${candidate ? ` · 疑似迁移候选：${candidate}` : ""}`
               }),
               ...pageNote(outEdges.length, Math.min(pageOffset + pageSizeN, outEdges.length), "出边尚有", nextHint("出边", outEdges)),
             ]),
@@ -425,7 +496,9 @@ export async function querySymbol(root, query) {
   const name = String(query ?? "").trim()
   if (!name) throw new Error("repo_graph(symbol)：query 缺失 —— 传一个导出符号名（例如 pingParentChannel）")
   const { syncGraph } = await import("./doc-graph/store.mjs")
-  const { db } = syncGraph(absRoot)
+  const { db, notProject } = syncGraph(absRoot)
+  // 项目闸（批 #245）：与 `context` 同一份措辞。
+  if (notProject || !db) return notProjectText(absRoot, "symbol")
   try {
     const defs = db.prepare("SELECT file, symbol FROM exports WHERE symbol = ? ORDER BY file").all(name)
     const uses = db.prepare("SELECT src, kind, line, state, symbol FROM edges WHERE symbol = ? ORDER BY kind, src").all(name)
@@ -491,8 +564,15 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
       const absP = isAbsolute(String(p)) ? resolve(String(p)) : resolve(absRoot, String(p))
       readSet.add(normKey(absP))
     }
-    const merged = new Map() // normPath -> { path, lines, role }
-    const add = (item, subRoot = absRoot) => {
+    // 每个目标各留一份**分角色**的有序清单。`readingPack` 在单个目标内部已经排过序
+    // （文档打分、兄弟模块亲和、`docPriorityRank` 都在 `context-pack.mjs` 完成）——
+    // 所以这里不重新发明排序，只决定**多个目标之间怎么合并**。
+    // 旧实现把它们串成一条队列再从头截，于是 target#1 单独就填满全部格位（实测 N=1 得 8/10 行，
+    // N≥4 新增恒为 0）。改成按轮次交替取，「每个目标保底 1 格」自然成立。
+    const groups = []
+    const newGroup = () => ({ doc: [], standards: [], target: [], caller: [], sibling: [] })
+    let sawAny = false
+    const addTo = (group, item, subRoot) => {
       if (!item?.path) return
       const absItem = isAbsolute(item.path) ? resolve(item.path) : resolve(subRoot, item.path)
       const displayPath = slash(relative(absRoot, absItem)) || item.path
@@ -500,12 +580,20 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
       const kSub = normKey(item.path)
       const kAbs = normKey(absItem)
       if (readSet.has(kDisplay) || readSet.has(kSub) || readSet.has(kAbs)) return
-      if (!merged.has(kDisplay)) merged.set(kDisplay, { path: displayPath, lines: item.lines ?? 0, role: item.role })
+      sawAny = true
+      const role = PACK_ROLES.includes(item.role) ? item.role : "doc"
+      group[role].push({ path: displayPath, lines: item.lines ?? 0, role: item.role })
     }
 
-    for (const item of pinnedPack) add(item, absRoot)
+    // `pinnedPack`（显式 `repo_graph(context)` 登记的必读清单）单列一组排在首位：
+    // 轮转从它开始 ⇒ 四类格位都 pinned 优先、目标补足；但只有**文档格**把 pinned 单列（`PACK_PINNED_DOCS`），
+    // 所以「每个目标保底一格」只在文档那一面字面成立，目标/调用方/兄弟三类在 pinned 非空时会被挤占。
+    const pinnedGroup = newGroup()
+    pinnedGroup.pinned = true // 显式登记的必读清单单列 `PACK_PINNED_DOCS` 格，不与目标抢位置（见 `missingDocs` 处注释）
+    for (const item of pinnedPack) addTo(pinnedGroup, item, absRoot)
+    groups.push(pinnedGroup)
 
-    const targets = [...new Set(targetFiles.filter(Boolean))].slice(0, 3)
+    const targets = [...new Set(targetFiles.filter(Boolean))].slice(0, MAX_PACK_TARGETS)
     if (targets.length > 0) {
       const lease = graphLease ?? (ownLease = createGraphLease())
       let skipped = 0
@@ -516,25 +604,78 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
         const relInSub = slash(relative(subRoot, absT))
         const q = relInSub && !relInSub.startsWith("..") ? relInSub : t
         const res = await queryContextPack(subRoot, q, { maxColdFiles: 2500, graphLease: lease })
-        if (res?.skippedCold) { skipped++; coldFileCount = coldFileCount ?? res.fileCount ?? null; continue }
+        // 项目闸（批 #245）：**这里静默**，不置 `available:false`。被动通道是「无开关、每次搜索都跑」的，
+        // 而非项目目录是常态不是故障 —— 在临时目录与草稿目录里每次搜索都讲一段「去声明它」，等于把讲座
+        // 塞进最普通的操作。同文件既有先例就是静默：`read` 的图谱头对落 `unlayered` 的文档档不出头。
+        // 拒因只给显式调用（六动作），那里是用户主动问图谱要东西，欠他一个答案。
+        if (res?.notProject || res?.skippedCold) {
+          if (res?.skippedCold) { skipped++; coldFileCount = coldFileCount ?? res.fileCount ?? null }
+          continue
+        }
         if (res?.ok && Array.isArray(res.readingPack)) {
-          for (const item of res.readingPack) add(item, subRoot)
+          const g = newGroup()
+          for (const item of res.readingPack) addTo(g, item, subRoot)
+          groups.push(g)
         }
       }
       // 全部目标都因冷仓被跳过 ⇒ 图没用成；否则图能用，`null` 就是「确实没有关联面」。
+      // 项目闸跳过的目标不计入 `skipped`、也不置任何 reason（需求 F3：被动通道对「不在项目里」
+      // 静默 —— 冷仓的出路是建图、非项目的出路是声明，两者都不该出现在被动面上；同文件既有先例
+      // = `read` 图谱头对 `unlayered` 文档档不出头。评审轮次 1 🔴#1∥#2：`notProjectCount` 未声明
+      // 曾致被动面四链全断，整支删除即修复）。
       note(skipped >= targets.length
         ? { available: false, reason: "cold-skipped", fileCount: coldFileCount }
         : { available: true })
     }
 
-    if (merged.size === 0) return null
-    const items = [...merged.values()]
-    const missingDocs = items.filter((x) => x.role === "doc").slice(0, 3)
-    const missingTargets = items.filter((x) => x.role === "target").slice(0, 2)
-    const missingCallers = items.filter((x) => x.role === "caller").slice(0, 3)
-    const missingSiblings = items.filter((x) => x.role === "sibling").slice(0, 2)
+    if (!sawAny) return null
+
+    // 轮转取：第 r 轮让每个目标各出它第 r 个该角色条目。同一路径在多目标重复出现时只保留
+    // 最先被取到的那次（`seen` 全局一份、跨角色也去重，先取的胜出）。
+    const seen = new Set()
+    const pick = (role, n, onlyPinned = null) => {
+      const lists = groups.filter((g) => (onlyPinned === null ? true : Boolean(g.pinned) === onlyPinned)).map((g) => g[role] ?? [])
+      const maxLen = lists.reduce((m, l) => Math.max(m, l.length), 0)
+      const out = []
+      for (let r = 0; r < maxLen && out.length < n; r++) {
+        for (const l of lists) {
+          const it = l[r]
+          if (!it) continue
+          const k = normKey(it.path)
+          if (seen.has(k)) continue
+          seen.add(k)
+          out.push(it)
+          if (out.length >= n) break
+        }
+      }
+      return out
+    }
+
+    // 标准层（role="standards"）与需求/设计档同归 `missingDocs`：对护栏消费者它们都是「动笔前该读的
+    // 权威文档」。标准层先取并占一格保底 —— 它排在需求/设计档之后，若按顺序截会被几份 design 全挤掉
+    // （实测本仓 planning-step.mjs 正是如此），而它恰恰是最容易整个被漏掉、又必须读的一层。
+    // 文档格由三段构成：pinned 独享 `PACK_PINNED_DOCS` 格（不与目标抢）+ 每个目标保底一格 + 标准层保底一格。
+    // 假设让 pinned 挤进同一条轮转，成本会全落在**最后一个**目标上 —— 实测 pinned=2 时第 4 个
+    // 跳域目标的设计档被挤掉，「每个目标保底一格」这句话就不成立了。
+    const pinnedDocs = pick("doc", PACK_PINNED_DOCS, true)
+    // 标准层那一格的来源按「pinned 优先、目标兜底」取：只取目标组会把 pinned 里显式登记的标准层
+    // 整条丢掉（`addTo` 会把它记进 pinned 组，`pick(..., false)` 再也看不到它）。全程最多 1 格。
+    const pinnedStd = pick("standards", 1, true)
+    const stdDocs = pinnedStd.length > 0 ? pinnedStd : pick("standards", 1, false)
+    // pinned 只取 `PACK_PINNED_DOCS` 格：`PACK_DOCS` 恰好等于「每目标 1 + 标准层 1 + pinned 预留」
+    // （`PACK_DOCS = PACK_DOCS_MIN + PACK_PINNED_DOCS`），余量为零。让溢出继续抢格就等于用
+    // 「上一轮登记的旧清单」顶掉「本轮目标的所属设计档」—— 实测 pinned=3 起目标就开始掉格、
+    // pinned=6 时目标文档整列归零，那条「每个目标保底一格」直接失效。
+    // 溢出也**不静默丢掉**：数出被截份数交给 `graphMissingRows` 报（P1-5 输出诚实性）。
+    const docBudget = Math.max(0, PACK_DOCS - stdDocs.length)
+    const targetDocs = pick("doc", Math.max(0, docBudget - pinnedDocs.length), false)
+    const missingDocs = [...pinnedDocs, ...targetDocs, ...stdDocs]
+    const pinnedTruncated = Math.max(0, pinnedGroup.doc.length - pinnedDocs.length)
+    const missingTargets = pick("target", PACK_TARGETS_OUT)
+    const missingCallers = pick("caller", PACK_CALLERS)
+    const missingSiblings = pick("sibling", PACK_SIBLINGS)
     if (missingDocs.length + missingTargets.length + missingCallers.length + missingSiblings.length === 0) return null
-    return { missingDocs, missingTargets, missingCallers, missingSiblings }
+    return { missingDocs, missingTargets, missingCallers, missingSiblings, pinnedTruncated }
   } catch (error) {
     note({ available: false, reason: "error", message: error?.message || String(error) })
     return null
@@ -543,7 +684,10 @@ export async function getMissingReadingPack(root, { targetFiles = [], fullReadFi
   }
 }
 
-const INPUT_PATH_RE = /(?:^|[\s`"'(\[（【：:,，])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|md))(?=$|[\s`"')\]）】。，,；;:?])/gu
+// 后缀清单与 `doc-graph/md-parsers.mjs` 的 `DOC_PATH_RE` 同口径（同一张扩展名表的投影；扩展名表的真源
+// 是 `code-parsers.mjs` 的 `CODE_EXTENSIONS` ∥ `DOC_EXTENSIONS`）—— 这里漏一个，
+// 用户口述那个扩展名的路径就不会预热图谱（评审 33818822 第 1 轮 🟡#1）。
+const INPUT_PATH_RE = /(?:^|[\s`"'(\[（【：:,，])([A-Za-z0-9_.\-][A-Za-z0-9_.\-/]*\.(?:mjs|cjs|js|jsx|ts|tsx|py|cs|go|rs|sql|c|h|cc|cpp|cxx|hpp|hxx|java|md))(?=$|[\s`"')\]）】。，,；;:?])/gu
 const INPUT_SYMBOL_RE = /`([A-Za-z_][A-Za-z0-9_]{3,60})`|\b([a-z][a-z0-9]+[A-Z][A-Za-z0-9_]{1,50}|[A-Z][a-z0-9]+[A-Z][A-Za-z0-9_]{1,50}|[a-z][a-z0-9]+_[a-z0-9_]{2,50})\b/g
 const INPUT_STOPWORDS = new Set(["true", "false", "null", "undefined", "async", "await", "return", "const", "function", "class", "import", "export"])
 
@@ -603,9 +747,10 @@ export async function getTurnZeroGraphPack(root, inputText, fullReadFiles = new 
       const isProc = processDocPredicate(projRoot)
       const { db, skippedCold } = await lease.sync(projRoot, { maxColdFiles: 2500 })
       if (skippedCold || !db) continue
+      const layerTable = (await resolveLayerContext(projRoot))?.layerTable ?? null
       for (const q of candidates) {
         if (matchedAbsPaths.length >= 2) break
-        const resolved = resolveTargetInDb(db, q, isProc)
+        const resolved = resolveTargetInDb(db, q, isProc, { layerTable })
         // Turn 0 仅采纳高置信度命中（exact / suffix / symbol），不采纳宽泛 substring / tokens
         if (resolved.kind === "file" && (resolved.matchTier === "exact" || resolved.matchTier === "suffix" || resolved.matchTier === "symbol") && resolved.file?.path) {
           const absHit = resolve(projRoot, resolved.file.path)

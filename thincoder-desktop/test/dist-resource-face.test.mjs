@@ -4,14 +4,12 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import {
-  RESOURCE_DIRS, RESOURCE_EXPECT, repoMarkdownFace, resourceCount,
-} from "../scripts/dist-resource-face.mjs"
+import { repoMarkdownFace } from "../scripts/dist-resource-face.mjs"
 
 const work = mkdtempSync(join(tmpdir(), "desktop-dist-resources-"))
 after(() => rmSync(work, { recursive: true, force: true }))
 
-test("资源面递归包含 prompts/knowledge 与 knowledge，摘要以相对路径为键", () => {
+test("资源面递归包含根档与子目录、以相对路径为键、非 Markdown 不入集合", () => {
   mkdirSync(join(work, "prompts", "knowledge", "nested"), { recursive: true })
   mkdirSync(join(work, "knowledge", "guides"), { recursive: true })
   writeFileSync(join(work, "prompts", "root.md"), "root")
@@ -21,16 +19,23 @@ test("资源面递归包含 prompts/knowledge 与 knowledge，摘要以相对路
 
   const prompts = repoMarkdownFace(work, "prompts")
   assert.deepEqual([...prompts.keys()].sort(), ["knowledge/nested/item.md", "root.md"])
-  assert.equal(resourceCount("prompts", prompts), 1, "prompts 固定档数只算根档")
   assert.deepEqual([...repoMarkdownFace(work, "knowledge").keys()], ["guides/item.md"])
-  assert.deepEqual(RESOURCE_DIRS, ["prompts", "tool-docs", "knowledge"])
 })
 
-test("当前 core 的递归资源集合与固定根档/工具档口径一致", () => {
+test("摘要随内容变（sha256 锁的是字节，不是路径）", () => {
+  mkdirSync(join(work, "hashes"), { recursive: true })
+  writeFileSync(join(work, "hashes", "a.md"), "one")
+  const first = repoMarkdownFace(work, "hashes").get("a.md")
+  writeFileSync(join(work, "hashes", "a.md"), "two")
+  const second = repoMarkdownFace(work, "hashes").get("a.md")
+  assert.notEqual(first, second)
+})
+
+test("当前 core 的三个资源目录都取到递归集合（档数取实读、不作字面）", () => {
   const core = fileURLToPath(new URL("../../thincoder-core", import.meta.url))
   const prompts = repoMarkdownFace(core, "prompts")
-  assert.equal(resourceCount("prompts", prompts), RESOURCE_EXPECT.prompts)
+  assert.equal(prompts.size > 0, true)
   assert.equal([...prompts.keys()].some((name) => name.startsWith("knowledge/")), true)
-  assert.equal(resourceCount("tool-docs", repoMarkdownFace(core, "tool-docs")), RESOURCE_EXPECT["tool-docs"])
+  assert.equal(repoMarkdownFace(core, "tool-docs").size > 0, true)
   assert.equal(repoMarkdownFace(core, "knowledge").size > 0, true)
 })

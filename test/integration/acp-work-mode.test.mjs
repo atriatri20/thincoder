@@ -27,7 +27,7 @@ import { fakeAnthropic } from "./fixtures/anthropic-endpoint.mjs"
 import { startCli } from "./fixtures/acp-cli.mjs"
 
 const SCENE_TIMEOUT_MS = 240_000
-const WORK_MODES = ["tiny", "normal", "engineering"]
+const WORK_MODES = ["tiny", "normal", "engineering", "tangping", "naked"]
 
 /** configOptions 里 id=workMode 的现值（新/load/resume/通知共用同一投影）。 */
 const workModeOf = (configOptions) => configOptions?.find((o) => o.id === "workMode")?.currentValue

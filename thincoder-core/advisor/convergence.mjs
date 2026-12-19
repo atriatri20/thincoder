@@ -49,6 +49,16 @@ export function buildConvergenceInstructions(round, scopeFiles = null) {
  * @returns {string} the convergence message
  */
 export function buildConvergenceBody(p, response, round, scopeFiles) {
+  // Explicit guards (2026-12-14): same throw-on-missing discipline as
+  // messages.mjs (buildDesignApprovalBlock / requireBatchBrief) — a null prior
+  // or a round below 2 would otherwise render as "null" / "Round null" in the
+  // message body with no failure. Misuse fails loudly at the builder.
+  if (typeof p !== "string" || !p) {
+    throw new TypeError("buildConvergenceBody: p must be the full prior review output (non-empty string) — the prior output is the only complete verification list and is never defaulted")
+  }
+  if (!Number.isInteger(round) || round < 2) {
+    throw new TypeError("buildConvergenceBody: round must be an integer >= 2 — round 1 is the full review, not a verification round (a caller at round 1 must build a fresh-review message instead)")
+  }
   const label = round === 2 ? "Verify Prior Table + Flag New Issues" : "Strict Verification"
   const reminder = round === 2
     ? "verify every item in the prior review output and flag only obvious new issues introduced by the fixes"
@@ -56,8 +66,13 @@ export function buildConvergenceBody(p, response, round, scopeFiles) {
   const parts = [
     `## Round ${round} — ${label}`,
     "",
-    `[System reminder: this is round ${round} of the convergence protocol. ` +
-      `The system prompt for this round has already narrowed the review scope — follow it: ${reminder}.]`,
+    // Plain "System reminder:" form, no brackets (2026-12-14): advisor.mjs's
+    // transport convention keeps review messages bracket-free — some
+    // OpenAI-compatible servers parse '['-prefixed content as structured data
+    // (see prepareAdvisorMessages). This line sits mid-message today, but the
+    // convention is about the whole message staying a plain string.
+    `System reminder: this is round ${round} of the convergence protocol. ` +
+      `The system prompt for this round has already narrowed the review scope — follow it: ${reminder}.`,
     "",
     // Prior review output IS in the context (decision 2026-08-08): the FULL
     // verbatim output of the last review — the only complete verification list.
@@ -95,6 +110,13 @@ export function buildConvergenceBody(p, response, round, scopeFiles) {
  * @returns {string} the reference block
  */
 export function buildPriorReviewBlock(p, response) {
+  // Same guard family as buildConvergenceBody (2026-12-14 review, same-batch
+  // fix): the design branch's `p` comes from the same derivation
+  // (prior ?? _lastAdvisorOutput) and a non-string would silently render as
+  // "[object Object]" in the reference block — fail loudly at the builder.
+  if (typeof p !== "string" || !p) {
+    throw new TypeError("buildPriorReviewBlock: p must be the full prior review output (non-empty string) — the design branch's prior is a reference, never defaulted")
+  }
   return [
     "## Prior Review Output (previous round — reference, not the verification list)",
     p,

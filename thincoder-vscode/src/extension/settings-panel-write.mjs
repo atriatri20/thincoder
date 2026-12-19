@@ -86,7 +86,7 @@ export function saveAgentSettingsFromPanel(payload) {
     if (caps === null || caps === undefined) {
       patch.contextCaps = undefined
     } else if (typeof caps !== "object" || Array.isArray(caps)) {
-      return "agent.contextCaps expects an object { tiny, normal, engineering } of positive integers in K"
+      return `agent.contextCaps expects an object of per-work-mode keys (${WORK_MODES.join(" / ")}) of positive integers in K`
     } else {
       // 键集闭集 = `WORK_MODES`：表外档名整载荷零写（与桌面端 `_checkContextCapsTable` 同判）。
       for (const key of Object.keys(caps)) {
@@ -105,17 +105,19 @@ export function saveAgentSettingsFromPanel(payload) {
   }
   if (payload.verifyGuard !== undefined) patch.verifyGuard = !!payload.verifyGuard
   if (payload.autoThink !== undefined) patch.autoThink = !!payload.autoThink // 显式布尔写（false 亦写——同 verifyGuard 式）
-  // #1420 #1465（PROMPT-SYSTEM.md §6.24 §6.27）：注入开关三键——显式布尔写（false 亦写；默认 true）
+  // #1420 #1465 #262（PROMPT-SYSTEM.md §6.24 §6.27）：注入开关四键——显式布尔写（false 亦写；默认 true）
   if (payload.injectProjectRules !== undefined) patch.injectProjectRules = !!payload.injectProjectRules
   if (payload.injectDocs !== undefined) patch.injectDocs = !!payload.injectDocs
   if (payload.injectMemories !== undefined) patch.injectMemories = !!payload.injectMemories
-  // 规划步（CONFIG.md §5.7 / AGENT-LOOP.md §7.3）：enabled 与 intervalTurns 两键。
-  // 空控件 = 不回写（键不落盘 = 缺省生效）。值域 = 核谓词 `positiveIntValue`，非正整 ⇒ 整载荷零写并点名该键。
+  if (payload.injectGraphHints !== undefined) patch.injectGraphHints = !!payload.injectGraphHints
+  // 规划步（CONFIG.md §5.7 / AGENT-LOOP.md §7.3）：enabled / intervalTurns / model / reasoningEffort 四键。
+  // 空控件 = 不回写（键不落盘 = 缺省生效）。intervalTurns 值域 = 核谓词 `positiveIntValue`，非正整 ⇒ 整载荷零写并点名该键。
+  // model（`provider:model` 复合串或裸模型名）/ reasoningEffort：空串 = 不回写（继承会话）。
   // 盘上 `false` 简写（=关）的播种不在这里做：`prev` 在写窗口内取（见下方 `vscPersistRaw`），两次读之间不丢对端写。
   if (payload.planningNextMoves !== undefined) {
     const pn = payload.planningNextMoves
     if (pn === null || typeof pn !== "object" || Array.isArray(pn)) {
-      return "agent.planningNextMoves expects an object { enabled, intervalTurns }"
+      return "agent.planningNextMoves expects an object { enabled, intervalTurns, model, reasoningEffort }"
     }
     const fields = {}
     if (typeof pn.enabled === "boolean") fields.enabled = pn.enabled
@@ -125,6 +127,13 @@ export function saveAgentSettingsFromPanel(payload) {
       if (turns === null) return "agent.planningNextMoves.intervalTurns must be a positive integer"
       fields.intervalTurns = turns
     }
+    // model 三态（同 reasoningEffort）：非空串 = 写；`null` = **显式删键**（回继承会话模型）；缺键 = 不动。
+    // 哨兵 `null` 经下方 `vscPersistRaw` 规划步播种面逐键 `delete`——空串会被当「不写」，旧值存活。
+    if (pn.model === null) fields.model = null
+    else if (typeof pn.model === "string" && pn.model.trim() !== "") fields.model = pn.model.trim()
+    // reasoningEffort 三态：非空串 = 写；`null` = **显式删键**（回继承会话）；缺键 = 不动。
+    if (pn.reasoningEffort === null) fields.reasoningEffort = null
+    else if (typeof pn.reasoningEffort === "string" && pn.reasoningEffort.trim() !== "") fields.reasoningEffort = pn.reasoningEffort.trim()
     patch.planningNextMoves = fields
   }
   if (payload.consultTurns != null) patch.consultTurns = Number(payload.consultTurns) || undefined
@@ -212,7 +221,11 @@ export function saveAgentSettingsFromPanel(payload) {
     if (patch.planningNextMoves !== undefined) {
       const current = raw.agent?.planningNextMoves
       const prev = current === false ? { enabled: false } : current && typeof current === "object" && !Array.isArray(current) ? current : {}
-      applyAgentPatch(raw, { ...patch, planningNextMoves: { ...prev, ...patch.planningNextMoves } })
+      const merged = { ...prev, ...patch.planningNextMoves }
+      // `null` = 显式删键（回继承会话）——`applyAgentPatch` 的 null 判据只到顶层，这里对子键补一刀，
+      // 否则 `{...prev, ...fields}` 会把 `reasoningEffort: null` 留在盘上（读面会读成「已配 null」）。
+      for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k]
+      applyAgentPatch(raw, { ...patch, planningNextMoves: merged })
       return
     }
     applyAgentPatch(raw, patch)

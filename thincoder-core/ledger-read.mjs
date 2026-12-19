@@ -18,7 +18,7 @@
  */
 import { basename } from "node:path"
 
-import { ledgerQuery } from "./ledger-cmd.mjs"
+import { ledgerCount, ledgerQuery } from "./ledger-cmd.mjs"
 import { discoverFamily } from "./ledger.mjs"
 import { DATA_COLUMNS } from "./ledger-migrate.mjs"
 import { openLedger, resolveLedgerRoot } from "./ledger-db.mjs"
@@ -60,6 +60,41 @@ export function ledgerExport({ cwd, family = false, full = false } = {}) {
     try { const item = readProject(p.root, full, anchor); if (item) projects.push(item) } catch { /* 不可读跳过 */ }
   }
   return { projects }
+}
+
+// ── 工具面族查询（2026-12-04 ledger-family-scope 批 · 台账 #144） ─────────────────
+// `ledger` 工具面的 `scope:"family"` 后端：范围 = `discoverFamily` 发现序。
+// 落本档而非 `ledger-cmd.mjs`：后者被 `ledger.mjs` 静态 import，再反向 import `discoverFamily` 会成环；
+// 本档已静态入 `ledger.mjs`（D-11 先例）。工具面经**动态 import** 取本档（避环比 `ledger.mjs` 那条更长）。
+
+/** 族范围逐项骨架（收敛「发现序枚举 + 界外判 + 不可读捕获」三点，两导出各传自己的读函数）：
+ *  - **界外项**（`resolveLedgerRoot(root, anchor)` 返 null——锚是项目根时会枚举到 `dirname(anchor)` 的兄弟项目，
+ *    它们在锚界之外）：落 `skipped`，**不给空结果**（不以「零行」冒充「无账」——`LEDGER.md` §7.3
+ *    「不把未知显示成零」）。
+ *  - **不可读**（坏库 / 打不开）：抛 ⇒ 捕获落 `skipped`，`why` = 报错文案原文。
+ *  - 读函数正常返回（含库不在的合法「无账」）⇒ 入 `projects`（与单项目面同形）。 */
+function forEachFamilyMember(anchor, read) {
+  const projects = [], skipped = []
+  for (const p of discoverFamily(anchor).projects) {
+    const name = basename(p.root)
+    if (resolveLedgerRoot(p.root, anchor) === null) { skipped.push({ root: p.root, name, why: "界外" }); continue }
+    try { projects.push({ root: p.root, name, ...read(p.root) }) } catch (e) { skipped.push({ root: p.root, name, why: String(e?.message ?? e) }) }
+  }
+  return { projects, skipped }
+}
+
+/** 族范围逐项读（`skipped` 语义见 `forEachFamilyMember`）。 */
+export function ledgerQueryFamily({ cwd, boundary, status = null, kind = null, board = null, trigger = null, task_book = null, now = Date.now() } = {}) {
+  const anchor = cwd
+  return forEachFamilyMember(anchor, (root) => ({
+    rows: ledgerQuery({ cwd: root, boundary: anchor, status, kind, board, trigger, task_book, now }),
+  }))
+}
+
+/** 族范围逐项计数（同 `ledgerQueryFamily` 的界外 / 不可读处置；每项形 = `ledgerCount` 回包 + `root` / `name`）。 */
+export function ledgerCountFamily({ cwd, boundary, task_book = null } = {}) {
+  const anchor = cwd
+  return forEachFamilyMember(anchor, (root) => ledgerCount({ cwd: root, boundary: anchor, task_book }))
 }
 
 /** CLI 命令 usage（冻结形——§3.1；解析错入 stderr）。 */

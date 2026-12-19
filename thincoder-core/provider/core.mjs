@@ -165,14 +165,14 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
   // （CONFIG.md §6.3）。格式分派之前：四 transport ∕ 续写 ∕ advisor ∕ 子代理 ∕ 压缩同享；
   // 未设 ∕ 空串 ∕ 畸形 ⇒ 此处抛错（点名变量，无回退）。
   provider = resolveProviderSecrets(provider)
-  // #1063（PROVIDER.md §6.23）：缺钥前置守卫——trim 空 ⇒ 可读错误 + **零请求**（先于 rateGate ∥
+  // #1063（PROVIDER.md §9 onWait 与凭证）：缺钥前置守卫——trim 空 ⇒ 可读错误 + **零请求**（先于 rateGate ∥
   // 全部 fetch）。单点覆盖四 transport（openai ∥ anthropic ∥ google ∥ responses）与续写 ∕ advisor ∕
   // 子代理 ∕ consult 全链；四档凭据位不各自加守卫（避判据增殖）。
   const apiKey = typeof provider?.apiKey === "string" ? provider.apiKey.trim() : ""
   if (!apiKey) throw new Error(`API key missing for provider "${provider?.name ?? provider?.model ?? "unknown"}" — configure it in Settings (Providers) or ~/.thincoder/config.json`)
   // Sanitize BEFORE format dispatch — image poisoning bricks anthropic/google sessions
   // the same way it bricks OpenAI-format ones (all raster-only).
-  // providerSpec: spec with the context resolution chain (PROVIDER.md §6.15) — the
+  // providerSpec: spec with the context resolution chain (PROVIDER.md §6 窗口解析链：五层) — the
   // window/clamping logic below reads the resolved value where it matters. 2026-12-03 批：
   // 模型窗口声明住设置层顶层（`settings.modelContext`），经 `opts.settings` 传入，不读 provider 条目。
   const spec = providerSpec(provider, settings)
@@ -188,6 +188,16 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
   // objects through verbatim (only the OpenAI path ran escapeMessages). Copy-on-write:
   // history keeps the fields, the request never sees them.
   messages = stripLocalMessageFields(messages)
+  // Gitee #IKUP8F ∥ #IKK23Y：工具参数 JSON 护栏——历史里非法的 `function.arguments` 会让严格网关
+  // （DeepSeek 等）对**整个请求**做 JSON 校验后 400，且该会话此后每轮必拒、只能重开。只改发送副本。
+  const argsRepair = sanitizeToolArguments(messages)
+  messages = argsRepair.messages
+  if (argsRepair.repaired > 0) {
+    logEvent("llm:tool-args:repaired", { provider: provider?.name, model: provider?.model, calls: argsRepair.repaired })
+  }
+  // Gitee #IKKR7R：单边超上限的图（DeepSeek 8192px）发送前换成占位——否则网关 400 拒整轮，
+  // 毒图还会永久驻留历史。spec.maxImageSide 可覆盖该上限（其它多模态 provider 各不相同）。
+  messages = capOversizedImages(messages, Number.isFinite(spec?.maxImageSide) && spec.maxImageSide > 0 ? spec.maxImageSide : undefined)
 
   // Format dispatch: delegate to non-OpenAI transports
   if (provider.format === "anthropic") {
@@ -221,7 +231,7 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
     return result
   }
   if (provider.format === "responses") {
-    // 2026-08-31：Responses API transport（PROVIDER.md §6.13）——双轨链在 transport 内部
+    // 2026-08-31：Responses API transport（PROVIDER.md §2.2 Responses 的状态化链）——双轨链在 transport 内部
     // 自行管理（provider._responsesChain），agent 层零改动。
     // round3 #3：配对归一化必须在此分派前（压缩/中断遗留的孤儿 tool 消息发向严格服务端会 400）
     messages = normalizeToolPairing(messages)
@@ -282,7 +292,7 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
     // D-14（MODEL-SPECS §9.6 · 批 2026-09-20-channel-onboarding）：effort 族非百炼渠道的
     // 「off 静默失效」——两端「关思考」发的是 `thinking:null` 标记（CLI cmd-think.mjs / VSC
     // reasoning-mode.mjs），该标记在 `if (modelParams?.thinking) body.thinking = …` 那支被 falsy 跳过 ⇒ 服务端默认想 on、不发任何思考字段
-    // = UI 显 OFF 实际在想（假告知，同 PROVIDER.md §6.12 先例）。`reasoning_effort:"none"` 是
+    // = UI 显 OFF 实际在想（假告知，同 PROVIDER.md §2.1 先例）。`reasoning_effort:"none"` 是
     // 实测唯一有效 off 路径（hy3 / seed：tok=0、rc 消失）。五 guard 面（MODEL-SPECS §9.9 B-5）：
     // 无枚举行（hy4-preview）透传不变 / 显式档优先只携该档（上支）/ 百炼 flash 同义多携 /
     // 枚举不含 "none" 者（kimi-k3）不发 / 含 "/" 路由形态名不发（复用 isRouter）。
@@ -294,7 +304,7 @@ async function chatImpl(provider, { messages, tools, onToken, onReasoning, onWai
   ) {
     body.reasoning_effort = "none"
   }
-  // enable_thinking — Bailian hybrid-thinking switch (PROVIDER.md §6.12): qwen3.x defaults to
+  // enable_thinking — Bailian hybrid-thinking switch (PROVIDER.md §2.1 四条 transport 的请求形制): qwen3.x defaults to
   // thinking ON, so an explicit off must send enable_thinking:false or the server keeps thinking.
   // NOT gated by isRouter: the whitelist keys on model prefix + Bailian host, not the model-ID slash.
   const enableThinking = resolveEnableThinking(provider, spec, modelParams)
@@ -422,7 +432,7 @@ export function buildContinuationMessages(messages, result, spec) {
 // Pre-send payload normalization lives in normalize.mjs (2026-08-31 extract,
 // TODO #2); re-exported so provider/index.mjs and tool-pairing.test.mjs keep
 // their import paths.
-import { stripImagesForTextModel, normalizeToolPairing, capHistoryImages, quarantineMalformedImages } from "./normalize.mjs"
+import { stripImagesForTextModel, normalizeToolPairing, capHistoryImages, quarantineMalformedImages, sanitizeToolArguments, capOversizedImages } from "./normalize.mjs"
 export { stripImagesForTextModel, normalizeToolPairing, quarantineMalformedImages }
 /** Merge tool calls from a retry/continuation into the accumulated result.
  *  2026-08-31 会诊 #7/#17：readSSE 输出的 tc 已 finalize（无 index 字段），
@@ -451,7 +461,7 @@ function mergeRetryToolCalls(result, toolCalls) {
   }
 }
 
-// listModels 已迁 provider/list-models.mjs（PROVIDER.md §6.16 M1——按 format 分派）：2026-09-10
+// listModels 已迁 provider/list-models.mjs（PROVIDER.md §5 规格——按 format 分派）：2026-09-10
 // 模型选择面重构——原 OpenAI-only 实现在此，迁出并扩 anthropic / google 两分支；
 // provider/index.mjs re-export 改指新文件——调用点零改。
 
@@ -471,7 +481,7 @@ async function requestWithRetry(provider, body, signal, onWait) {
       const opts = {
         method: "POST",
         headers: {
-          ...withUserAgent(provider.headers), // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §6.17）
+           ...withUserAgent(provider.headers), // 定制头 + 产品标识头（UA 不可被渠道覆盖——PROVIDER.md §8 请求头）
           "Content-Type": "application/json",
           Authorization: `Bearer ${provider.apiKey}`,
         },

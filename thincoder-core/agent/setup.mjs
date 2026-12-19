@@ -13,7 +13,7 @@ import {
 } from "./helpers.mjs"
 import { pushSessionHeadBlock, pushPeerReminder, pushInjections, pushTimeReminder, sessionOutlineOf } from "./setup-reminders.mjs"
 // 执行器版本：会话头那一行的版本要等一次探测（硬上限 `SHELL_VERSION_TIMEOUT_MS`），本档是唯一等它的地方。
-import { probeShellVersion, resolveShellIdentity, SHELL_VERSION_TIMEOUT_MS } from "../shell-identity.mjs"
+import { probeShellVersion, resolveShellIdentity, shellVersionLine, SHELL_VERSION_TIMEOUT_MS } from "../shell-identity.mjs"
 import { assembleFamilyTools } from "./family-tools.mjs"
 import { normalizeOrigin } from "../memory/origin.mjs"
 import { searchOrigins } from "../memory/code-search.mjs"
@@ -82,6 +82,13 @@ export function sortToolsByName(tools) {
 }
 
 /**
+ * 裸奔档工具白名单（台账 #271，2026-12-15 用户裁定）：`bash` ∥ `read_image` ∥ `websearch` 三件。
+ * 后两件靠 bash 实现不了（图像输入不经 bash 到得了模型、联网检索不是 shell 命令）——
+ * 白名单在合成处消费（`prepareRun` 的 naked 支），加一件工具只改这一张表。
+ */
+export const NAKED_TOOL_WHITELIST = new Set(["bash", "read_image", "websearch"])
+
+/**
  * Prepare an agent run: inject context, build system prompt, inject tools.
  * Returns all state needed by the main loop, and writes initialization messages into agent.history.
  */
@@ -99,6 +106,13 @@ export async function prepareRun(agent, input, callbacks, {
   const mode = resolveWorkMode(agent.config?.agent)
   if (agent.config) setConfigWorkMode(agent.config, mode)
   const tiny = mode === "tiny"
+  // 躺平档（台账 #263）：系统提示词只留一句人格申明（`persona-tangping.md` 单槽）∥ 只注工具 ∥
+  // 全部被动注入关闭——文档 ∥ 项目规则 ∥ 记忆三开关在此强制为关（先于用户配置判据），
+  // 依赖大纲不构建；规划步与图谱被动提示的闸在各自消费点（planning-step ∥ turn-loop ∥ dispatch-run）。
+  const tangping = mode === "tangping"
+  // 裸奔档（台账 #264）：躺平档的全部闸 + 工具表白名单三件（#271：`bash` ∥ `read_image` ∥ `websearch`，
+  // 见下方工具合成行的 naked 支）——「不光提示词只有一句，工具面也只给白名单那几件，其余都不提供」。
+  const naked = mode === "naked"
   // 会话头块里的依赖大纲正文（最贵的一项）：只在 depth 0 构建，新建与续跑各构一次（见下方 depth-0 块）。
   // 声明在这里是因为它在 `if (!resume)` 之外被消费：下面的会话头块写入不判 depth。
   let outline = ""
@@ -107,11 +121,11 @@ export async function prepareRun(agent, input, callbacks, {
   const threshold = resolveCompactThreshold(agent.config?.agent?.compactThreshold, agent.provider, agent.config).value
   // 注入开关（PROMPT-SYSTEM.md §6.24 · 台账 #1420）：判据 `!== false`（缺省 = 现行为零变）——
   // 逐 run 现读 `agent.config` ⇒ `settings` 工具 ∕ `/config` 写入后本会话下一次组装即生效。
-  const injectDocs = !tiny && agent.config?.agent?.injectDocs !== false
+  const injectDocs = !tiny && !tangping && !naked && agent.config?.agent?.injectDocs !== false
   // 2026-10-15（PROMPT-SYSTEM.md §6.27 · 台账 #1465）：项目指令块独立开关——与 `injectDocs`
   // 完全正交（用户 05:05 裁）；判点 = 下方 `projectRules` 装配支（原读 `injectDocs` ⇒ 换读本变量）。
-  const injectProjectRules = agent.config?.agent?.injectProjectRules !== false
-  const injectMemories = !tiny && agent.config?.agent?.injectMemories !== false
+  const injectProjectRules = !tangping && !naked && agent.config?.agent?.injectProjectRules !== false
+  const injectMemories = !tiny && !tangping && !naked && agent.config?.agent?.injectMemories !== false
 
   agent._lastPromptTokens = null
   agent._usageAt = null
@@ -181,14 +195,15 @@ export async function prepareRun(agent, input, callbacks, {
     pushReal(agent, { role: "user", content: input })
   }
   // SESSION.md §6.11: per-turn transient reminders — ONE block per turn, pasted onto the turn's user message
-  // (A 段其余 9 格并成一块，见 `context-push.mjs` 的 `assembleRequestMessages`)。
+  // (A 段其余 8 格并成一块，见 `context-push.mjs` 的 `assembleRequestMessages`)。
   // R10 L1 (MULTI-INSTANCE-COLLAB §2a.4 D-L1a): peer-instance reminder right after the depth-0 gate.
   // A 段的块内次序由 `INJECT_SLOTS` 决定（`peer` 在 `time` 之前），本处只决定“谁先取”：`peer` 先、`time` 后。
   if (depth === 0) {
     await pushPeerReminder(agent)
     // 依赖大纲：会话头块里最贵的一项。构建坐在这里而不是 `if (!resume)` 里——续跑那一趟装回的线上没有块，
-    // 正需要重算一次；新建与续跑各构一次，`tiny` 档由 `sessionOutlineOf` 自己跳过。
-    outline = await sessionOutlineOf(agent)
+    // 正需要重算一次；新建与续跑各构一次，`tiny` 档由 `sessionOutlineOf` 自己跳过；
+     // `tangping` 档在调用点直接跳过（最贵的一项，与「只注工具」相悖）；`naked` 同判（#264）。
+     outline = tangping || naked ? "" : await sessionOutlineOf(agent)
   }
   // A1（§2.5——端壳编辑器上下文注入，序位 = env/peer 之后、time 之前）：端采集内容写 A 段 `editor` 格
   // （N 条并成一条，条间换行）；缺省 null ⇒ 零行为。
@@ -206,7 +221,10 @@ export async function prepareRun(agent, input, callbacks, {
   // 自己的一份块（depth>0 的 `outline` 是空串，块因此没有大纲那两段）。
   // 执行器版本在写块之前等一次：只在进程内第一次跑时起子进程，此后命中缓存零等待；超时也只有 1200 ms，
   // 到时只写名字（探不到不拦 run）。压缩后的头块重建（`context.mjs` 的 `applyCompression`）不等待，读缓存。
-  await probeShellVersion(resolveShellIdentity(agent?.config?.shell ?? null), { timeoutMs: SHELL_VERSION_TIMEOUT_MS })
+  // 消费方有两个（台账 #273）：会话头 `· Shell:` 行 ∥ naked 档下 bash 描述的身份锚行（naked 关了会话头，
+  // 描述是那行真话的唯一落点）——探测非白付，注记点名两个消费方。
+  const shellIdentity = resolveShellIdentity(agent?.config?.shell ?? null)
+  await probeShellVersion(shellIdentity, { timeoutMs: SHELL_VERSION_TIMEOUT_MS })
   pushSessionHeadBlock(agent, { outline })
 
   // task/plan tools are injected with the main loop; subagent/skill/goal/verify only at top level
@@ -223,12 +241,27 @@ export async function prepareRun(agent, input, callbacks, {
     // 参数面——缺省 undefined ⇒ 核默认形态逐字零变，CLI ∕ desktop 不传即零变）。
     decorate: toolDecorate,
   })
-  // 两段式：绑定值（基础集）→ 家族段 → caller 注入面（§2.3F 不相交义务在注入方），再按名码点排序保前缀缓存稳定。
-  const tools = sortToolsByName([...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])])
-  // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode；`agent._role === "consult"` 取完整档
+  // 三段工具来源（绑定值 ∥ 家族段 ∥ caller 注入面）合成一次；裸奔档的过滤与排序各只一处（评审 #4：
+  // 同段表达式抄两遍 ⇒ 改工具来源时静默漏改另一支）。
+  const allTools = [...agent.tools, ...familyTools, ...(Array.isArray(extraTools) ? extraTools : [])]
+  // 裸奔档（台账 #264 起只留 `bash`；#271 扩为三件白名单 `NAKED_TOOL_WHITELIST`）——
+  // 用户裁「连工具也只注入一个 bash」后又裁「read_image 与 websearch 靠 bash 实现不了，开放」。
+  // 过滤点取在合成处（而非各注册表）：`agent.tools` ∥ 家族段 ∥ `extraTools` 三面一网收尽，
+  // 端侧（VSC/desktop）自持的工具清单同被闸住——端差不得成为「多给一个工具」的口子。
+  const tools = sortToolsByName(naked && depth === 0 ? allTools.filter((t) => NAKED_TOOL_WHITELIST.has(t?.name)) : allTools)
+  // 工具描述按档装配（设计 TOOLS §1）：主链取会话现读的 mode（naked 档走描述装配的 naked 支——
+  // 锚行删去、展开面不内联，描述只剩常驻面用途句，2026-12-15 用户裁定「什么也没有」）；
+  // `agent._role === "consult"` 取完整档
   // ——consult 与主链共用这处装配，取会话档就等于把 requirements §9.1「独立基底不被极简装配改写」撤掉。
   const toolMode = agent._role === "consult" ? "normal" : mode
-  const toolSchemas = tools.map((tool) => toOpenAISchema(tool, toolMode))
+  // 执行器身份行（台账 #273，2026-12-15 用户裁定方案 B）：bash 工具的描述携带当次实测身份——
+  // 母版里的 {{identity:shell-line}} 锚行在装配处替换，**五档全传**（naked 也生效：身份是事实陈述，
+  // 不是槽外注入，不违反 #270「什么也没有」裁定）；治「工具名叫 bash、执行器是 PowerShell」的模型误判。
+  // 其余工具不传 opts ⇒ 描述逐字零变（toOpenAISchema 第三参缺省 = 现行行为）。
+  const bashIdentityLine = shellVersionLine(shellIdentity)
+  const toolSchemas = tools.map((tool) =>
+    tool.name === "bash" ? toOpenAISchema(tool, toolMode, { shellIdentityLine: bashIdentityLine }) : toOpenAISchema(tool, toolMode),
+  )
   const toolByName = new Map(tools.map((t) => [t.name, t]))
   agent._onTaskUpdate = callbacks.onTaskUpdate
 
@@ -244,12 +277,19 @@ export async function prepareRun(agent, input, callbacks, {
   // 工程子代理角色判定（家族段迁出 `./family-tools.mjs` 后本处保留——下方 prompt 场景映射
   // 消费；矩阵内的同判在单源档内。）
   const engChildRole = depth > 0 && (agent._role === "eng-coder" || agent._role === "eng-designer") ? agent._role : null
+  // 场景判定：consult 恒优先（特殊模块自含基底）∥ 躺平档主会话（depth 0）走单句场景——
+  // mode 与 engineering 布尔互斥（`setConfigWorkMode` 派生），两分支不可能同中；
+  // 子代理（depth > 0）不受躺平档影响——各角色照自己的场景表装配（躺平档管的是主会话的提示词面）。
   const { prompt: base, warnings: slotWarnings } = assemblePrompt(
     agent._role === "consult"
       ? "consult"
-      : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
-        ? (engChildRole ?? "engineering")
-        : (depth === 0 ? "normal" : agent._role ?? "normal"),
+      : tangping && depth === 0
+        ? "tangping"
+        : naked && depth === 0
+          ? "naked"
+          : (depth === 0 || engChildRole) && agent.config?.agent?.engineering
+          ? (engChildRole ?? "engineering")
+          : (depth === 0 ? "normal" : agent._role ?? "normal"),
     mode,
     { tools: toolByName },
   )

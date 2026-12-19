@@ -29,7 +29,7 @@ import { existsSync, readFileSync, renameSync, statSync } from "node:fs"
 
 import { getSessionId, loadManifest, saveManifest, slotDigest, slotPath, writeSessionFile, sessionEnd } from "./session-slots.mjs"
 import { loadSlotFile, isLegacyTransient } from "./session.mjs"
-// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §3.1）：走核日志单一通道 `logEvent`。
+// 槽事件（docs/core/design/SESSION-OBSERVABILITY.md §1）：走核日志单一通道 `logEvent`。
 import { logEvent } from "./log.mjs"
 // token 形态单源（格式校验 + 到期时刻）——本档的保存面合并规则复用同一判定。
 import { tokenExpiryMs } from "./token-ttl.mjs"
@@ -164,9 +164,11 @@ export function setSlotPlanMode(cwd, slot, value) {
   return writeFlag(cwd, slot, (d) => { d.planMode = value })
 }
 
-/** 会话级互斥工作模式——槽是会话真值来源；旧 engineering 字段在写入时退役。 */
+/** 会话级互斥工作模式——槽是会话真值来源；旧 engineering 字段在写入时退役。
+ *  值域单源 = 核 `WORK_MODES`（L40 已 import）——不得在端侧或本档另抄档位数组（台账 #263：
+ *  第四档 `tangping` 入值域时此处曾因硬编码数组拒写，槽写静默 false）。 */
 export function setSlotMode(cwd, slot, value) {
-  if (!["tiny", "normal", "engineering"].includes(value)) return false
+  if (!WORK_MODES.includes(value)) return false
   return writeFlag(cwd, slot, (d) => {
     d.mode = value
     if (value === "engineering") d.planMode = false
@@ -271,7 +273,8 @@ export function resolveEffortPatch(level, model) {
  * 发生）；槽不可读 ⇒ `false`。`provider` / `model` 键入参映射既有槽字段 `activeProvider` /
  * `activeModel`（不新增字段；`null` = 缺键语义——`provider` / `model` 无「未设」态）；`effort` 经
  * `resolveEffortPatch` 归一（`model` 取 `patch.model ?? 槽现值 activeModel`），归一 `null` = 未设
- * （回落配置面 / 渠道默认）——**值置 `null` 不删键**（与 `newSlotData` 规范结构同源）。
+ * （会话恢复时清掉会话视图的旧关形/旧档位，服务端默认生效；不回写 `config.modelParams`）——
+ * **值置 `null` 不删键**（与 `newSlotData` 规范结构同源）。
  * 只写盘：不碰当前内存态（施加面唯一 = `applySession`——§6.21 判据句 4 / 边界表「写非活动槽」行）。
  *
  * **值域面（#441② 明文——核侧有意不校）**：本出口只校**键闭集**，**不校值域**——`provider` /

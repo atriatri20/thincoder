@@ -4,7 +4,6 @@ import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
 export const RESOURCE_DIRS = Object.freeze(["prompts", "tool-docs", "knowledge"])
-export const RESOURCE_EXPECT = Object.freeze({ prompts: 18 })
 
 /** 返回相对路径到 sha256 的映射；子目录与根文件使用同一集合口径。 */
 export function repoMarkdownFace(coreRoot, dir) {
@@ -20,10 +19,4 @@ export function repoMarkdownFace(coreRoot, dir) {
   }
   walk()
   return out
-}
-
-/** prompts 的固定档数只算根档；其余目录按递归全集，不为知识资源写易漂移的总数。 */
-export function resourceCount(dir, face) {
-  const keys = [...face.keys()]
-  return dir === "prompts" ? keys.filter((name) => !name.includes("/")).length : keys.length
 }

@@ -8,14 +8,17 @@
  * 机读线形状：外层每个元素是一轮 `{ messages: Message[] }`，内层是该轮自己的消息；外层只有这一种元素。
  * 轮的位置由结构给出（第 k 轮 = 外层第 k 个元素），消息上不带 `turn`，也不另立下标账。
  *
- * 注入一条都不落 `agent.history`，按存活期分三段（判据与格位表 = 设计档 §1「注入的三段：按存活期分」）：
- *   A 当前状态 → `agent._inject`（固定 10 格，写即覆盖；`INJECT_SLOTS` 的次序即装配次序，
- *     唯一例外 = `compaction-summary` 一格，它装配在对话之前）
- *   B 一次性事件 → `agent._pendingInject`（回合结束时由调用方清空）
- *   C 累积内容 → `agent._retained`（按名字追加、同名替换）
+ * 注入按存活期分三段（判据与格位表 = 设计档 §1「注入的三段：按存活期分」）；A 段块 ∥ B 段 ∥ 规划 prompt
+ * 在发出时落线进机读线（#325 `commitTailMessages`——下一次装配的拍平线因此以本次请求为前缀；
+ * `transient` 标记、发送前剥离、不进人读线与记录存储）：
+ *   A 当前状态 → `agent._inject`（固定 9 格，写即覆盖；`INJECT_SLOTS` 的次序即装配次序，
+ *     唯一例外 = `compaction-summary` 一格，它装配在对话之前；已落线的块按文本去重 `_committedTurnBlock`）
+ *   B 一次性事件 → `agent._pendingInject`（落线即清空待发队；已落线的留在历史里）
+ *   C 累积内容 → `agent._retained`（按名字追加、同名替换；不落线）
  *
  * 会话头块另存 `agent._sessionHead` 一个字符串（不落三段、不落机读线），装配期贴到第一条真实用户消息的
- * 副本末尾；A 段其余 9 格并成一块贴到最后一条用户消息的副本末尾。两份文本都只贴副本，线上消息逐字不动
+ * 副本末尾；A 段其余 8 格并成一块，作为**末尾独立 user 消息**追加（不贴任何已发出的消息——Gitee #IKY0NZ）。
+ * 头块贴副本、每轮块独立追加，两者都不改写历史里已有的字节
  * （机制 = 设计档「会话头块」∥「注入贴在哪一条消息上」）。
  *
  * 人读线 `agent._fullHistory` 与记录存储仍由真实消息双写（`appendHumanLine` 是它们的单点）；`pushRecord`
@@ -33,7 +36,7 @@ import { isThinkingRequest } from "./think-off.mjs"
  *  （整个 run 都成立）；两格由 run 起点同一步写入，分居两格才活得下来各自的存活期
  *  （`docs/core/design/AGENT-LOOP-ASYNC-POOL.md` §8.6「两格：域文本与端 overlay」）。 */
 export const INJECT_SLOTS = Object.freeze([
-  "compaction-summary", "tasks", "plan", "work-state", "peer", "time", "mode", "turn-domain", "run-overlay", "editor",
+  "compaction-summary", "plan", "work-state", "peer", "time", "mode", "turn-domain", "run-overlay", "editor",
 ])
 
 
@@ -254,11 +257,12 @@ export function positionOf(history, flatIndex) {
  */
 export function isSessionHeadAnchor(m) {
   if (m?.role !== "user") return false
+  if (m?.transient === true) return false
   const content = m?.content
-  if (typeof content === "string") return !content.startsWith("[System reminder:")
+  if (typeof content === "string") return !content.startsWith("[System reminder:") && !content.startsWith("[Planning next moves")
   if (Array.isArray(content)) {
     const first = content.find((p) => p?.type === "text")
-    return typeof first?.text === "string" && !first.text.startsWith("[System reminder:")
+    return typeof first?.text === "string" && !first.text.startsWith("[System reminder:") && !first.text.startsWith("[Planning next moves")
   }
   return false
 }
@@ -276,7 +280,7 @@ export function appendBlock(content, text) {
 }
 
 /**
- * A 段其余 9 格（除 `compaction-summary` 外，按 `INJECT_SLOTS` 次序）拼成一块。
+ * A 段其余 8 格（除 `compaction-summary` 外，按 `INJECT_SLOTS` 次序）拼成一块。
  * 导出供 `context.mjs` / `explore-distill.mjs` → `compress-form.mjs#buildCompressMessages` 共用，
  * 保证蒸馏（及末条 user 落入中段的压缩）与回合请求在末条 `user` 消息副本上逐字节一致。
  */
@@ -287,17 +291,37 @@ export function turnBlockOf(agent) {
 }
 
 /**
- * assembleRequestMessages — 请求消息的**唯一构造点**（system → C → 压缩摘要 → 对话（头块贴首条用户消息）→ A 其余 9 格并成一块 → B）。
+ * commitTailMessages — 请求尾部的**落线**（append-only · 2026-12-18 批 #325）。
+ *
+ * 装配时临时追加的尾部消息（A 段块、B 段队列、规划 prompt）在发出前写进机读线最后一个轮元素的
+ * `messages`：下一次 `assembleRequestMessages` 的拍平线因此以本次请求为前缀 —— Basalt 类引擎的
+ * 会话续接按 token id 逐段比对 prompt 与 live（`starts_with(live)`），上一轮 prompt 的末条不在
+ * 原位就是分叉点（实测 `150893 of 151184 held`）。落线只动机读线：不写人读线、不进记录存储。
+ * 无轮元素（还没 `beginTurn`）⇒ 不落、返回 false（调用方据此不记「已落线」标记）。
+ */
+export function commitTailMessages(agent, messages) {
+  const list = Array.isArray(messages) ? messages.filter(Boolean) : []
+  if (!list.length) return false
+  const last = Array.isArray(agent?.history) ? agent.history.at(-1) : null
+  if (!last || !Array.isArray(last.messages)) return false
+  for (const m of list) last.messages.push(m)
+  return true
+}
+
+/**
+ * assembleRequestMessages — 请求消息的**唯一构造点**（system → C → 压缩摘要 → 对话（头块贴首条用户消息）→ A 其余 8 格并成一块 → B）。
  * `toolsDeclared` 是实际请求是否携带工具声明的必填布尔值；缺参或非布尔在入口点名抛错。它参与完整历史缺回声退轮，
  * 有正文的退轮保留，纯工具空轮退出本次请求。
  * 次序的理由：稳定前缀 = `system` ∥ C ∥ 压缩摘要 ∥ 对话——C 只在装技能时变，压缩摘要只在压缩时变，对话只追加；
- * A 其余的 9 格里有每回合都变的（`time`），B 每回合进出。块落在本轮用户消息上，因此变化的字节只落在当前
+ * A 其余的 8 格里有每回合都变的（`time`），B 每回合进出。块落在本轮用户消息上，因此变化的字节只落在当前
  * 这一轮里，旧轮次不被改动，前缀缓存不因它们失效。
  * `compaction-summary` 是这条前缀规则的唯一例外：它代表被摘要覆盖的那段最早历史，语义位置在对话开头，
  * 排在对话之后就成了一条「比全部真实对话都新」的消息。例外只此一格，因此按格名摘这一个格，
  * 不另立「哪几格该提前」的名单——闭集次序表仍是唯一顺序源。
- * **注入不单独成消息**：A 段其余 9 格并成一块、会话头块自成一串，两份都贴到线里某条用户消息的**副本**上
- * （线上那条逐字不动），因此一次请求里没有一条独立的注入消息（机制 = 设计档「注入贴在哪一条消息上」）。
+ * **前缀稳定性优先于「注入不另占消息位」**（2026-12-07 改，Gitee #IKY0NZ）：A 段其余 8 格并成一块、
+ * 作为末尾独立 user 消息追加；会话头块仍贴第一条真实用户消息的副本。旧写法把两者都贴到最后一条用户消息
+ * 的副本上，工具往返后那条消息的 `time` 变了 ⇒ 已发出的内容被改写、其后整段工具历史作废。
+ * 代价 = 末位多一条消息；收益 = 历史里旧字节一条都不动（机制 = 设计档「注入贴在哪一条消息上」）。
  * 角色不补：A 与 C 的条目已经是 `role: "user"` 的消息；不换角色，也不新造第二条 `system`。
  * `stripLocalMessageFields`（`thincoder-core/escape.mjs`）在压平之后、格式分发之前剥本地字段——
  * 这与「载体项不新造身份字段」是同一条：剥离表本批只增了 `originProvider` 一项（消息产出来源，判据面），
@@ -329,21 +353,44 @@ export function assembleRequestMessages(agent, { systemPrompt, toolsDeclared } =
     toolsDeclared,
   })
   logOriginQuarantine({ site: "turn-request", providerName: agent.provider?.name, reading })
-  // A 其余 9 格并成一块（格序即 `INJECT_SLOTS` 的次序）。
+  // A 其余 8 格并成一块（格序即 `INJECT_SLOTS` 的次序）。
   const turnBlock = turnBlockOf(agent)
-  // 两个锚点：头块贴第一条真实用户消息（判据见 `isSessionHeadAnchor`），每轮块贴最后一条用户消息。
+  // 头块贴第一条真实用户消息（判据见 `isSessionHeadAnchor`）：那条消息恒定——`_sessionHead` 一个 run 内不变，
+  // 且它永远是线里第一条合格用户消息 ⇒ 改它的副本不击穿前缀。
   const headAt = line.findIndex(isSessionHeadAnchor)
-  const turnAt = line.findLastIndex((m) => m?.role === "user")
   for (let i = 0; i < line.length; i += 1) {
     const m = line[i]
-    if (i !== headAt && i !== turnAt) { out.push(m); continue }
-    // 两个锚点落在同一条上（线里只有一条合格用户消息）时：副本先接头块、再接每轮块。
-    out.push({
-      ...m,
-      content: appendBlock(appendBlock(m.content, i === headAt ? agent?._sessionHead : ""), i === turnAt ? turnBlock : ""),
-    })
+    if (i !== headAt) { out.push(m); continue }
+    out.push({ ...m, content: appendBlock(m.content, agent?._sessionHead) })
   }
-  for (const m of Array.isArray(agent?._pendingInject) ? agent._pendingInject : []) out.push(m)
+  // A 段块**作为末尾独立消息追加**（Gitee #IKY0NZ，2026-12-07）。
+  // 为什么不再贴「最后一条用户消息」的副本：贴副本会改写一条**已经发出过**的消息——工具往返之后该条的
+  // `time` 变了，同一会话两次请求的第一处差异就落在历史靠前的用户消息里，其后整段工具历史都要重算
+  // （用户实测输入缓存命中率 94.7% → 77.16%，回退版本即回升）。独立追加把变化点钉在线尾：
+  // 共同前缀 = system … 第一条用户消息（含头块），之后再没有旧字节被改写。
+  // 代价（如实记）：末位多一条 `user` 消息。Anthropic 的 R10 合并与 Google 的同角色合并会把它并进前一条
+  // （`tool_result` 仍在前，§2.1 的约束不破），OpenAI 形直接接受相邻 user。
+  // 落线（append-only · 2026-12-18 批 #325）：临时尾部（A 段块 ∥ B 段队列）写进机读线最后一个轮元素 ——
+  // 下一次装配的拍平线因此以本次请求为前缀。A 段块按**文本**去重（`_committedTurnBlock`）：同一份文本
+  // 已落过线就不重加（它已随拍平线在请求里）；文本变了（如换 run 的 time）才落新块。
+  // B 段逐条落线后清空待发队（回合内后续轮次由线上那份接着带）。
+  const tail = []
+  const committedBlock = typeof agent?._committedTurnBlock === "string" ? agent._committedTurnBlock : null
+  if (turnBlock && turnBlock !== committedBlock) {
+    const blockMsg = { role: "user", content: turnBlock, transient: true }
+    out.push(blockMsg)
+    tail.push(blockMsg)
+  }
+  const pendingInject = Array.isArray(agent?._pendingInject) ? agent._pendingInject : []
+  for (const m of pendingInject) {
+    const tm = m?.transient === true ? m : { ...m, transient: true }
+    out.push(tm)
+    tail.push(tm)
+  }
+  if (tail.length && commitTailMessages(agent, tail)) {
+    if (turnBlock && turnBlock !== committedBlock) agent._committedTurnBlock = turnBlock
+    if (pendingInject.length) agent._pendingInject = []
+  }
   return out
 }
 /**

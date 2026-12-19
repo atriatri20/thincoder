@@ -330,7 +330,10 @@ export async function status(panel) {
         }
       }
     } catch { /* 槽不可读 → workspaceState 兜底 */ }
-    await fullStatus(panel._panel, panel._context.workspaceState, () => pushSessions(panel), prefsOverride)
+    await fullStatus(panel._panel, panel._context.workspaceState, () => pushSessions(panel), prefsOverride,
+      // 2026-12-07 三端一致批：会话槽入参（横幅判据 `providerState.sessionUsable` 依据）——`panel._slot`
+      // 已绑则传（与上行 `prefsOverride` 同源），未绑 ⇒ null（纯 config 级，负向降级）。
+      panel._slot != null ? { cwd: _cwd(), slot: panel._slot } : null)
     panel._pushMcpStatus()
     const prefs = loadModelPrefs(panel)
     if (prefs.model && panel._statusBar) panel._statusBar.text = `$(hubot) ${prefs.model}`

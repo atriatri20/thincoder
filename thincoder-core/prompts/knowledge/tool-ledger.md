@@ -16,7 +16,8 @@ aliases: 台账, 待办, 记账
   - 之后在同一路径上的 `batch create` 会**认领这一行**，而不是另开一行：指针变成普通形式，行走到 `在途`，不出现新行。那里省略 `ledger` 与 `newDebt` 时，该路径的预定行先于同面孔检查胜出。同一路径上两条预定行被拒绝并逐条指名 —— 挑一条会静默丢掉另一条的意图。
 - `close --batch`：只结算已经处在 `待核销` 的行。`待讨论` / `待设计` 的行被跳过并指名（先把它们移到 `在途` 才能认领），`在途` 的行被跳过并指名（它们不能跳级），已结与已废弃的行不计入。
   - `status` 可以省略（默认 `已核销`），且只能是 `已核销`。
-- `query`：等值过滤器（`status` / `kind` / `board` / `trigger` / `task_book`）。**不给 `status` 时只回未决四态**（`待讨论` / `待设计` / `在途` / `待核销`）——归档两态（`已核销` / `已废弃`）要 `includeArchived: true` 才回。显式 `status` 恒胜。每页 10 行 —— 过滤器收窄的是哪些行有资格，不是一页装多少行。每一行带：
+- `query`：等值过滤器（`status` / `kind` / `board` / `trigger` / `task_book`）。**不给 `status` 时只回未决四态**（`待讨论` / `待设计` / `在途` / `待核销`）——归档两态（`已核销` / `已废弃`）要 `includeArchived: true` 才回。显式 `status` 恒胜。每页 10 行 —— 过滤器收窄的是哪些行有资格，不是一页装多少行。
+  - **`scope`（范围）**：`project`（缺省）= 拥有会话锚的单项目；`family` = 一次看全工作目录下各项目台账（工作区锚 → 锚下已注册子目录；项目根锚 → 本项 + 同级）。`family` 时回执是 `{ projects: [{root, name, rows, tail}], skipped: [{root, name, why}] }`：`projects` 逐项列行，`skipped` 点名读不到或落在锚界外的项目（不以空 `rows` 冒充无账）。`family` 不支持 `cursor`（跨项目无单一分页序 —— 给了即拒），每项各自按同一页大小切片。
   - `aged` —— 处于未结状态且已超过 30 天。
   - `evidenceTooLong` —— 证据文本太长读不了；是读数，绝不是写入拒绝。
   - `taskBookOnDisk` —— `task_book` 的文件部分能解析，且那个文件在盘上。
@@ -25,6 +26,7 @@ aliases: 台账, 待办, 记账
   - **每一页都以一行尾部结束**：总数、本页的名次范围，以及 —— 还有下一页时 —— 取它的命令，`ledger({action:"query"<the filters in force>, cursor:"<cursor>"})`。**整行照抄执行**：它重复了本页的过滤器，只拷 `cursor` 就把过滤器丢了，于是下一页是从未过滤的集合里取的，还不报错。首页省略 `cursor`；畸形的一个被拒绝，绝不当作第一页。
   - `count` 与 `query` 同口径：两者都只数未决四态。要看归档行就对 `query` 传 `includeArchived: true`，`count` 不接这个参数。
 - `count`：`{ count, overdue, evidenceTooLong }` —— 四个未结状态里的行数；其中多少条处于超期的退出状态；多少条带着过长的证据。`count` 只收 `task_book`：其他任何过滤器（`status` / `kind` / `board` / `trigger`）都作为未知参数被拒绝（`未知参数：…`），所以先计数再过滤，或改用 `query`。
+  - `scope:"family"` 时回执是 `{ projects: [{root, name, count, overdue, evidenceTooLong}], skipped, total }`：逐项计数 + 合计。
 - `query` / `count` 是只读的；`add` / `update` / `close` 会写。
 - `update`：让一条条目沿六状态表逐边移动 —— `待讨论→待设计` / `待讨论→在途` / `待设计→在途` / `在途→待核销` / `在途→待讨论` / `待核销→已核销` / `待核销→在途` / `待核销→待讨论` / 任何未结状态 → `已废弃`。`已核销` 与 `已废弃` 是终态；不在这张表上的每一条边都被拒绝。
   - `待讨论→在途` 是点火路径：开一个批次把它的覆盖行直接移到 `在途`，绝不经过 `待设计`（`待设计` 意味着设计已排期，不是点火已发生）。

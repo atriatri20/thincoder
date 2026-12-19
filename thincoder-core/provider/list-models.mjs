@@ -1,5 +1,5 @@
 /**
- * list-models.mjs — provider 模型清单拉取（GET /models，按 provider.format 分派——PROVIDER.md §16 M1）。
+ * list-models.mjs — provider 模型清单拉取（GET /models，按 provider.format 分派——PROVIDER.md §5 规格）。
  *
  * 2026-09-10 自 core.mjs 迁出（原实现仅 OpenAI 形状）+ 扩 anthropic / google 两分支：
  * - openai（缺省/未知 format——与 chat 分派缺省一致）：`GET {baseURL}/models` + Bearer；解析 `data[].id`
@@ -16,7 +16,7 @@
 import { proxyFetch } from "../proxy.mjs"
 import { withUserAgent } from "../client-identity.mjs"
 import { resolveProviderSecrets } from "../env-ref.mjs"
-import { positiveInt, recordListedContext } from "../model-context.mjs"
+import { clearObservedContext, positiveInt, recordListedContext } from "../model-context.mjs"
 
 const LIST_TIMEOUT_MS = 15_000
 /** 翻页上限（cursor loop 防死循环——任一分页失败即整体抛出，不部分返回）。
@@ -104,7 +104,7 @@ async function listOpenai(provider, signal) {
   // 形状门（需求 §2 逐字）：`data[]` 读得出来才建表；读不出 ⇒ 明确抛出
   //（不返回伪空清单，也不静默清空上次成功值）。
   const rows = requireRows(data?.data, "data[]")
-  // L3 写面的收集段（PROVIDER.md §6.15）：解析 `data[]` 时顺带收 `id → 窗口`——三字段按序取
+   // L3 写面的收集段（PROVIDER.md §6 窗口解析链：五层）：解析 `data[]` 时顺带收 `id → 窗口`——三字段按序取
   // 第一个**合法**值（R25 ∥ R26），非法相当于该字段缺席；三字段都不可得 = 该模型列表未报（不进表）。
   const ids = []
   const windows = new Map()
@@ -168,7 +168,15 @@ export async function listModels(provider, { signal } = {}) {
     : format === "google" ? { ids: await listGoogle(provider, signal) }
       : await listOpenai(provider, signal)
   // L3 写面：成功拉取后才写（失败照旧抛出、不清空上次成功值——上次自报比静态表更接近事实）。
-  if (collected.windows || collected.outputs) recordListedContext(base, collected.windows, collected.outputs)
+  if (collected.windows || collected.outputs) {
+    recordListedContext(base, collected.windows, collected.outputs)
+    // 新列表**给了窗口** ⇒ 它是「现在」的服务端自述，清掉该端点的历史 400 实测（L1b）。
+    // 为什么必须在本函数而不是在调用方：本函数是 L2 的主写面，三个既有消费面加起跑探测都走它，
+    // 挂在调用方（`ensureListedModels`）就会漏——`model-catalog` ∥ `provider-flows` 的拉取不经那里。
+    // 为什么只在 `collected.windows` 非空时清：anthropic ∥ google 形不产生窗口自报（`collected` 只有
+    // `ids`），那时「新列表是现在的自述」不成立——没有新窗口可换，不该把旧实测（比静态表更准）丢掉。
+    if (collected.windows) clearObservedContext(base)
+  }
   // §2.5 #115 并入（VSC 排序）：返回前本端排序——UI 确定性。
   return collected.ids.filter((id) => typeof id === "string" && id).sort()
 }
@@ -183,11 +191,11 @@ export function channelUnavailableMessage(error) {
 // ─── 渠道准入展示态 + 探针（§2.5 #115 / VSC M9 并入）─────────────────────────
 // 记录 = 「最近一次探测的展示结果」，不是阻断缓存：任何配置动作/面板候选拉取都会重探，
 // 失败也绝不阻止重探（失败不缓存语义）。
-// F-W19（`PROVIDER.md` §6.16 M8/M9 补）：落账形态 = 成功 `{ ok: true, ts }` /
+// F-W19（`PROVIDER.md` §5 规格 补）：落账形态 = 成功 `{ ok: true, ts }` /
 // 失败 `{ ok: false, reason, failure, ts }`——`failure` ∈ { timeout, malformed, hostBusy }。
 const _admission = new Map() // name → { ok: true, ts } | { ok: false, reason, failure, ts }
 
-/** 探针失败分类（核侧两档——`PROVIDER.md` §6.16 M8/M9 补）：
+/** 探针失败分类（核侧两档——`PROVIDER.md` §5 规格 补）：
  *  `timeout` = 超时族（`AbortSignal.timeout` 的 TimeoutError / 代理读侧 abort `trigger"timeout"` /
  *  消息含 timeout / AbortError）；其余（HTTP 非 2xx / 载荷畸形 / 连接类）一律 `malformed`。
  *  `hostBusy` 不由核判（核零宿主事件循环观测）——端侧采样器以证据覆盖（`SETTINGS.md` §2.12）。 */
@@ -214,6 +222,42 @@ export function admissionOf(name) {
 let _probeImpl = null
 export function _setProbeImplForTest(fn) { _probeImpl = fn }
 export function _resetAdmissionForTest() { _admission.clear(); _probeImpl = null }
+
+// ─── 起跑前的一次性窗口探测（2026-12-07 批，台账 #175）────────────────────────────
+// 为什么存在：L2（`/models` 自报窗口）的写面只在**成功拉取**时落笔，而拉取原本只发生在模型选择器、
+// 渠道流程、配置探针三处。会话从头到尾没打开过选择器时缓存是空的，解析链直接落到静态表——静态表写的是
+// **模型官方规格**，不是这个部署的实际窗口（2026-12-07 事故：表 1,000,000 / 自建 vLLM 524288
+// ⇒ 压缩线 768,928 立在服务端不接受的位置，报错后的强压也压不到）。
+// 语义：**每端点每进程至多试一次**；失败静默（不影响起跑——解析链落下一层，越窗后还有 400 报文兜底）。
+const _ensured = new Set()
+/** 探测自己的硬超时：比 `LIST_TIMEOUT_MS`（15s）短——起跑不该被一个辅助探测拖住。 */
+const ENSURE_TIMEOUT_MS = 5_000
+
+/** 起跑前保证 L2 窗口缓存已填（幂等）。返回「本次是否真的拉取并成功」。
+ *  - 端点已试过（无论成败）⇒ 直接返回 `false`，不再发请求——同进程同端点只打一次网络。
+ *  - 失败**静默**：不写准入账、不记日志、不写窗口缓存（`listModels` 自己的契约：失败不清旧值）。
+ *    理由：准入判决的语义是「该渠道能不能选模型」，拿一次可重试的辅助探测失败去写渠道级判决，
+ *    配置面板会报一个假故障。失败后解析链落下一层，越窗还有 400 报文（L1b）兜底。
+ *  - 缺 `signal` 时用自己的 5s 超时；调用方给了就与它合并（任一触发即中止）。 */
+export async function ensureListedModels(provider, { signal } = {}) {
+  const base = String(provider?.baseURL ?? "").replace(/\/+$/, "")
+  if (!base || _ensured.has(base)) return false
+  _ensured.add(base)
+  const timeout = AbortSignal.timeout(ENSURE_TIMEOUT_MS)
+  try {
+    await listModels(provider, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    return true
+  } catch {
+    // **不写准入账**：准入判决的语义是「该渠道能不能选模型」（`channelUnavailableMessage` 会给出
+    // 「无法选择模型，请改用其他渠道」这类话）。起跑探测失败不意味着渠道不可用——比如首轮恰好断了一下，
+    // 它只意味着「这一进程没拿到窗口」。拿一次可重试的辅助失败去写渠道级判决，会让配置面板报一个假故障。
+    // 一次可重试的辅助失败不值得写准入账，也不值得记一条日志——`_ensured` 已阻止重试。
+    return false
+  }
+}
+
+// 测试缝（与 `_resetAdmissionForTest` 同形）：清空「已试过」标记。
+export function _resetEnsureForTest() { _ensured.clear() }
 
 /** 配置阶段准入探针：对目标渠道探一次 GET /models 并记录结果。
  *  探通 → 渠道可用（探得候选可直接用）；探不通 → 记录失败 + 返回失败消息。

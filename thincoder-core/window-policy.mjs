@@ -5,7 +5,7 @@
  * `resolveCompactThreshold`）整族迁入本档；`config.mjs` 经 `export … from` 转口保既有导入面（先例 =
  * `model-specs.mjs` 自 `config.mjs` 抽出的同形）。
  * 新增：`effectiveWindow` ∥ `policyBudget`——窗口只有一个事实来源（`providerSpec`
- * 的解析链，`PROVIDER.md` §6.15），策略出口只有 `effectiveWindow` 一个（`CONTEXT-COMPACTION.md` §2.1 / §2.2）。
+ * 的解析链，`PROVIDER.md` §6 窗口解析链：五层），策略出口只有 `effectiveWindow` 一个（`CONTEXT-COMPACTION.md` §2.1 / §2.2）。
  *
  * 为什么要单出一层：策略值只在读数上现算，**不落在 provider ∥ config 对象上**——派生字段会被落盘 ∥
  * 跨会话带走，改了配置要等下一次装配才生效，而它必须在下一处读数上就生效。
@@ -13,7 +13,7 @@
  * 派生链（§2.2）：`window` 与 `reserve` 是两个输入。`limit = window − reserve`；
  * `threshold = max(1, floor(COMPACT_TOTAL_RATIO × window) − reserve)`（`compactLineOf`，两处共用）；
  * `reserve` 封在半窗以下（见 `budgetOf`）⇒ `limit ≥ threshold` 由构造保证，且 `limit − threshold` 恒为 `window − floor(0.9 × window)`。
- * 预留三步：基准（三档 + 引擎内部覆盖）→ 乘窗口收缩比例 → 抬到下限 32,768（不越基准）→ 半窗封顶。
+ * 预留三步：基准（四档 + 引擎内部覆盖）→ 乘窗口收缩比例 → 抬到下限 32,768（不越基准）→ 半窗封顶。
  * 系统不另设被百分比约束的固定上限——要更紧的线由用户配 `agent.compactThreshold` 的显式正数，
  * 该值直接生效、不参与派生。
  * `budgetOf` 不再产出「矛盾预算」，`contradiction` 座位已退役（§2.4 随之取消）。
@@ -65,7 +65,7 @@ export const BUDGET_FLOOR_TOKENS = 1
 
 /**
  * 有效窗口（§2.1）：本 run 参与预算算式和一切上下文百分比分母的输入窗口。它 = min(模型窗口, 档位上限)，
- * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal 与 engineering 封 1024K（2026-11-30 用户裁定翻倍），三键都可经 `/config` 改。
+  * 档位自 2026-11-28 起是入参（用户裁决）：tiny 缺省封 512K、normal ∥ engineering ∥ tangping ∥ naked 封 1024K（2026-11-30 用户裁定翻倍；tangping 随 #263 第四档同轮入表，naked 随 #264 第五档同轮入表），五键都可经 `/config` 改。
  * 模型事实仍只由 `providerSpec` 回答，本档不改它；渠道在配置里用 `modelContext` 按模型声明了覆盖时，
  * 解析链把覆盖值排在规格之前，本函数随之取覆盖值——覆盖是渠道事实，不是档位策略。
  * 窗口派生的一切读数（threshold ∥ limit ∥ 尾部两式 ∥ 百分比分母）全从本函数取，端侧不另立算式。
@@ -79,7 +79,7 @@ export function effectiveWindow(provider, settings) {
 }
 
 
-/** 档位上限表（K）归一：三键只认正整数（数字或十进制整数文本），缺键 ∥ 非法值回落到 `DEFAULTS.agent.contextCaps` 的同一个键。
+/** 档位上限表（K）归一：逐档只认正整数（数字或十进制整数文本；档集 = `WORK_MODES` 现值域——加档自动入循环），缺键 ∥ 非法值回落到 `DEFAULTS.agent.contextCaps` 的同一个键。
  *  收整份 config（读 `agent.contextCaps`），与 `bindProviderContextPolicy(provider, config)` 同形。 */
 export function resolveContextCaps(config) {
   const raw = config?.agent?.contextCaps
@@ -123,10 +123,11 @@ export function contextCapTokens(provider, settings) {
  * 其余按序取（`CONTEXT-COMPACTION.md` §2.2.3）：
  * 1. provider's own listed output ceiling (`max_output_tokens` ∥ `max_completion_tokens` via
  *    `listedOutputTokens`) ⇒ that value verbatim. The endpoint is the only one that knows what it will
- *    accept; a static table only knows the model family's spec ceiling.
- * 2. 静态表命中（`specMatched`）⇒ `spec.maxOutput`——模型族的能力上限，三档都把它发出去。
+ *    accept; a static table only knows the band it accepts unconditionally (capability ceiling stays in
+ *    that table's row note).
+ * 2. 静态表命中（`specMatched`）⇒ `spec.maxOutput`——本次请求无条件受理的输出档（两模式共同受理值，能力上限记在行注），四档都把它发出去。
  * 3. absent 档（静态表没有这一行）⇒ 模型窗口 ÷ 4（`floor`，地板 1）。
- * 三档给出的是**基准**：`scaledOutputReserve` 再乘窗口收缩比例、抬到下限 32,768，`budgetOf` 最后封在半窗
+ * 四档给出的是**基准**：`scaledOutputReserve` 再乘窗口收缩比例、抬到下限 32,768，`budgetOf` 最后封在半窗
  * （§2.2）。计数与实发同走封顶值——一处压一处不压，压缩线就按一条不存在的窗口算
  * （教训见 2026-10-18 overflow 400：`budget counted 250_000, 393_216 actually sent`）。
  * 分支只有这一处：`budgetOf` 照本函数的返回值取数，不另判一次档。
@@ -174,7 +175,7 @@ export function outputReserve(provider, spec, specMatched, reserveOverride) {
 /**
  * 实发输出预留（§2.2）：基准 × 窗口收缩比例，再抬到下限（不越基准）；封顶由 `budgetOf` 施加在半窗。
  * 比例 = `window ÷ 模型窗口`，只缩不放——档位上限大于模型窗口时模型窗口本来就更小，没有可缩的对象。
- * 三档（含每调用参数 `opts.reserveTokens`）同口径缩放（用户 2026-11-29 裁定）：这个数说的是「这台模型一次能给多少」，
+ * 四档（含每调用参数 `opts.reserveTokens`）同口径缩放（用户 2026-11-29 裁定）：这个数说的是「这台模型一次能给多少」，
  * 窗口缩到四分之一时它同样缩到四分之一。
  * 下限取 `min(OUTPUT_RESERVE_FLOOR_TOKENS, base)`：能力只有 16,000 的模型不被抬到 32,768
  * ——那个数比它能输出的总量还大，抬上去只是把输入窗口白白送掉。
@@ -220,14 +221,14 @@ export function usableWindow(context, reserve) {
  * The one budget formula (§2.2) — window is the ONLY input that differs between the two exits.
  * Fields:
  *  - window / windowSource: the input window this budget was computed on, plus its source name
- *    (closed set { modelContext | list | spec | default }, passed through
+ *    (closed set { modelContext | observed | list | spec | default }, passed through
  *    verbatim — no class merging).
  *  - maxTokens / maxTokensSource: the value THIS transport writes into the request body, and where it came
  *    from — closed set { explicit | reported | spec | absent }:
  *      explicit = 本次调用的显式预留（`chat()` 的 `opts.reserveTokens`，只有 auto-think 的分类调用传它；
  *                 provider 上没有任何模型侧槽位，用户配置键 `providers[].maxTokens` 也已退役）
  *      reported = the endpoint's own listed ceiling (`max_output_tokens` ∥ `max_completion_tokens`)
- *      spec     = 静态表命中该模型 ⇒ `spec.maxOutput`（能力上限，三档都发 `max_tokens`）
+ *      spec     = 静态表命中该模型 ⇒ `spec.maxOutput`（无条件受理的输出档，四档都发 `max_tokens`）
  *      absent   = 静态表没有这一行 ⇒ 模型窗口 ÷ 4（`CONTEXT-COMPACTION.md` §2.2.1）
  *    All faces send it now, then withheld at the reserve ceiling. Never a guard criterion; the guard
  *    reads limit instead.
@@ -263,7 +264,7 @@ function budgetOf(provider, spec, windowIn, windowSource, specMatched, reserveOv
   // 档位上限（§2.1）：预算的窗口同样封顶。`limit = window − reserve` 与压缩线都由这个数派生，守卫与状态行因此读的是同一个封顶后的窗口。
   const window = Math.min(windowIn, contextCapTokens(provider, settings))
   const override = reserveOverrideValue(reserveOverride)
-  // 来源名是闭集四值之一 { explicit | reported | spec | absent }（`windowSource` 同一个来源名体系）：端自报命中时报 "reported"，
+  // 来源名是闭集四值之一 { explicit | reported | spec | absent }：端自报命中时报 "reported"，
   // 静态表命中报 "spec"、未命中报 "absent"（后者现在等于「模型窗口 ÷ 4」）——
   // 消费面（`agent-tools/context.mjs` 的状态行）读的是这个字符串，报错了读到的人会去查「为什么 absent 档会有 131,072」。
   const reportedOutput = listedOutputTokens(provider)
@@ -294,7 +295,7 @@ function budgetOf(provider, spec, windowIn, windowSource, specMatched, reserveOv
  *  Messages ∥ `provider/google.mjs` generateContent ∥ `provider/responses-request.mjs` Responses)
  *  read ONLY maxTokens — max_tokens is the output contract, untouched by any input-window policy.
  *  Everything that measures the INPUT window reads `policyBudget` instead (§2.2).
- *  窗口来源 = 解析链的同一次遍历出口（§6.15）——L1 / L2 命中也会如实报来源，不再二值猜。
+ *  窗口来源 = 解析链的同一次遍历出口（§6.15）——L1 / L1b / L2 命中也会如实报来源，不再二值猜。
  *  **取数只认 `provider` 与本次调用的覆盖值**：`spec` 形参**不再参与任何取值**（窗口与输出基准都从
  *  `providerSpecResolution(provider)` 那一份出）。原实现用调用方传的 spec 当窗口与输出基准，而这份
  *  预算现在与请求体**共用同一个对象**（守卫读它）——传进一个与 provider 不符的 spec（如原始表行）
@@ -335,7 +336,7 @@ export function policyBudget(provider, spec, reserveOverride, settings) {
  *  回落 auto，三端输入面据它拒写。判据只此一处，各处不另写 if。
  *  Second param accepts EITHER a model name string (pure spec lookup —
  *  compat shape, no caller passes a string today) OR a provider object (providerSpec — the
- *  config.modelContext override in K units is honored, PROVIDER.md §6.15).
+ *  config.modelContext override in K units is honored, PROVIDER.md §6 窗口解析链：五层).
  *  Third param `settings` = 整份 config（读 `modelContext` ∥ `agent.contextCaps`）。 */
 export function resolveCompactThreshold(explicit, modelOrProvider, settings) {
   const provider = typeof modelOrProvider === "string" ? { model: modelOrProvider } : (modelOrProvider ?? {})

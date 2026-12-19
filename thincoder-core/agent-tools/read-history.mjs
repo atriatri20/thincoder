@@ -19,10 +19,11 @@
  *
  * Returns a JSON array in chronological order. Every message without ts comes
  * back as ts:null and can never match a time window (legacy sessions). Content
- * is truncated to ~500 chars with an explicit marker that states what is actually
- * retrievable: for `tool` results the session file stores only those first 500
- * chars (re-run the tool for more), for `user` / `assistant` text the full text
- * is in the session file. assistant tool_calls come back as [{name, arguments}]
+ * comes back WHOLE for `user` / `assistant` — those bodies are never slimmed on
+ * the way in, so there is nothing left to truncate and no marker is emitted.
+ * Only `tool` results carry a cap: `slimForDisplay` stores their first 500 chars
+ * on the way to disk, so the marker reports what the file can no longer answer
+ * (re-run the tool for more). assistant tool_calls come back as [{name, arguments}]
  * with the stored argument string capped at 300 chars (matches the stored precision).
  *
  * Cross-session (SESSION.md §6.13 D-R19a + §6.19 D-SE47 — 索引优先 + 主存回落):
@@ -51,7 +52,9 @@ import { DESC } from "../tools/shared.mjs"
 
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 200
-const CONTENT_CAP = 500
+/** `tool` 结果的存储上限（= `slimForDisplay` 落盘那一刀，`session-segments.mjs`）——
+ *  取回面只报「盘上还答不答得出」，自己不另设一道上限：用户与助手正文逐字全给。 */
+const TOOL_STORED_CAP = 500
 const ARG_CAP = 300
 const VALID_ROLES = new Set(["user", "assistant", "tool"])
 /** 跨会话检索字面量（§6.19 D-SE47——全部**已索引**会话）。 */
@@ -80,21 +83,26 @@ function messageText(m) {
   return ""
 }
 
-/** Truncate long content (~500 chars) with an explicit marker whose wording is **true for the role**
- *  (`SESSION.md` §5 取回面标记条): on the human line a `tool` result is stored as the first 500 chars
- *  (`slimForDisplay`), so the session file holds no more than what already came back — “full text is in
- *  the session file” would be a promise nobody can keep, and a model that believes it stops re-running
- *  the tool. `user` / `assistant` bodies are never slimmed, so that promise still holds there.
- *  The cut never splits a UTF-16 surrogate pair (emoji etc.) — `text-budget.mjs` `safeSliceUTF16` same rule. */
-function truncateContent(text, role) {
+/** 取回面的两条支路，判据 = **盘上还存不存在更多**，不是显示上方不方便（`SESSION.md` §5 取回面标记条）。
+ *
+ *  `user` / `assistant` 正文：写入时一字未瘦（`slimForDisplay` 只动 `tool` 的 `content` 与
+ *  `tool_calls.arguments`）⇒ 这里逐字全给，不截、不打标记。曾经一律截到 500 时，那句「全文在会话文件里」
+ *  本身没说错——错的是说它的那个工具同时只吐 500：指了一条自己不开的门，读者要么误判原文缺失、
+ *  要么拿显示上限反推投递被截，两头都错（2026-12-10 实测：一份 3651 字符的评审报告全文进了会话，
+ *  取回面只给 500，被读成「报告被截断」）。
+ *
+ *  `tool` 结果：盘上只有落盘那 500 字符，标记的职责是让读者分得清「被砍过」与「本来就这么长」——
+ *  少了它，读者会把 500 当全文。措辞只报存储事实，不许诺取不到的位置。
+ *  切点永不劈开 UTF-16 代理对（emoji 等）——与 `text-budget.mjs` `safeSliceUTF16` 同一规则。 */
+function formatContent(text, role) {
   const t = String(text ?? "")
-  if (t.length <= CONTENT_CAP) return t
-  let end = CONTENT_CAP
+  if (role !== "tool" || t.length <= TOOL_STORED_CAP) return t
+  let end = TOOL_STORED_CAP
   if (t.charCodeAt(end - 1) >= 0xd800 && t.charCodeAt(end - 1) <= 0xdbff) end-- // high surrogate at the cut → step back
-  const where = role === "tool"
-    ? "the session file keeps only the first 500 chars of a tool result — re-run the tool if you need it"
-    : "full text is in the session file"
-  return t.slice(0, end) + `\n… (truncated: ${t.length - end} chars — ${where})`
+  // 不报「砍掉多少字」：真盘上这条内容早被 `slimForDisplay` 砍到 500 再加一条存储尾巴，
+  // `t.length - end` 算出来的只是那条尾巴的字数，不含写入时真丢掉的部分——报它就是说一个盘上算不出的量。
+  // 只报存储事实与出路；「被砍过」由标记本身承担，字数是多余的承诺。
+  return t.slice(0, end) + `\n… (the session file keeps only the first ${TOOL_STORED_CAP} chars of a tool result — re-run the tool if you need it)`
 }
 
 /** Tool name across both stored shapes ({function:{name}} and flat {name}). */
@@ -103,14 +111,16 @@ function toolCallName(tc) {
 }
 
 /** Assistant tool_calls output shape: [{name, arguments}] — `arguments` = the STORED string
- *  (SESSION.md §6.19 D-SE47: 上限 300 字符 = 存储面同值——不虚构超出存储的精度). */
+ *  (SESSION.md §6.19 D-SE47: 上限 300 字符 = 存储面同值——不虚构超出存储的精度).
+ *  超限时附一句出处，不只留一个裸「…」：读者要分得清「被存储面砍过」与「本来就这么长」——
+ *  与 `formatContent` 的 `tool` 支同口径（只报存储事实，不报一个盘上算不出的字数）。 */
 function toolCallEntries(tcs) {
   return tcs.map((tc) => {
     const name = toolCallName(tc)
     const args = typeof tc?.function?.arguments === "string" ? tc.function.arguments
       : typeof tc?.arguments === "string" ? tc.arguments : null
     const out = { name }
-    if (args !== null) out.arguments = args.length <= ARG_CAP ? args : args.slice(0, ARG_CAP) + "…"
+    if (args !== null) out.arguments = args.length <= ARG_CAP ? args : args.slice(0, ARG_CAP) + `… (stored arguments cap at ${ARG_CAP} chars)`
     return out
   }).filter((t) => t.name)
 }
@@ -131,7 +141,7 @@ function toEntry(m) {
   }
   if (m.name !== undefined) entry.name = m.name
   if (m.tool_call_id !== undefined) entry.tool_call_id = m.tool_call_id
-  entry.content = truncateContent(messageText(m), m.role)
+  entry.content = formatContent(messageText(m), m.role)
   if (Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
     const calls = toolCallEntries(m.tool_calls)
     if (calls.length > 0) entry.tool_calls = calls
@@ -266,13 +276,16 @@ function indexEntry(r) {
   const entry = { ts: typeof r.ts === "number" ? r.ts : null, role: r.role ?? null }
   if (r.name !== undefined && r.name !== null) entry.name = r.name
   if (r.tool_call_id !== undefined && r.tool_call_id !== null) entry.tool_call_id = r.tool_call_id
-  entry.content = truncateContent(r.content ?? "", r.role)
+  entry.content = formatContent(r.content ?? "", r.role)
   if (Array.isArray(r.tool_calls) && r.tool_calls.length > 0) entry.tool_calls = r.tool_calls
   return entry
 }
 
-/** 单会话：索引命中 ⇒ SQL 检索结果；未命中（非 sessions 树 / 库不可用 / 库内无此会话）⇒ `null` = 回落。
- *  懒保证射程 = 有段档（`src=sidecar`——`session-index-build` 内判；`src=json` 档免 ensure）。 */
+/** 单会话：索引命中 ⇒ SQL 检索结果；未命中（非 sessions 树 / 库不可用 / 库内无此会话 / 库内行已过期）⇒ `null` = 回落。
+ *  懒保证射程 = 有段档（`src=sidecar`——`session-index-build` 内判）；`src=json` 档免 ensure ——
+ *  但**库内已存在的 `src=json` 行若其源档已变**（`ensure` 回 `stale: "json-source"`，延迟拍收窄后
+ *  无人自动刷新它），此处按「未覆盖」回落槽 JSON（需求档 §4「索引不是权威，不可用时回落槽 JSON」）。
+ *  不这么做，`querySessionRows` 的「有行即命中」会把过期内容永久发给读者。 */
 async function queryIndexedSession(file, filters) {
   const face = await loadIndexFace()
   if (!face) return null
@@ -280,7 +293,9 @@ async function queryIndexedSession(file, filters) {
   try {
     db = face.idx.openSessionIndex()
     if (!db) return null
-    try { face.build.ensureSessionIndexed(db, file) } catch { /* 懒保证失败 ⇒ 用现有行判命中（回落路径兜住） */ }
+    let staleJson = false
+    try { staleJson = (await face.build.ensureSessionIndexed(db, file))?.stale === "json-source" } catch { /* 懒保证失败 ⇒ 用现有行判命中（回落路径兜住） */ }
+    if (staleJson) return null // 过期 ⇒ 回落槽 JSON（既有两道护栏路径）
     const rows = face.query.querySessionRows(db, file, filters)
     return rows === null ? null : JSON.stringify(rows.map(indexEntry))
   } catch { return null } finally { if (db) db.close() }
@@ -303,7 +318,7 @@ async function queryAllSessions(filters, current = null) {
   try {
     db = face.idx.openSessionIndex()
     if (!db) return "Error: session index unavailable — the derived index could not be opened; query one session with path=<file> instead"
-    if (current !== null) { try { face.build.ensureSessionIndexed(db, current) } catch { /* 懒保证失败 ⇒ 用现有行（回落面零影响） */ } }
+    if (current !== null) { try { await face.build.ensureSessionIndexed(db, current) } catch { /* 懒保证失败 ⇒ 用现有行（回落面零影响） */ } }
     const rows = face.query.queryAllRows(db, filters)
     return JSON.stringify(rows.map((r) => ({
       session: { slot: r.slot, cwd: r.cwd ?? null, file: r.file, title: r.title ?? null },

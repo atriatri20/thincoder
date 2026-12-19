@@ -28,7 +28,7 @@ import { loadConfig } from "./config.mjs"
 import { persistRaw } from "./config-io.mjs"
 import { sessionEnd } from "./session-slots.mjs"
 
-/** 派生 provider 条目固定名（TEAM.md §2.1 ∥ PROVIDER.md §6.25）。 */
+/** 派生 provider 条目固定名（TEAM.md §2.1）。 */
 const TEAM_PROVIDER_NAME = "team"
 
 /** 端标签总长上限（= key 名称上限——accounts/ACCOUNTS.md §1.1；自动生成超长 ⇒ 裁剪）。 */

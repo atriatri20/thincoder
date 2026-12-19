@@ -1,15 +1,13 @@
 /**
- * controls.mjs — 控件行、三档会话模式与 AUTO 确认工厂。
+ * controls.mjs — 控件行、会话模式与 AUTO 确认工厂。
  *
- * `#mode-select` 只持 tiny/normal/engineering 一个状态；旧 `engineering` 推送只作读取迁移。
- * engineering × PLAN 互斥；其余两档不限制 PLAN。模式变更统一发 `setMode { value }`。
+ * `#mode-select` 只持 `WORK_MODES` 一个状态（值域单源 = `work-mode.mjs`，加档自动入表，本注不枚举档数）；旧 `engineering` 推送只作读取迁移。
+ * engineering × PLAN 互斥；其余各档不限制 PLAN。模式变更统一发 `setMode { value }`。
  */
 import { t } from "../i18n.mjs"
+import { WORK_MODES, LEGACY_MODE_ALIASES } from "../work-mode.mjs"
 
-const MODES = ["tiny", "normal", "engineering"]
-// 旧值读取别名（CONFIG §5.4）：`minimal` 是 tiny 的历史写法，只在此读取口归一，写面不收旧值。
-const LEGACY_MODE_ALIASES = { minimal: "tiny" }
-const validMode = (value) => MODES.includes(value)
+const validMode = (value) => WORK_MODES.includes(value)
 const modeOf = (flags) => {
   const mode = LEGACY_MODE_ALIASES[flags?.mode] ?? flags?.mode
   return validMode(mode) ? mode : (flags?.engineering === true ? "engineering" : "normal")
@@ -43,7 +41,7 @@ export function createControlsRow({ post, state = {}, hooks = {}, inputRow, inpu
   const modeSelect = document.createElement("select")
   modeSelect.id = "mode-select"
   modeSelect.className = "ctrl-btn mode-select"
-  for (const value of MODES) {
+  for (const value of WORK_MODES) {
     const option = document.createElement("option")
     option.value = value
     modeSelect.appendChild(option)

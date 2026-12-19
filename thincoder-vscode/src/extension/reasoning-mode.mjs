@@ -38,7 +38,7 @@ export function resolveReasoningMode(reasoning, model, specForModelFn) {
   }
   // Effort tier = thinking wanted: explicitly clear a prior thinking:null off-marker (merge
   // overwrites the key with undefined), else enable_thinking:false would ride alongside
-  // reasoning_effort — a contradictory payload (PROVIDER.md §12 F2, delivery review #1).
+  // reasoning_effort — a contradictory payload (PROVIDER.md §2.1 F2, delivery review #1).
   if (reasoning) return { reasoningEffort: reasoning, thinking: undefined }
   return {}
 }

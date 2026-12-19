@@ -87,6 +87,9 @@ export const VIEWS_DICT = Object.freeze({
     "composer.send.noDefaultModelFallback": "Default model missing or invalid — using an available channel",
     // 缺档变体（2026-10-09 清除批）：载荷 `model` 缺 ⇒ 未设置变体（澄清半句换形 —— 「渠道可用、模型未定」；同键两字面）。
     "composer.send.noDefaultModelFallbackUnset": "Default model missing — channel available, model not chosen",
+    // fallback 行动作钮（issue IL11C3 · 2026-12-07）：消端差 —— 键名与词值照搬 VSC locales 的 `banner.chooseDefaultModel`
+    //（VSC `webview/ui.js` `showBanner` fallback 支同钮）；消费面 = `renderer/composer-sync.mjs` `providerNotice`。
+    "banner.chooseDefaultModel": "Choose default model",
     "paste.unsupportedFormat": "Only png / jpg / gif / webp images are supported (got ${type})",
     // attach 文件支持批（2026-10-05 · 台账 #948）：六拒面 toast 词——值逐字同 VSC `locales/en.json` 同名键。
     "composer.attach.tooLarge": "File too large (max 256 KB): ${name}",
@@ -104,10 +107,12 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.other": "Other Roles Pool",
     "settings.agent.poolLimits.advisor": "Advisor Review Pool",
     "settings.agent.compactThreshold": "Compact Threshold (empty or 0 = auto — derived from the window and the output reserve; whole numbers)",
-    // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024。空控制 = 不回写。
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。空控制 = 不回写。
     "settings.agent.contextCaps.tiny": "Context cap — tiny (K)",
     "settings.agent.contextCaps.normal": "Context cap — normal (K)",
     "settings.agent.contextCaps.engineering": "Context cap — engineering (K)",
+    "settings.agent.contextCaps.tangping": "Context cap — tangping (K)",
+    "settings.agent.contextCaps.naked": "Context cap — naked (K)",
     "settings.agent.keepToolTurns": "Tool turns kept (0 = keep all — whole numbers)",
     "settings.agent.verifyGuard": "Verify Guard (push to verify before finishing)",
     "settings.agent.consultTurns": "Turn limit",
@@ -256,15 +261,20 @@ export const VIEWS_DICT = Object.freeze({
     "settings.inherit": "Inherit",
     "settings.effortLabel": "Effort",
     "settings.agent.autoThink": "Auto-think (classify task difficulty per turn)",
-    // #1420 #1465 注入开关（PROMPT-SYSTEM.md §6.24 §6.27——值逐字同 VSC `locales/en.json` 同名键）
+    // 注入开关（PROMPT-SYSTEM.md §6.24 §6.27——值逐字同 VSC `locales/en.json` 同名键）：#1420 #1465 三键 + #262 图谱被动注入键
     "settings.injectProjectRules": "Project instruction injection (AGENTS.md / project_rules.md)",
     "settings.injectDocs": "Document injection (automatic relevant-doc recall)",
+    "settings.injectGraphHints": "Graph hint injection (passive reminders after search and soft hints after edits)",
     "settings.injectMemories": "Memory injection (recall from previous sessions)",
     // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/en.json` 同名键。
     "settings.planningNextMoves": "Planning step (a planning reminder every N turns)",
     "settings.planningNextMovesHelp": "When off, the agent gets no periodic planning reminder. When on, it is nudged back on task every N turns.",
     "settings.planningIntervalTurns": "Planning reminder every N turns",
     "settings.planningIntervalTurnsHelp": "Turns between planning reminders. Positive integer, default 4 — 0, fractions and text are rejected and the value on disk stays unchanged.",
+    "settings.planningModel": "Planning-step model (empty = inherit session model)",
+    "settings.planningModelHelp": "The model the planning step runs alone. Empty = current session model; when picked it stores a `provider:model` composite.",
+    "settings.planningEffort": "Planning-step reasoning effort (— = inherit session)",
+    "settings.planningEffortHelp": "The reasoning-effort level for the planning step. Options = that planning model's levels; “—” = inherit the session setting.",
     // ── ⑫ B10 W3 设置余面族（MCP 编辑 ∕ 重连 · 子代理模型槽 · guard 开关 —— S8–S11 ∕ S14）──
     // MCP 表单结构化九键 + 两钮 = VSC `settings.mcp.*` 同名键逐字；重连两词 ∕ slotAuthority 拒写词 = 本端拟定。
     "settings.mcp.edit": "Edit",
@@ -336,6 +346,8 @@ export const VIEWS_DICT = Object.freeze({
     "composer.send.noDefaultModelFallback": "默认模型未设置或无效 — 正在使用可用渠道",
     // 缺档变体（2026-10-09 清除批）：载荷 `model` 缺 ⇒ 未设置变体（澄清半句换形 —— 「渠道可用、模型未定」；同键两字面）。
     "composer.send.noDefaultModelFallbackUnset": "默认模型未设置 — 渠道可用、模型未定",
+    // fallback 行动作钮（同上——同键两语同拍；值逐字同 VSC `locales/zh.json` 的 `banner.chooseDefaultModel`）。
+    "banner.chooseDefaultModel": "选择默认模型",
     "paste.unsupportedFormat": "仅支持 png / jpg / gif / webp 图片（收到 ${type}）",
     // attach 文件支持批（2026-10-05 · 台账 #948）：六拒面 toast 词——值逐字同 VSC `locales/zh.json` 同名键。
     "composer.attach.tooLarge": "文件过大（上限 256 KB）：${name}",
@@ -353,10 +365,12 @@ export const VIEWS_DICT = Object.freeze({
     "settings.agent.poolLimits.other": "其他角色并发池",
     "settings.agent.poolLimits.advisor": "advisor 评审池",
     "settings.agent.compactThreshold": "压缩阈值（留空或 0 = 自动——按当前窗口与输出预留现算；只收整数）",
-    // 档位上下文上限三键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024。空控制 = 不回写。
+    // 档位上下文上限五键（CONTEXT-COMPACTION.md §2.1）：单位 K，缺省 512 / 1024 / 1024 / 1024 / 1024。空控制 = 不回写。
     "settings.agent.contextCaps.tiny": "上下文上限 · tiny（K）",
     "settings.agent.contextCaps.normal": "上下文上限 · normal（K）",
     "settings.agent.contextCaps.engineering": "上下文上限 · engineering（K）",
+    "settings.agent.contextCaps.tangping": "上下文上限 · tangping（K）",
+    "settings.agent.contextCaps.naked": "上下文上限 · naked（K）",
     "settings.agent.keepToolTurns": "保留几轮工具记录（0 = 全部保留；只收整数）",
     "settings.agent.verifyGuard": "Verify 守卫（完成前回推 verify）",
     "settings.agent.consultTurns": "轮数上限",
@@ -505,15 +519,20 @@ export const VIEWS_DICT = Object.freeze({
     "settings.inherit": "继承",
     "settings.effortLabel": "推理强度",
     "settings.agent.autoThink": "自动思考（按回合分类任务难度）",
-    // #1420 #1465 注入开关（同上——值逐字同 VSC `locales/zh.json` 同名键）
+    // 注入开关（同上——值逐字同 VSC `locales/zh.json` 同名键）：#1420 #1465 三键 + #262 图谱被动注入键
     "settings.injectProjectRules": "项目指令注入（AGENTS.md / project_rules.md）",
     "settings.injectDocs": "文档注入（相关文档自动检索）",
+    "settings.injectGraphHints": "图谱提示注入（未读文档提醒与改码软提示）",
     "settings.injectMemories": "记忆注入（往期相关记忆召回）",
     // 规划步（CONFIG.md §5.7）：键名与值逐字同 VSC `locales/zh.json` 同名键。
     "settings.planningNextMoves": "规划步（每 N 轮提醒一次回任务）",
     "settings.planningNextMovesHelp": "关 = 不再有周期性规划提醒；开 = 每 N 轮提醒模型回到任务上。",
     "settings.planningIntervalTurns": "规划提醒间隔（轮）",
     "settings.planningIntervalTurnsHelp": "两次规划提醒之间的轮数，取正整数，缺省 4；0、小数与文本一律拒，盘上原值不动。",
+    "settings.planningModel": "规划步模型（留空 = 继承会话模型）",
+    "settings.planningModelHelp": "规划步单独跑的模型。留空 = 用当前会话模型；选定后写 `provider:model`。",
+    "settings.planningEffort": "规划步思考强度（—= 继承会话）",
+    "settings.planningEffortHelp": "规划步的推理强度档。候选 = 该规划模型的可用档；「—」= 继承会话的设置。",
     // ── ⑫ B10 W3 设置余面族（同上）──
     "settings.mcp.edit": "编辑",
     "settings.mcp.reconnect": "重连",

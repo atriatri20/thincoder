@@ -119,7 +119,12 @@ export function createTurnInput({ post, ensure, flights, queued, chain, suspensi
     drive(key, agent, attached.text, attached) // 回合驱动尾（续发径同源）
     // #841（「provider 态投影注」）：成功回执携 `providerState` —— 发送时点刷新（渲染面落切片 ⇒
     // 提示带明示行重派生）；失败径零叠加（沿 #840 `providerKind` 面）。
-    const providerState = providerStateOf(agent.config)
+    // 2026-12-07 三端一致批：喂**本会话槽**（`agent.activeProvider/activeModel` —— `applySession` 落）⇒
+    // `sessionUsable` 含会话选定 —— 用户选完模型发出首条消息时，提示行据此退场（config 级 `state` 仍 `fallback`）。
+    const providerState = providerStateOf(agent.config, {
+      provider: agent.activeProvider ?? null,
+      model: agent.activeModel ?? null,
+    })
     // 图文条活流收敛（2026-10-11）：装配后终文（指引行 ∕ 非视觉注文已定局）随成功回执浮出 —— 本地先行
     // 回声块以原文出生（指引行在主侧送达面装配，先行无凭）⇒ 渲染面按回执收敛到落盘逐字（缩略图条判据 =
     // 指引行，`renderer/chat-images.mjs`）；文本同值（无附件径 ∕ 全弃径）⇒ 零键零叠加（回执形不变）。

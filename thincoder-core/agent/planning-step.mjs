@@ -8,43 +8,30 @@
  *    经 `prompts/planning-next-moves.md` 禁调任何工具并在代码层忽略一切返回的 `toolCalls`（零工具调用副作用）；主会话普通模式下仅解析并剥离规划正文末尾的 `<task_sync>{...}</task_sync>` 标签静默同步内存任务清单；
  *  - 默认复用当前会话 provider 与 `assembleRequestMessages` 完整前缀（KV Prefix Cache 高命中）；
  *  - 支持通过 `agent.planningNextMoves.model` / `reasoningEffort` 单独配置更强规划模型或更高思考力度；
- *  - 输出（含思考流与最终规划正文）经 `onReasoning(chunk, { phase: "planning", trigger })` 实时流向三端独立「Planning next moves」块，
- *    并通过 B 段 `pushInject` 注入紧随其后的执行轮（不污染永久历史，失败时优雅降级不阻断主循环）。
+ *  - 输出实时流向三端独立「Planning next moves」块（**主会话**；子代理的规划进它自己的子代理块 —— 端侧先按 relay 前缀分流，前缀命中时读 `meta` 那一支不执行，见 AGENT-LOOP.md §7.3），
+ *    并通过 B 段 `pushInject` 注入紧随其后的执行轮（不污染永久历史，失败时优雅降级不阻断主循环）。思考流只呈现、不回注：只有正文形成 B 段。
  */
 import { isAbsolute, join } from "node:path"
 
-import { chat } from "../provider/index.mjs"
-import { parseModelRef, DEFAULTS } from "../config.mjs"
-import { assembleRequestMessages, flattenHistory, pushInject } from "../context.mjs"
+import { DEFAULTS, resolveWorkMode } from "../config.mjs"
 import { FILE_MUTATORS } from "./helpers.mjs"
-import { isWebSearchTool, preferredWebSearchTool } from "./setup-reminders.mjs"
-import { createTaskSyncStreamFilter, extractAndApplyPlanningTaskSync } from "./task-lifecycle.mjs"
-import { addGoalTokens } from "./goal-state.mjs"
+import { isWebSearchTool } from "./setup-reminders.mjs"
 import { isBashCodeFragmentCommand } from "../tools/bash.mjs"
 import {
   CODE_FILE_RE,
   DOC_FILE_RE,
   GRAPH_PASSIVE_SEARCH_TOOLS,
+  MAX_GRAPH_DOC_SEEDS,
   MAX_GRAPH_SEED_FILES,
-  filterGraphMissing,
-  filterSeedsByLayer,
-  graphRawSignature,
-  mergedGraphFullRead,
+  addToPool,
   normalizeRelPath,
   noteReadFootprint,
-  resultCodePaths,
+  resultSeedPaths,
 } from "./planning-graph-guardrail.mjs"
-import {
-  PLAN_DRIFT_WARN_STRIDE,
-  PLAN_DRIFT_WARN_TURN,
-  TRIGGER_LABELS,
-  buildPlanningPromptMessage,
-  buildToolRouting,
-  capPlanTextForInject,
-  describeAdvisorScope,
-  loadPlanningChecklist,
-  summarizeGoalForAnchor,
-} from "./planning-prompt.mjs"
+// 失败退避的常量与记账（台账 #211）：住零依赖叶档而不是本档——本档末尾已 re-export runner，
+// runner 反向 import 本档会成环，故两侧各自 import 那第三档。
+import { isPlanTriggerMuted } from "./planning-fail.mjs"
+export { PLAN_FAIL_ABANDON_AT, PLAN_FAIL_MUTE_TURNS, recordPlanningFailure, clearPlanningFailStreak } from "./planning-fail.mjs"
 
 // 公开面原样再导出：既有 importer（`turn-loop.mjs` / `post-turn.mjs` / `run-stages.mjs` / `run-start.mjs`）不变。
 export {
@@ -52,10 +39,10 @@ export {
   PLAN_REASONING_FALLBACK_MAX_CHARS,
   PLAN_DRIFT_WARN_TURN,
   buildPlanningPromptMessage,
-  buildToolRouting,
   capPlanTextForInject,
   loadPlanningChecklist,
   summarizeGoalForAnchor,
+  extractLastRealUserGoal,
 } from "./planning-prompt.mjs"
 export { injectPassiveGraphReadingPack } from "./planning-graph-guardrail.mjs"
 
@@ -64,26 +51,6 @@ export { injectPassiveGraphReadingPack } from "./planning-graph-guardrail.mjs"
  * 此处只做冻结副本，不得再写字面量 —— 两处硬写会分叉。副本防误改共享默认对象。
  */
 export const PLANNING_DEFAULTS = Object.freeze({ ...DEFAULTS.agent.planningNextMoves })
-
-const SYNTHETIC_USER_PREFIX_RE = /^\s*\[(?:System reminder:|Async result:|User interrupt:)/i
-
-/** 从历史中逆向提取最近一条真实用户输入（跳过系统提醒/异步结果注入），供异步消化轮与定时唤醒轮锚定主目标。 */
-export function extractLastRealUserGoal(history) {
-  const flat = flattenHistory(history)
-  for (let i = flat.length - 1; i >= 0; i--) {
-    const m = flat[i]
-    if (m?.role !== "user") continue
-    const text = typeof m.content === "string"
-      ? m.content
-      : Array.isArray(m.content)
-        ? m.content.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n")
-        : ""
-    const clean = text.trim()
-    if (!clean || SYNTHETIC_USER_PREFIX_RE.test(clean)) continue
-    return clean
-  }
-  return ""
-}
 
 /** 诊断/探针类工具集合（`ssh` 仅 `send`/`read`/缺省算探针，`connect`/`put`/`get`/`disconnect` 不计入）。 */
 export const DIAG_PROBE_TOOLS = new Set(["ssh", "bash", "read_history", "process"])
@@ -212,18 +179,25 @@ export function classifyDeliveredAsync(entry) {
 }
 
 /**
- * 解析当前回合生效的规划步配置；不适用（未显式配置、已禁用、子代理、plan 模式、子代理上行问询轮 `upstreamTurn`）返回 `null`。
- * `tiny` / `normal` / `engineering` 三档主会话（`depth === 0`）均默认启用规划步。
+ * 解析当前回合生效的规划步配置；不适用（未显式配置、已禁用、plan 模式、子代理上行问询轮 `upstreamTurn`）返回 `null`。
+ * `tiny` / `normal` / `engineering` 三档主会话与**全部子代理**（`depth > 0`）均默认启用规划步
+ *（2026-12-03 批，台账 #142：子代理的 `autoTurn` / `upstreamTurn` 均为 false，任务书作为首个
+ * `user` 消息使 `shouldPlanOnStart` 成立，故 `onStart` 触发键在子代理上真实命中）。
+ * 形参 `depth` 已删除（唯一调用方 `turn-loop.mjs` 同步去除实参）：生效面不再按深度区分。
  * 注意：真实会话经 `loadConfig()` 合并 `DEFAULTS.agent.planningNextMoves`（默认 `enabled: true`）；
  * 手工拼装极简 `config: { agent: { maxTurns } }` 的测试夹具未带该键 ⇒ 返回 `null`，不打乱脚本化桩序列。
  * 常规异步消化轮（`autoTurn: true, upstreamTurn: false`）与定时唤醒轮（`timerTurn: true`）均完整放行（不再锁死在 `advisorOnly`），
  * 首轮按投递来源单列触发，后续工具轮正常享有压缩/里程碑/连错/连探针/周期防跑偏规划。
  */
 export function resolvePlanningConfig(agent, {
-  depth = 0, autoTurn = false, upstreamTurn = false, timerTurn = false,
+  autoTurn = false, upstreamTurn = false, timerTurn = false,
 } = {}) {
-  if (depth !== 0 || upstreamTurn) return null
+  if (upstreamTurn) return null
   if (agent?.planMode === true) return null
+  // 躺平档不跑规划步（台账 #263）：「其他都交给模型自己决定」——规划步是 Harness 的主动插入，
+  // 与该档的语义正面相悖；判据经 resolveWorkMode（归一旧别名后取值），配置开关在其后照旧生效。
+   // 躺平档与裸奔档（台账 #263 ∥ #264）：规划步不跑——「其他都交给模型自己决定」。
+   if (resolveWorkMode(agent?.config?.agent) === "tangping" || resolveWorkMode(agent?.config?.agent) === "naked") return null
   const raw = agent?.config?.agent?.planningNextMoves
   if (!raw || raw === false) return null
   const obj = typeof raw === "object" && !Array.isArray(raw) ? raw : {}
@@ -272,6 +246,9 @@ export function createPlanningState({ deliveredAsync = [], advisorReviewTypes = 
     probeStreak: 0,
     errorStreak: 0,
     searched: false,
+    // searchHint 衰减重武装计数（批 #227 第二轮）：联网搜索命中归 0，此后每工具轮 +1；
+    // `planning-prompt.mjs` 按 `PLAN_SEARCH_HINT_REARM_TURNS` 比对决定提示行是否再现。
+    turnsSinceSearch: 0,
     justCompacted: false,
     milestoneHit: false,
     engDesignerHit,
@@ -296,6 +273,12 @@ export function createPlanningState({ deliveredAsync = [], advisorReviewTypes = 
     queuedInputHit: false,
     // 上一次规划步失败的轮号（-1 = 未失败）；轮头据此跳过后紧随其后的那一轮，避免连打注定失败的调用。
     lastPlanFailTurn: -1,
+    // 同一触发键的连续失败计数（Map<trigger, {n, turn}>）：连败达 `PLAN_FAIL_ABANDON_AT` 且该键
+    // 自己的静默窗口（`turn - entry.turn <= PLAN_FAIL_MUTE_TURNS`）未过 ⇒ `pickPlanningTrigger` 跳过该键。
+    // 窗口按**键**起算（读 `lastPlanFailTurn` 会让别的键的失败延长本键静默期），过期后计数不清、
+    // 该键以连败上界状态重新参战（再失败即按新轮号重新静默一个窗口），成功后整键删除。
+    // 详见 `planning-fail.mjs`；它不碰任何触发位。
+    planFailStreaks: new Map(),
     // 上一次附带长偏航核对提醒的轮号（-1 = 未提醒），防止长任务里每次规划重复刷屏同一段提醒。
     lastDriftWarnTurn: -1,
   }
@@ -326,11 +309,14 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
   const list = Array.isArray(results) ? results : []
   if (list.length === 0) {
     state.turnsSincePlan += 1
+    // 无工具结果的轮次没有搜索发生 —— 衰减计数照常前进（它数的是「距上次搜索过了几轮」）。
+    state.turnsSinceSearch = (state.turnsSinceSearch ?? 0) + 1
     state.justSetTimer = false
     return
   }
 
   let allProbe = true
+  let hitSearch = false
   let hadError = false
   let hitEngDesigner = false
   let hitMilestone = false
@@ -356,11 +342,15 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       const addSeed = (rawPath, { primary = false } = {}) => {
         const norm = normalizeRelPath(rawPath, cwd)
         if (!norm || state.guardSuggestedPaths.has(norm)) return
-        if (!state.touchedCodeFiles.has(norm) && state.touchedCodeFiles.size >= MAX_GRAPH_SEED_FILES) return
-        const isNew = !state.touchedCodeFiles.has(norm)
+        // A3：搜索命中的文档档与代码档**分池**（判据与 `noteReadFootprint` 同一条）——
+        // 否则 `grep`/`glob` 命中的 `.md` 会白占一个代码种子位，而层闸要到消费侧才判得出来。
+        if (!(state.touchedDocFiles instanceof Set)) state.touchedDocFiles = new Set()
+        const isDocSeed = DOC_FILE_RE.test(String(rawPath))
+        const pool = isDocSeed ? state.touchedDocFiles : state.touchedCodeFiles
+        const cap = isDocSeed ? MAX_GRAPH_DOC_SEEDS : MAX_GRAPH_SEED_FILES
         if (primary) state.primaryTargetFiles.add(norm)
-        state.touchedCodeFiles.add(norm)
-        if (isNew && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) state.graphPassivePending = true
+        // 池满时挤掉最旧的，不拒收 —— 拒收会让文档池读满几份后永久锁死（与 `noteReadFootprint` 同一条）。
+        if (addToPool(pool, norm, cap) && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) state.graphPassivePending = true
       }
       const rawGp = String(parsed?.path ?? (name === "repo_graph" ? parsed?.query : "") ?? "").trim()
       if (rawGp && CODE_FILE_RE.test(rawGp)) {
@@ -371,7 +361,7 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       }
       if (!errored && GRAPH_PASSIVE_SEARCH_TOOLS.has(name)) {
         const resText = typeof r?.result === "string" ? r.result : ""
-        for (const rawPath of resultCodePaths(name, parsed, resText)) addSeed(rawPath)
+        for (const rawPath of resultSeedPaths(name, parsed, resText, cwd)) addSeed(rawPath)
       }
     }
     if (name === "read" && !errored) {
@@ -392,9 +382,13 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
       const targetText = String(directPath || parsed?.patch || "")
       if (CODE_FILE_RE.test(targetText)) {
         state.mutatedCodeFiles = true
+        // B4 的判据需要**改动面**：布尔只能回答「改没改」，回答不了「改了几个」。
+        // 这里顺手记路径集合（布尔字段保留，别处按真值读它的地方不受影响）。
+        if (!(state.mutatedCodeFilePaths instanceof Set)) state.mutatedCodeFilePaths = new Set()
         if (directPath && CODE_FILE_RE.test(directPath)) {
           const normMut = normalizeRelPath(directPath, cwd)
           if (normMut) {
+            state.mutatedCodeFilePaths.add(normMut)
             state.primaryTargetFiles.add(normMut)
             state.touchedCodeFiles.add(normMut)
           }
@@ -414,6 +408,7 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
     const tool = toolByName?.get?.(name) ?? (Array.isArray(tools) ? tools.find((t) => t?.name === name) : null) ?? { name }
     if (isWebSearchTool(tool)) {
       state.searched = true
+      hitSearch = true
       allProbe = false
     } else if (FILE_MUTATORS.has(name) || !isDiagnosticProbeCall(r)) {
       allProbe = false
@@ -421,6 +416,10 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
   }
 
   state.justSetTimer = setTimer
+  // 重武装计数：本轮命中搜索即归零；其余轮（含搜索后首轮）每轮 +1。
+  // 必须按「本轮是否命中」判，不能按 `searched && turnsSinceSearch === 0` 反推——
+  // 搜索后下一轮里这两个条件也成立，会把该 +1 的那轮误归零（单测抓到的真缺陷）。
+  state.turnsSinceSearch = hitSearch ? 0 : (state.turnsSinceSearch ?? 0) + 1
   state.turnsSincePlan = setTimer ? 0 : state.turnsSincePlan + 1
   state.probeStreak = allProbe ? state.probeStreak + 1 : 0
   state.errorStreak = hadError ? state.errorStreak + 1 : 0
@@ -437,304 +436,49 @@ export function recordPlanningTurnOutcome(state, { results = [], toolByName = nu
 /** 判定当前轮头是否应触发一次规划步；返回触发键（`queuedInput|advisor|engDesigner|start|compaction|milestone|error|probe|interval`）或 `null`。 */
 export function pickPlanningTrigger(state, cfg, { turn = 0, input = "" } = {}) {
   if (!state || !cfg) return null
-  if (state.runsUsed >= cfg.maxPerRun) return null
+  // 每 run 不设次数上限：规划步只在事件（插话/评审/设计席/里程碑/压缩）与节拍（连错/连探针/周期）上受约束，
+  // 不在 run 内被总量封顶。用户裁定（2026-12-04）：成本从不是拒绝规划的考量依据，出错成本更高。
   // 上一轮刚失败过的规划步不重打：跳过紧随其后的一轮（退避），但不清探针/报错连击——那是工具侧的信号。
   if (turn > 0 && turn - (state.lastPlanFailTurn ?? -1) <= 1) return null
-
+  // 静默判据（台账 #211）：同一触发键连败到 `PLAN_FAIL_ABANDON_AT` 且该键自己的窗口未过 ⇒ 本轮不打它。
+  // 窗口按键起算（`isPlanTriggerMuted` 读该键上次失败轮）⇒ 规划模型恢复后自动重新参与判定。
+  // 读侧门不碰任何触发位：`queuedInputHit` 一类原样留在 state 里，故需求 §2.5「不清除尚未消费的
+  // 触发证据」逐字成立——静默的是注定失败的重复调用，不是未处理的证据（那条早已由主循环 pushReal 消费）。
+  //
+  // **静默后本分支让位、不接管本轮**（评审 #14-#5）：下面逐个键试，被静默的高优键跳过、后面的键继续试；
+  // 若后面那些键都没证据且节拍到了，本轮落到 `interval`（或 `error` ∥ `probe`）。所以规划模型持续失败时
+  // 用户可能看到「插话标签没了、改成长循环防跑偏复盘」——那**不是漏判**，而是高优证据缺席后按节律的合法回落。
+  const muted = (key) => isPlanTriggerMuted(state, key, turn)
   const hasAdvisor = Array.isArray(state.advisorReviewTypes) && state.advisorReviewTypes.length > 0
   const hasAsyncDelivery = Array.isArray(state.asyncDeliveredRoles) && state.asyncDeliveredRoles.length > 0
   if (turn === 0) {
-    if (state.queuedInputHit && cfg.onQueuedInput !== false) return "queuedInput"
-    if (hasAdvisor && cfg.onAdvisor !== false) return "advisor"
-    if (state.engDesignerHit) return "engDesigner"
-    if (hasAsyncDelivery && cfg.onMilestone !== false) return "milestone"
+    if (state.queuedInputHit && cfg.onQueuedInput !== false && !muted("queuedInput")) return "queuedInput"
+    if (hasAdvisor && cfg.onAdvisor !== false && !muted("advisor")) return "advisor"
+    if (state.engDesignerHit && !muted("engDesigner")) return "engDesigner"
+    if (hasAsyncDelivery && cfg.onMilestone !== false && !muted("milestone")) return "milestone"
     if (cfg.timerTurn && cfg.onStart) return "start"
     if (cfg.autoTurn) return null
     return cfg.onStart && shouldPlanOnStart(input) ? "start" : null
   }
   // 用户插话优先于一切机器信号：人当下说的话比评审结论、timer 等待态与冷却节拍都新，也不该被它们压住。
-  if (state.queuedInputHit && cfg.onQueuedInput !== false) return "queuedInput"
+  if (state.queuedInputHit && cfg.onQueuedInput !== false && !muted("queuedInput")) return "queuedInput"
   // 刚设完非阻塞 timer 唤醒时让出本轮收口机会，不插入规划步打断等待态（防诱导模型 sleep 阻塞轮询）
   if (state.justSetTimer) return null
-  if (hasAdvisor && cfg.onAdvisor !== false) return "advisor"
-  if (state.justCompacted && cfg.onCompaction) return "compaction"
-  if (state.engDesignerHit) return "engDesigner"
-  if ((state.milestoneHit || hasAsyncDelivery) && cfg.onMilestone) return "milestone"
+  if (hasAdvisor && cfg.onAdvisor !== false && !muted("advisor")) return "advisor"
+  if (state.justCompacted && cfg.onCompaction && !muted("compaction")) return "compaction"
+  if (state.engDesignerHit && !muted("engDesigner")) return "engDesigner"
+  if ((state.milestoneHit || hasAsyncDelivery) && cfg.onMilestone && !muted("milestone")) return "milestone"
   if (state.turnsSincePlan < cfg.minCooldownTurns) return null
-  if (cfg.errorThreshold > 0 && state.errorStreak >= cfg.errorThreshold) return "error"
-  if (cfg.probeThreshold > 0 && !state.searched && state.probeStreak >= cfg.probeThreshold) return "probe"
-  if (cfg.intervalTurns > 0 && state.turnsSincePlan >= cfg.intervalTurns) return "interval"
+  if (cfg.errorThreshold > 0 && state.errorStreak >= cfg.errorThreshold && !muted("error")) return "error"
+  if (cfg.probeThreshold > 0 && !state.searched && state.probeStreak >= cfg.probeThreshold && !muted("probe")) return "probe"
+  if (cfg.intervalTurns > 0 && state.turnsSincePlan >= cfg.intervalTurns && !muted("interval")) return "interval"
   return null
 }
 
-/** 解析规划步使用的 provider：未配置覆写时原样返回 `agent.provider`（保前缀缓存）；支持 `"provider:model"` 或仅 `reasoningEffort`。 */
-export function resolvePlanningProvider(agent, cfg) {
-  const base = agent?.provider
-  if (!base) return null
-  const rawModel = typeof cfg?.model === "string" && cfg.model.trim() ? cfg.model.trim() : null
-  const effort = typeof cfg?.reasoningEffort === "string" && cfg.reasoningEffort.trim() ? cfg.reasoningEffort.trim() : null
-  if (!rawModel && !effort) return base
 
-  let resolved = { ...base }
-  if (rawModel) {
-    const list = agent.providers?.length ? agent.providers : agent.config?.providersList ?? [base]
-    const parsed = parseModelRef(rawModel, list)
-    if (parsed.ok) resolved = { ...parsed.provider, model: parsed.model }
-    else resolved = { ...base, model: rawModel }
-  }
-  // 2026-12-03 批（台账 #133）：`effort` 不再写到 provider 克隆上——由 `resolvePlanningModelParams` 单独交出，
-  // 逐调用经 `chatFn(provider, { modelParams })` 下发（用户裁定「不应该有任何 provider 级别的模型参数」）。
-  return resolved
-}
-
-/** 规划步的模型语义参数（2026-12-03 批，台账 #133）：会话设置（`agent.modelParams`）叠加规划步自己的
- * `cfg.reasoningEffort` 覆写；不再是 provider 克隆上的字段。未配置覆写 ⇒ 会话设置原样（与 `resolvePlanningProvider`
- * 「未配置就原样返回 base」同形）。 */
-export function resolvePlanningModelParams(agent, cfg) {
-  const out = { ...(agent?.modelParams ?? {}) }
-  const effort = typeof cfg?.reasoningEffort === "string" && cfg.reasoningEffort.trim() ? cfg.reasoningEffort.trim() : null
-  if (effort) out.reasoningEffort = effort
-  return out
-}
-
-/**
- * 执行一次独立的 Harness「Planning next moves」规划步：
- * - 不修改 `agent.history`（只读现有上下文 + 尾部单条规划检查单）；
- * - 透传与 `callModelTurn` 100% 一致的 `tools`（不发 `toolChoice:"none"`，避免服务端切换模板击穿 KV 前缀缓存），
- *   代码层不执行任何 `response.toolCalls`；主会话普通模式下仅解析并剥离规划正文末尾的 `<task_sync>{...}</task_sync>` 标签静默同步 `agent.tasks`（零外部副作用）；
- * - 实时流式把思考流与规划正文经 `callbacks.onReasoning(chunk, { phase: "planning", trigger })` 送到三端；
- * - 完成后将规划结论经 B 段 `pushInject` 交给紧随其后的执行轮；
- * - 仅清除本次实际消费的触发位（不误吞同批并发到达的其余触发证据），非用户中止异常优雅降级。
- */
-export async function runPlanningStep(agent, {
-  trigger, cfg, state, systemPrompt, toolSchemas, toolByName, callbacks, signal, depth = 0, turn = 0, input = "",
-  goal: explicitGoal = "", chatFn = chat, checklist = null,
-}) {
-  const provider = resolvePlanningProvider(agent, cfg)
-  if (!provider) return null
-  // 规划步的模型语义参数（2026-12-03 批，台账 #133）：会话设置 + `cfg.reasoningEffort` 覆写，随每次调用下发。
-  const planningModelParams = resolvePlanningModelParams(agent, cfg)
-
-  const intervalNum = Number(cfg?.intervalTurns)
-  const shortCadence = Number.isFinite(intervalNum) && intervalNum > 0 && intervalNum <= 2
-  const tools = toolByName ? [...toolByName.values()] : (agent?.tools ?? [])
-  const preferredSearch = preferredWebSearchTool(tools)
-  const canAskUser = Boolean(
-    (toolByName?.has?.("question") || tools.some((t) => t?.name === "question"))
-    && typeof callbacks?.onQuestion === "function",
-  )
-  const taskTool = (depth === 0 && agent?.config?.agent?.engineering !== true)
-    ? (toolByName?.get?.("task") ?? tools.find((t) => t?.name === "task") ?? null)
-    : null
-  const canSyncTask = Boolean(taskTool)
-  const pendingTimerCount = Array.isArray(agent?._pendingTimers) ? agent._pendingTimers.length : 0
-  const advisorReviewTypes = Array.isArray(state?.advisorReviewTypes) ? [...state.advisorReviewTypes] : []
-  const asyncDeliveredRoles = Array.isArray(state?.asyncDeliveredRoles) ? [...state.asyncDeliveredRoles] : []
-  const goal = summarizeGoalForAnchor(
-    explicitGoal || input || agent?.goal?.condition || extractLastRealUserGoal(agent?.history),
-  )
-  const guide = checklist ?? loadPlanningChecklist()
-  let graphMissing = null
-  const mergedFullRead = mergedGraphFullRead(agent, state)
-  // 跨轮/异步消化轮继承会话级整档已读状态，避免刚评审返回再修两行就误报「未核原有文档即改源码」
-  let sessionReadDocs = false
-  let sessionReadCode = false
-  for (const p of mergedFullRead) {
-    if (DOC_FILE_RE.test(p)) sessionReadDocs = true
-    if (CODE_FILE_RE.test(p)) sessionReadCode = true
-  }
-  const effectiveHasReadDocs = Boolean(state.hasReadDocs || sessionReadDocs)
-  const effectiveHasReadCode = Boolean(state.hasReadCode || sessionReadCode)
-
-  if (!(state.guardSuggestedPaths instanceof Set)) state.guardSuggestedPaths = new Set()
-  if (!(state.graphRemindedCounts instanceof Map)) state.graphRemindedCounts = new Map()
-  const pinnedPack = Array.isArray(agent?._graphReadingPack) ? agent._graphReadingPack : []
-  for (const item of pinnedPack) {
-    if ((item?.role === "caller" || item?.role === "sibling") && item?.path) {
-      const k = normalizeRelPath(item.path, agent?.cwd)
-      if (k) state.guardSuggestedPaths.add(k)
-    }
-  }
-  const seedTargets = [
-    ...(state?.primaryTargetFiles instanceof Set ? state.primaryTargetFiles : []),
-    ...(state?.touchedCodeFiles instanceof Set ? state.touchedCodeFiles : []),
-  ]
-  const hasGraphSeed = seedTargets.length > 0 || pinnedPack.length > 0
-  if (agent?.cwd && trigger !== "compaction") {
-    try {
-      let rawMissing = null
-      if (turn === 0 && trigger === "start") {
-        const rawInput = explicitGoal || input || goal
-        if (rawInput) {
-          const { getTurnZeroGraphPack } = await import("../doc-graph.mjs")
-          rawMissing = await getTurnZeroGraphPack(agent.cwd, rawInput, mergedFullRead)
-        }
-      } else if (turn > 0 && hasGraphSeed) {
-        const { getMissingReadingPack } = await import("../doc-graph.mjs")
-        // 与注入侧同一道层标识闸（Q4 裁定）：规划步的「图谱必读核对」也不能把 unlayered 文档当档来算。
-        rawMissing = await getMissingReadingPack(agent.cwd, {
-          targetFiles: await filterSeedsByLayer(seedTargets, agent.cwd),
-          fullReadFiles: mergedFullRead,
-          pinnedPack,
-        })
-      }
-      // 搜索后的确定性注入已覆盖同一份原始清单时，规划步不再重复消费每路径提醒预算。
-      if (rawMissing && turn > 0 && graphRawSignature(rawMissing) === state.graphLastPassiveSignature) rawMissing = null
-      graphMissing = filterGraphMissing(agent, state, rawMissing, {
-        suppressSiblings: Boolean(state.mutatedCodeFiles || trigger === "advisor"),
-      })
-    } catch { /* 图谱护栏尽力而为，不阻断规划步 */ }
-  }
-  const lastDrift = Number.isFinite(state.lastDriftWarnTurn) ? state.lastDriftWarnTurn : -1
-  const driftWarnDue = turn >= PLAN_DRIFT_WARN_TURN && (lastDrift < 0 || turn - lastDrift >= PLAN_DRIFT_WARN_STRIDE)
-  if (driftWarnDue) state.lastDriftWarnTurn = turn
-  const promptMsg = buildPlanningPromptMessage({
-    trigger, searched: state.searched, preferredSearch, canAskUser, canSyncTask, pendingTimerCount,
-    goal, turn, tasks: agent?.tasks ?? [], turnsSinceTaskUpdate: agent?._turnsSinceTaskUpdate ?? 0,
-    advisorReviewTypes, asyncDeliveredRoles, autoTurn: Boolean(cfg?.autoTurn), timerTurn: Boolean(cfg?.timerTurn),
-    bashCodeReadCount: state.bashCodeReadCount ?? 0,
-    keyholeReadCount: state.keyholeReadCount ?? 0,
-    hasReadDocs: effectiveHasReadDocs,
-    hasReadCode: effectiveHasReadCode,
-    hasMutatedFiles: Boolean(state.hasMutatedFiles),
-    mutatedCodeFiles: Boolean(state.mutatedCodeFiles),
-    usedSsh: Boolean(state.usedSsh),
-    graphMissing, checklist: guide, shortCadence, driftWarnDue,
-    toolRouting: buildToolRouting(toolSchemas),
-  })
-  const toolsDeclared = Array.isArray(toolSchemas) && toolSchemas.length > 0
-  const baseMessages = assembleRequestMessages(agent, { systemPrompt, toolsDeclared })
-  const messages = [...baseMessages, { role: "user", content: promptMsg }]
-
-  const label = trigger === "advisor"
-    ? describeAdvisorScope(advisorReviewTypes).label
-    : (trigger === "start" && cfg?.timerTurn)
-      ? "定时唤醒规划"
-      : (trigger === "milestone" && asyncDeliveredRoles.length > 0)
-        ? "异步结果消化复盘"
-        : (trigger === "interval" && shortCadence) ? "下一步规划" : (TRIGGER_LABELS[trigger] ?? trigger)
-  const meta = { phase: "planning", trigger }
-  let streamedReasoning = false
-  let streamedContent = false
-  const emitPlanChunk = (chunk) => {
-    if (!chunk) return
-    callbacks?.onReasoning?.(chunk, meta)
-  }
-
-  callbacks?.onReasoning?.(`**[${label}]**\n`, meta)
-
-  const tokenFilter = createTaskSyncStreamFilter((chunk) => {
-    if (!chunk) return
-    if (streamedReasoning && !streamedContent) emitPlanChunk("\n\n")
-    streamedContent = true
-    emitPlanChunk(chunk)
-  })
-
-  let response
-  try {
-    response = await chatFn(provider, {
-      // 规划步的模型语义参数（2026-12-03 批，台账 #133）——不再是 provider 克隆上的字段。
-      modelParams: planningModelParams,
-      messages,
-      tools: toolSchemas,
-      onToken: (tok) => {
-        if (!tok) return
-        tokenFilter.push(tok)
-      },
-      onReasoning: (r) => {
-        if (!r) return
-        streamedReasoning = true
-        emitPlanChunk(r)
-      },
-      onWait: callbacks?.onWait,
-      signal,
-      logCtx: {
-        stage: "planning",
-        trigger,
-        turn: turn + 1,
-        depth,
-        kind: "planning",
-        session: agent._sessionStart ?? null,
-        cwd: agent.cwd,
-        traces: agent.config?.traces?.enabled !== false,
-      },
-    })
-  } catch (err) {
-    if (err?.name === "AbortError" || signal?.aborted) throw err
-    state.turnsSincePlan = 0
-    state.lastPlanFailTurn = turn
-    return null
-  }
-  tokenFilter.flush()
-
-  // 规划步真实消耗同样计入 usage、缓存统计与 goal token 预算（不改 `_lastPromptTokens`/`_usageAt`：
-  // 规划步额外追加了一条规划指令，不覆盖主执行轮的上下文窗口基线）。
-  if (response?.usage) {
-    callbacks?.onUsage?.(response.usage)
-    agent._cacheHitTokens = (agent._cacheHitTokens ?? 0) + (response.usage.prompt_cache_hit_tokens ?? 0)
-    agent._cacheMissTokens = (agent._cacheMissTokens ?? 0) + (response.usage.prompt_cache_miss_tokens ?? 0)
-    if (agent.goal?.status === "active") addGoalTokens(agent, response.usage)
-  }
-
-  const rawContent = typeof response?.content === "string" ? response.content : ""
-  const taskSync = await extractAndApplyPlanningTaskSync(agent, rawContent, { taskTool, depth, signal })
-
-  let planText = taskSync.cleanedText
-  let fromReasoning = false
-  if (!planText && typeof response?.reasoning === "string" && response.reasoning.trim()) {
-    fromReasoning = true
-    planText = response.reasoning.trim()
-    if (!streamedReasoning) emitPlanChunk(planText)
-  }
-  if (!planText && taskSync.synced && !streamedReasoning) {
-    emitPlanChunk(`[task 已同步] ${taskSync.receipt}`)
-  }
-
-  state.runsUsed += 1
-  state.turnsSincePlan = 0
-  state.lastPlanFailTurn = -1
-  // 仅清除本次实际消费掉的触发位，避免并发到达的其他高优证据（如 advisor + engDesigner）被误吞
-  if (trigger === "advisor") state.advisorReviewTypes = []
-  else if (trigger === "engDesigner") state.engDesignerHit = false
-  else if (trigger === "compaction") state.justCompacted = false
-  else if (trigger === "milestone") { state.milestoneHit = false; state.asyncDeliveredRoles = [] }
-  else if (trigger === "queuedInput") state.queuedInputHit = false
-  else if (trigger === "probe") state.probeStreak = 0
-  else if (trigger === "error") state.errorStreak = 0
-  state.bashCodeReadCount = 0
-  state.keyholeReadCount = 0
-
-  const injectText = capPlanTextForInject(planText, { fromReasoning })
-  const taskSyncPassthrough = taskSync.synced
-    ? `\n[task 已在规划步静默同步：${taskSync.receipt}；主循环无需重复执行相同 task 更新]`
-    : ""
-  if (injectText) {
-    // 直透高关联未读文件清单，避免规划模型压缩总结时把精确文件路径和行数转述丢掉
-    let graphPassthrough = ""
-    if (graphMissing) {
-      const fmtMissing = (arr) => arr
-        .filter((x) => x?.path && !injectText.includes(x.path))
-        .map((x) => `${x.path}${x.lines ? ` (${x.lines}行)` : ""}`)
-      const docsPart = fmtMissing(graphMissing.missingDocs ?? []).slice(0, 2)
-      const targetsPart = fmtMissing(graphMissing.missingTargets ?? []).slice(0, 2)
-      const callersPart = fmtMissing(graphMissing.missingCallers ?? []).slice(0, 2)
-      const segs = []
-      if (docsPart.length) segs.push(`需求/设计：${docsPart.join("、")}`)
-      if (targetsPart.length) segs.push(`目标源码：${targetsPart.join("、")}`)
-      if (callersPart.length) segs.push(`直接上游：${callersPart.join("、")}`)
-      if (segs.length) {
-        graphPassthrough = `\n[图谱未读必读清单（请先并发整档 read）：${segs.join("；")}]`
-      }
-    }
-    pushInject(agent, {
-      role: "user",
-      content: `[System reminder: Planning next moves (${trigger}) completed — follow the concrete next moves below directly (do not mention any checkpoint/planning step or repeat the preamble to the user):\n${injectText}${graphPassthrough}${taskSyncPassthrough}]`,
-    })
-  } else if (taskSync.synced) {
-    pushInject(agent, {
-      role: "user",
-      content: `[System reminder: Planning next moves (${trigger}) synced the task list (${taskSync.receipt}) — continue executing directly without repeating the same task update or mentioning any planning step.]`,
-    })
-  }
-  return injectText || (taskSync.synced ? taskSync.receipt : null)
-}
+/** 执行器与模型参数解析住在 planning-runner.mjs；原导入面保持不变。 */
+export {
+  runPlanningStep,
+  resolvePlanningProvider,
+  resolvePlanningModelParams,
+} from "./planning-runner.mjs"

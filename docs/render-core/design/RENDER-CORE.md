@@ -121,10 +121,11 @@
 
 | 模块与导出 | 参数 | 返回值与边界 |
 |---|---|---|
-| `composer/panel.mjs` `createComposerPanel(deps={})` | `{root,post,state,hooks,slash?}`；root 与 post 必填 | `{inputEl,setLoading,applyBusyLock,applyWords,isRunning,models,openModelMenu}`；缺 root/post 抛错。忙时 running 才排队，Send 隐藏、Stop 显示；susp 不显示 Stop。`openModelMenu(anchorEl?,onPicked?)` = 开同一菜单（错误横幅换模型钮消费），返 `true` = 已受理。 |
+| `composer/panel.mjs` `createComposerPanel(deps={})` | `{root,post,state,hooks,slash?}`；root 与 post 必填 | `{inputEl,setLoading,applyBusyLock,applyWords,isRunning,models,openModelMenu}`；缺 root/post 抛错。忙时 running 才排队，Send 隐藏、Stop 显示；susp 不显示 Stop。入口守卫四类（序 = 空文本 → 无工作区 → 斜径拦截 → **无模型**）：最后一类（2026-12-07 · 台账 #176）判据 = **候选已到且非空**（`menuStateOf(models) === "list"`）**而** `modelMenu.selection().model` 为空，命中则零 `post` ∥ 零 `setLoading` ∥ 零 `onUserEcho`，就地 `modelMenu.open(ctx.modelBtn)` 并 toast `input.pickModel`；它排在斜径之后（斜径不是消息径）、忙态分流之前（排队径同样带 `model`）。**候选读数必须走访问器** `modelMenu.models()`——`state.models` 是创建期传入的**函数**，直接递进判据会让 `Array.isArray` 恒假、守卫形同不存在（第 3 轮评审实证）。`loading`（未到）与 `empty`（已到但空）**放行**：`applyModels` 在候选空时清空选中项且不回落 `prefs`，此刻用户可能其实有模型，拦下去即误伤；两态交宿主侧 `assertProviderModel` 给可读错误。`openModelMenu(anchorEl?,onPicked?)` = 开同一菜单（错误横幅换模型钮消费），返 `true` = 已受理。 |
 | `composer/atmenu.mjs` `createAtMenu({post,inputEl}={})` | 出站函数、输入元素 | `{el,applyWords,showAtDropdown,closeAtDropdown,isOpen,handleAtInput}`；请求 `{query,cwd:"",seq}`，防抖 150ms。 |
 | `composer/controls.mjs` `createControlsRow({post,state,hooks,inputRow,inputEl}={})` | 出站、flags 读面、hooks、宿主元素 | `{el,modelBtn,reasoningBtn,modeBtn,applyWords,applyModeButtons,applyAutoApprove,applyAgentSettings,applyPlanMode,syncModeState,toggleAuto,togglePlan,toggleEng,setMode}`；AUTO 开启有确认，MODE 固定 tiny/normal/engineering，只有 engineering 时 PLAN 拒绝。 |
 | `composer/model-menu.mjs` `effortSelection(levels,current,registeredDefault)` | 档位枚举、已存值、注册默认 | 已存有效值 > 有效默认值 > `null`；`current="none"` 且枚举无 none 时直接为 null。 |
+| 同档 `reasoningActive(level)` | 当前档位字面 | 只有真实档位（非 `"none"`、非 `""`）返回 true；下拉点击、换模型与候选重推三处共用，避免同一选中态在三条路径上显示不一致。 |
 | 同档 `openModelMenu({anchorEl,models,value,onPick,footer=[],up=false})` | 锚、候选、现值、拾取与页脚回调 | 无返回值；`onPick({provider,model,row})`。null/非数组为 loading，空数组为 empty；provider 行只开合，模型条目 click 才拾取。 |
 | 同档 `closeModelMenu()` | — | 无返回值；摘 overlay 并移除监听，幂等。 |
 | 同档 `createModelMenu(deps)` | `{post,state,hooks,modelBtn,reasoningBtn,controlsRow,blocked?}` | `{open,applyWords,close,closeReasoning,applyModels,models,selection,modelDropdown,reasoningDropdown}`；blocked 或 rollback 时禁止自动写回。`open(anchorEl?,onPicked?)` 两参可选（缺 ⇒ 锚回退模型钮、拾取后零回调）。 |
@@ -136,6 +137,10 @@
 | 同档 `formatHelp(commands,t)` | 命令表、词函数 | `{kind:"label"|"group"|"cmd",text}[]`；组序 Agent/Session/Project/System，无组条目不显示。 |
 | `flow/queued-mark.mjs` `QUEUED_MAX_ITEMS` | — | 8。 |
 | 同档 `paintLabel(el)` / `markPending(el)` / `clearPending(el)` | 用户消息元素 | 无返回值；分别重建普通标签、标记 pending、清除并重建普通标签。 |
+
+**推理下拉的档位与中性档**：档位集来自端侧推来的 `model.reasoning`（桌面 = `renderer/model-rows.mjs` 的 `modelRowOf` 投影）。其中中性档 `""` 表示「未设 effort ＝ 服务端默认」，**不是「关闭」**——它只在模型「可关但除关闭外无档」时被补进值域（`qwen4-35b-a3b` 这类有 off 路径、无档位枚举的行），标签取 `reasoning.enabled`（「推理」），不能走 `reasoningLabel("")`——那会落到 `reasoning.none`（「关闭」）与 `"none"` 撞车。
+
+按钮文案按 `levels.includes("")` 分支：含中性档时按钮显「推理」（写后回读恒等：写入侧归 `null`，读回经端映射仍是 `""`）；不含时维持既有 `"—"` 中性显示。三处 active 判据共用 `reasoningActive(level)`：只有真实档位（非 `"none"`、非 `""`）置 active；中性档是「未设＝服务端默认」，不冒充已选档位。
 
 ### 4.2 附件公开面与预算
 
@@ -240,7 +245,7 @@ CommonMark 软换行由 `md()` 与 `mdInline()` 输出为换行字符，代码�
 
 ## 5. 发行、会话恢复与验证
 
-当前包元数据提供通配子路径导出与 public publish access；本档不据此宣称独立发布状态。VSC/Desktop 的随包和产物校验归各自发行文档。
+当前包元数据提供通配子路径导出与 public publish access；`@thincoder/render-core` 自 2026-12-14 轮起入 npm 发布序列（`docs/RELEASE.md` §5.5），号源与随轮抬版不变——npm 版本号与内嵌副本版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的是源树 `package.json` 同一个号。VSC/Desktop 的随包和产物校验归各自发行文档。
 
 核不持有宿主会话存储。live 子块只存在当前内存模型；归档后由宿主记录保存 meta/rows 并重建。增量 Markdown 的缓存只在目标元素 `_liveMd` 上，外部覆写或换文触发全绘，不跨会话复用。
 

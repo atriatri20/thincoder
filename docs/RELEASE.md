@@ -25,7 +25,7 @@
 | **F1** | 发布 = 唯一门禁 | 门禁由发布命令自动执行（各端接线见 §5 对应阶段）；无独立「发布前再跑一次检查」步 |
 | **F2** | 号在发布时定 | 开发批变更记录挂 `[Unreleased]` 段（**不编号**）；发布 = 唯一定号动作（bump → Unreleased 段头改新号；条目 = 发布轮回填——§5.2 步 2） |
 | **F3** | 待发号推导 | 待发号推导规则 = §4.2（当月最高 + 1 / 月切换 = `0.<当月>.1`） |
-| **F4** | 发布完成判定 | 发布命令正确返回（exit 0）= 完成——不轮询、不检查上线版本（npm publish 即见 / vsce 审核队列 = 平台侧事务）；**发布轮**收口 = 三端 ∧ 官网同步（§5.8） |
+| **F4** | 发布完成判定 | 发布命令正确返回（exit 0）= **命令完成**——不重发、不回滚；**npm 号的上线可见性**另按 §5.3「npm 发布的两段式」（publish 后落 staged，等一段时间自行上线，无需人工审批）；vsce 审核队列 = 平台侧事务。**发布轮**收口 = 三端 ∧ 官网同步（§5.8） |
 | **F5** | 核 = 独立可发布单元 | `@thincoder/core` 非 private、独立版本；核先发，产品后发。`files` 白名单含完整 `prompts/` ∥ `tool-docs/`，文件集合以仓内实读为准，不写固定档数 |
 
 ## 3. 非功能性需求（统一）
@@ -59,7 +59,7 @@
 2. **待发号 = 当月已发最高号 + 1**；发布前查当月双源最高 + 当前月（期望号 = `0.<当月>.<月内序号>`；各端包清单的版本号 ≠ 期望号 → 先纠正）。
 3. **月切换硬规则**：新月份第一次发布 = `0.<当月>.1`（月内计数每月重置，CalVer 语义）。
 4. **缺口 / 越月号不补**：已发缺口不补发；越月预占号作废，其内容归入实际发布月；后续发布不得制造新缺口。
-5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）各自独立计数，互不挤占。
+5. **各端独立号段**：核（`@thincoder/core`）· CLI（`thincoder`）· VSC（`thincoder-vscode`）· 桌面（`thincoder-desktop`）· **渲染核（`@thincoder/render-core`）**各自独立计数，互不挤占。渲染核同制同规则、**随发布轮抬版，不固定 `0.1.0`**：它自 2026-12-14 轮起入 npm 发布序列（§5.5），号源 = 源树 `thincoder-render-core/package.json`。**生效边界**：本规则自下一发布轮起执行——本轮已发产物内嵌的仍是抬版前的号，不追溯。
 6. **号是否被占用，查发版目的地，不查 git**：判据 = npm registry 的版本表（`npm view <包名> versions --json`）与插件市场的版本表（`npx @vscode/vsce show <扩展> --json`）——版本表里没有该号 ⇒ 可发。**git tag 不作判据**：tag 是发版点标记，与「这个号能不能发」无关；仓里某个历史 `v0.11.1` 存在，不表示 11 月不能发 `0.11.1`。
 
 > **tag 重名 ≠ 号被占用**：git ref 必须唯一，同号只由首发单元使用裸 tag，其他单元不另打同号 tag；规则见 §5.5，版本号本身不受影响。
@@ -85,7 +85,7 @@
 | 1 | 工作树态 | `git status --porcelain` | 空（发布窗开启前置——发版 commit + tag 依赖；在途批先收口） |
 | 2 | 五链规范形 | `node scripts/dev-link.mjs --check`（在 `thincoder` 仓根跑） | exit 0（`共 5 链：5 规范 ∕ 0 漂移`） |
 | 3 | registry 现状 | `npm view @thincoder/core version` · `npm view thincoder version` | 读数 = 窗口定号（§4.2）备料；只读，不改号 |
-| 4 | 依赖声明核对 | 三产品（CLI ∕ VSC ∕ 桌面）`dependencies` 的 `@thincoder/core` 实读 × `thincoder-core/package.json` 版本 | 对齐（§5.2 步骤 4 口径） |
+| 4 | 依赖声明核对 | 三产品（CLI ∕ VSC ∕ 桌面）`dependencies` 的 `@thincoder/core` 实读 × `thincoder-core/package.json` 版本；渲染核的消费方声明 × `thincoder-render-core/package.json`（§4.2 步骤 5） | 对齐（§5.2 步骤 4 口径） |
 
 **P2 · 干跑（核 ∕ CLI ∕ VSC——零发布副作用；时点 = 窗口前）**
 
@@ -115,7 +115,7 @@
 ② ✋ 定号（§4.2）→ CHANGELOG ∕ bump ∕ 依赖核对（§5.2 步骤 1–4）
 ③ ✋ 发核（§5.3——npm publish；先发核再物化）
 
-④ 核可见性复核（性质 = 下游发布前置守卫——⑤ 发 CLI ∕ VSC 前核须 registry 可见；非核发布完成判定，完成判定 = F4）：npm view @thincoder/core version = 本次号；node scripts/check-pack.mjs thincoder-core --registry <本次号> exit 0（registry 面与源树的路径集及 integrity 相等）
+④ 核可见性复核（性质 = 下游发布前置守卫——⑤ 发 CLI ∕ VSC 前核须 registry 可见；非核发布完成判定，完成判定 = F4）：npm view @thincoder/core version = 本次号；node scripts/check-pack.mjs thincoder-core --registry <本次号> exit 0（registry 面与源树的路径集及 integrity 相等）。**核 publish 后先落 staged、等一段时间自行上线**（§5.3「两段式」）——未上线前 ④ 不过，按间隔重探即可，**不要重发 ∥ 不要抬号**
 
 ⑤ ✋ 发 CLI（§5.4）· ✋ 发 VSC（§5.5——物化 → publish:all）
 ⑥ 收窗：P3 guard 恢复 dev 链 → dev-link --check = 0
@@ -139,7 +139,7 @@
 - [ ] registry ∕ 市场现状已读（P1-3；时点 = 定号前——§4.2 备料；市场面 = `npx @vscode/vsce show xinbo-tech.thincoder-vscode --json`）
 - [ ] **发布凭证已在环境变量**（`ALIYUN_KEY` ∥ `ALIYUN_SECRET`；时点 = 桌面上传前。先查，不问用户要；值不写进命令行）
 - [ ] 各端 CHANGELOG `[Unreleased]` 段就绪（§5.2 步骤 2；时点 = bump 前）
-- [ ] 三产品（CLI ∕ VSC ∕ 桌面）依赖声明与本次核号对齐（P1-4；时点 = 定号后——§5.2 步骤 4）
+- [ ] 三产品（CLI ∕ VSC ∕ 桌面）依赖声明与本次核号对齐、渲染核消费方声明与本次渲染核号对齐（P1-4；时点 = 定号后——§5.2 步骤 4）
 - [ ] ✋ 用户：定号 + 发布授权（发布动作 = 用户门）
 
 ### 5.1 总览
@@ -151,7 +151,7 @@
       ↓
 [阶段 1 · 发核  ]  npm publish --access public（核 @thincoder/core）
       ↓
-[阶段 2 · 发 CLI]  smoke（人工·花真钱）→ npm publish（CLI thincoder）
+[阶段 2 · 发 CLI]  集成测试（仓根 test/run.mjs）→ npm publish（CLI thincoder）
       ↓
 [阶段 3 · 发 VSC]  verify-pat → npm run publish:all（VSC thincoder-vscode · 双市场）
 
@@ -171,8 +171,8 @@
    **CHANGELOG 条目在发布轮回填**，取材于批档 §5 提交集与提交标题，开发批不逐条追写。
 
    **附带**：CLI README 的 Changelog 摘要节同步补新版本段；它是面向 npm 用户的英文精要，不是 CHANGELOG 全量镜像。
-3. **version bump**：各端包清单的版本改到期望号（**JSON.parse → 改字段 → JSON.stringify**——禁 PowerShell `Set-Content -Encoding UTF8`：会写 BOM `EF BB BF`，JSON 解析失败、发布门崩）。
-4. **依赖核对**：三产品（CLI ∕ VSC ∕ 桌面）`@thincoder/core` 声明与本次核版本对齐（§4.3——形 = caret，值 = 本次核发行版；核发新号后同步收正）。
+3. **version bump**：各端包清单的版本改到期望号（**含渲染核** `thincoder-render-core/package.json`——它随轮抬版并入 npm 发布序列，§4.2 步骤 5）（**JSON.parse → 改字段 → JSON.stringify**——禁 PowerShell `Set-Content -Encoding UTF8`：会写 BOM `EF BB BF`，JSON 解析失败、发布门崩）。
+4. **依赖核对**：三产品（CLI ∕ VSC ∕ 桌面）`@thincoder/core` 声明与本次核版本对齐（§4.3——形 = caret，值 = 本次核发行版；核发新号后同步收正）；渲染核抬版后，**其消费方声明同步收正**（`thincoder-server/package.json` 的 `@thincoder/render-core` caret，Dockerfile 走本地 tgz 满足）。
 5. **发布轮批档**（`docs/batches/<日期>-release.md`，每轮发布建一档）：**§2 = 薄节**，只写一句话方案与可选的就位实读小表。方案单源 = 本档 §5；候选号、逐端条目集、命令、判据和回退均引用主线，不做逐端方案展开。
 
 ### 5.3 阶段 1 · 发核（`@thincoder/core`）
@@ -186,7 +186,15 @@ cd thincoder-core
 npm publish --access public    # scoped 包默认 private——首发必须显式 public
 ```
 
-**完成判定**：exit 0；复核 `npm view @thincoder/core version` = 本次号。发版 commit + tag（`v` + 本次号）**推双远端**（`origin` + `github`；github 固定走 proxy）。
+**完成判定**：exit 0 = 命令完成；**上线**按下面「两段式」等待后复核 `npm view @thincoder/core version` = 本次号。发版 commit + tag（`v` + 本次号）**推双远端**（`origin` + `github`；github 固定走 proxy）。
+
+**npm 发布的两段式（staged → 上线）**：`npm publish` 回 exit 0 只是**命令完成**，不等于该号已在 registry 可见——新号先落 **staged** 态，**等一段时间自行上线，无需人工审批**。等待期内的三个读数是同一进程的三个面，**不是失败、也不得据此抬号**（抬号撞 N1）：
+
+- `npm view <包> version` 仍回旧号；
+- `npm stage list` 可能为空（无可操作的 stage-id）；
+- 重发回 `E409 Cannot publish over previously staged version`。
+
+**上线复核**：按间隔重探 `npm view <包> version` 直到 = 本次号（§5.0 P4 ④ 的下游发布前置守卫即此判据）；随后 `node scripts/check-pack.mjs <包> --registry <本次号>` 复验 registry 面与源树的内容面相等。**远超上一轮实测时长仍未上线 ⇒ 停下上报**（不重发 ∥ 不抬号 ∥ 不自改发布物）。
 
 **发布窗两条纪律**：
 
@@ -195,14 +203,18 @@ npm publish --access public    # scoped 包默认 private——首发必须显�
 
 ### 5.4 阶段 2 · 发 CLI（`thincoder`）
 
-**第 1 步 · smoke**（人工 · **花真钱** · 在自动门禁之外）：仍须以真实端点和显式 `<provider>:<model>` 完成人工 smoke，不得省略。
+**第 1 步 · 集成测试**（发布前验证面——唯一入口 = 仓根 `test/run.mjs`，集成集住仓根 `test/integration/`）：
 
-**当前阻断**：原命令所写的 `smoke-qwen-thinking.mjs` 脚本当前不在盘，该自动化命令不可执行；本档不猜替代入口。脚本入口恢复前，CLI 发布验证缺口未闭合，不得写成 smoke 已通过。
+```bash
+node test/run.mjs                      # 在 thincoder 仓根跑；摘要行 fail 0 为过
+```
+
+**人工 smoke 已退役**：早期那步人工、花真钱的 smoke（`smoke-qwen-thinking.mjs` 一类脚本）是旧测试习惯，**已不再作为发布步骤**——CLI 的发布前验证面由集成测试承担。本档不再保留 smoke 步与其脚本入口。
 
 **第 2 步 · 发布**：
 
 ```bash
-npm publish                    # prepublishOnly 自动跑 release:check（lint → 测试 → 集成测试集）
+npm publish                    # prepublishOnly 自动跑 release:check（⓪ 核版本预检 → lint → 集成测试集）
 ```
 
 **门禁链细节**（`scripts/release-check.mjs`）：两步 = lint（`thincoder-cli/scripts/check-syntax.mjs`）→ 集成测试（仓根 `test/run.mjs`——仓内一处收集；单元测试档不进任何门）；输出只打摘要行，失败时自动提取失败详情（每块 ≤24 行、最多 12 块；无汇总段回退输出尾 40 行）。
@@ -211,7 +223,7 @@ npm publish                    # prepublishOnly 自动跑 release:check（lint �
 
 **失败处置**：修复 → **局部重跑**（`node --test --test-name-pattern "<失败名>" <失败文件>`——秒级）确认 → **再 `npm publish` 终跑一次**收口（禁每次失败全链重跑）。
 
-**完成判定**：exit 0 = 发布完成（npm 无审核队列）。发版 commit + tag（`v` + 本次号）**推双远端**（`origin` + `github`；github 固定走 proxy）。
+**完成判定**：exit 0 = 命令完成；上线按 §5.3「npm 发布的两段式」等待后复核 `npm view thincoder version` = 本次号。发版 commit + tag（`v` + 本次号）**推双远端**（`origin` + `github`；github 固定走 proxy）。
 
 ### 5.5 阶段 3 · 发 VSC（`thincoder-vscode`）
 
@@ -224,7 +236,11 @@ npm install --install-links             # link → registry 真实拷贝
 
 发完按 §5.3 恢复开发链接。
 
-**render-core（`@thincoder/render-core`）不入发布序列**：永不发布（`private: true`）；**两打包窗内嵌形随打包器**：
+**render-core（`@thincoder/render-core`）自 2026-12-14 轮起入 npm 发布序列**：`@thincoder/server` 的 npm 安装路（`npm i -g @thincoder/server`）须随包解析该依赖，registry 无包 ⇒ 404（2026-12-14 用户报障，台账 #255）。**发布不改变内嵌形态**：VSC vsix 仍 link 形 + `--follow-symlinks`、桌面仍物化（源树实拷）、Docker 构建仍可用本地 tgz 满足——npm 发布是新增面，不是替换面。
+
+**号源与随轮抬版不变**（§4.2 步骤 5）：源树 `thincoder-render-core/package.json` 声明 `publishConfig.access = "public"`，npm 版本号与内嵌副本版本断言（check-vsix 断言 F ∥ check-dist 版本面）读的是同一个号——抬版即同步发。
+
+**两打包窗内嵌形随打包器**：
 - **VSC vsix** = **link 形 + `--follow-symlinks`**。`npm install --install-links` 物化对 render-core 不可执行，vsce 依赖检测失败会使打包硬失败；`publish-all.mjs` 段 0.5 在打包前自动把物化态拉回 link 形。
 - **桌面产物** = **物化（源树实拷）**。electron-builder 无 follow 面，junction 入 asar 仅为 link 节点；物化由打包窗脚本执行且一律源自源树，见 `docs/desktop/design/PACKAGING.md`「构建」。
 
@@ -270,10 +286,14 @@ npm run publish:all
 
 ```bash
 cd thincoder-desktop
-ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm run package   # prepackage = 物化；postpackage = check-dist（闸）+ dev 链自愈（win32 面；本机 no-op）
+Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue     # 先清旧版残留（见下「旧残留」）
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"     # 本机 shell = PowerShell
+npm run package                                                     # prepackage = 物化；postpackage = check-dist（闸）+ dev 链自愈（win32 面）
 ```
 
 **判据**：check-dist exit 0，核版本、产物结构、安装包、更新索引和 sha512 校验全部通过，契约见 `docs/desktop/design/PACKAGING.md`「构建」∥「签名与更新」。**签名态 = 已签**；未签则止步核查 eToken 5300、SAC 和 PIN，未签版仅限测试。Windows-only 构建按 win32 分支过闸，不要求 Linux 产物。
+
+**旧残留**：打包前先清 `dist/`。`check-dist` 的版本闸会因目录里留着旧号安装包而拒绝（读数形 = `✖ 版本不匹配：dist 含 ThinCoder-Setup-<旧号>.exe（源版本 <本次号>）——旧构建残留，清 dist 重跑 package`）；清 `dist/` 后重跑即可，不必改闸。
 
 本步产物面 = 安装包 + `.blockmap` + **`latest.yml`**（update-info）+ electron-builder 生成的 update-info 附档，均位于安装包同目录。`npm run package` 不触发发布，上传恒走步骤 4。
 

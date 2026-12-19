@@ -53,18 +53,28 @@ import { registerMeteringRoutes } from "../src/metering/routes.mjs"
 import { USAGE_PRUNE_INTERVAL_MS, pruneUsage } from "../src/metering/usage.mjs"
 import { createStaticSite } from "../src/webui/static.mjs"
 
-export const USAGE = "用法：thincoder-server --config <配置档>"
+export const USAGE = "用法：thincoder-server [--config <配置档>]\n  省略 --config ⇒ 先读 <当前目录>/config.json（在场即用它），不在场才用内置缺省（host = 0.0.0.0、port = 8787、db = <当前目录>/data/gateway.db）"
 
-/** argv 解析：`--config <档>` 必填（并列形式 `--config=<档>`）；未知参数 ⇒ 抛。 */
+/** argv 解析：`--config <档>` 可选（并列形式 `--config=<档>`）；**省略该参数** ⇒ `null`
+ *  （启动侧先读 `<cwd>/config.json`，不在场才用内置缺省）。
+ *  其余一律抛：未知参数 ∥ `--config` 带缺值（末尾裸旗）∥ 空值（`--config=` ∥ `--config ""`）。
+ *  理由：这些都是笔误，静默落到内置缺省会以 `0.0.0.0` 起服务，而用户以为自己指定了配置档；
+ *  空值尤其容易由未设的 shell 变量产生。「省略」只保留「不带该参数」一形。 */
 export function parseArgs(argv) {
   let configPath = null
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === "--config") configPath = argv[++i] ?? null
-    else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
+    if (arg === "--config") {
+      const value = argv[i + 1]
+      if (value === undefined) throw new Error(`参数缺值：--config（省略该参数 ⇒ 先读 <当前目录>/config.json，不在场才用内置缺省；要给值请写 --config <配置档>）\n${USAGE}`)
+      configPath = value
+      i += 1
+    } else if (arg.startsWith("--config=")) configPath = arg.slice("--config=".length)
     else throw new Error(`未知参数：${arg}\n${USAGE}`)
   }
-  if (!configPath) throw new Error(`缺少 --config\n${USAGE}`)
+  if (configPath !== null && configPath.trim() === "") {
+    throw new Error(`参数缺值：--config（空值不作省略——省略请不带该参数；常见成因 = shell 变量未设）\n${USAGE}`)
+  }
   return { configPath }
 }
 
@@ -116,7 +126,7 @@ export const ROUTE_FAMILIES = [
   { name: "EmbeddingAdmin", probe: { method: "GET", path: "/api/admin/embedding" },
     register: (routes, d) => registerEmbeddingAdminRoutes(routes, { db: d.db, config: d.config, log: d.log }) },
   { name: "ConfigAdmin", probe: { method: "GET", path: "/api/admin/config" },
-    register: (routes, d) => registerConfigAdminRoutes(routes, { db: d.db, configPath: d.configPath, log: d.log }) }, // 文件面读写；生效 = 重启——KD-SV-56
+    register: (routes, d) => registerConfigAdminRoutes(routes, { db: d.db, configPath: d.configPath, log: d.log, allowDefaults: d.configSource === "defaults" }) }, // 文件面读写；生效 = 重启——KD-SV-56（缺省态 ENOENT 回落内置缺省）
   { name: "ProxyAdmin", probe: { method: "POST", path: "/api/admin/proxy/test" },
     register: (routes, d) => registerProxyAdminRoutes(routes, { db: d.db, log: d.log }) }, // 真打 ∥ 自含形；零落库零计费——KD-SV-60
   // 沙盒面（§2.5/§2.6——控制台 ∥ 成员面 + runner 通道；无 runner ⇒ 仅沙盒功能面不可用——KD-SV-71）
@@ -203,7 +213,14 @@ export async function run(argv = process.argv.slice(2), log = createLogger(), { 
   }
   try {
     const { configPath } = parseArgs(argv)
-    const { config, warnings, configPath: configFile } = loadConfig(configPath)
+    const { config, warnings, configPath: configFile, configSource } = loadConfig(configPath)
+    if (configSource === "defaults") {
+      // 真用内置缺省（<cwd>/config.json 不在场）：显式记录生效值与将来的保存路径——不让「默认」成为看不见的状态
+      log.warn("config_defaults", { message: `无 --config 且 ${configFile} 不在场：用内置缺省启动（host = ${config.host}、port = ${config.port}、db = ${config.db}）；控制台保存将写入该路径` })
+    } else if (configPath === null) {
+      // 无 --config 但默认路径在场：点名「读的是哪一份」——用户可能不记得自己存过
+      log.info("config_default_path", { message: `无 --config：读默认路径 ${configFile}（不想用它请显式给 --config，或删除该档）` })
+    }
     for (const warning of warnings) log.warn("config_warning", { message: warning })
     // 内置 TLS（gateway/PUBLICNET.md §2）：启用 ⇒ 启动期读证书 + `createSecureContext` 校验——
     // 读不到 ∥ 非 PEM ∥ 两件不成对 ⇒ 抛 ⇒ catch ⇒ `startup_failed` + 非零退出（fail-closed，不半起）
@@ -268,7 +285,7 @@ export async function run(argv = process.argv.slice(2), log = createLogger(), { 
     // 路由族装配（OPS.md §4.1 A1——族表驱动）：按 ROUTE_FAMILIES 循环注册，每族一条表行；
     // 族间依赖经 familyDeps 传递（Gateway 族产出的 providerRuntime ∥ serverRef / updater 惰性取——注册序只看表序）。
     const familyDeps = {
-      db, config, log, configPath: configFile, guard: loginGuard, version, projectSync,
+      db, config, log, configPath: configFile, guard: loginGuard, version, projectSync, configSource,
       providerRuntime: null,
       getUpdater: () => updater,
       getServer: () => serverRef,

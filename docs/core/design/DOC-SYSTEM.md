@@ -16,7 +16,7 @@
 
 | 声明 | 当前根 | 消费含义（承载什么 · 与相邻层分工） |
 |---|---|---|
-| `docRoot.requirements` | `docs/core/requirements` · `docs/cli/requirements` · `docs/vsc/requirements` · `docs/desktop/requirements` · `docs/server/requirements` · `docs/RELEASE.md` | 需求层根：承载当前目标、功能点、边界、非功能要求与验收条件。不承载实现结构与执行步骤（归 `design`），也不承载批次过程（归 `batches`）与逐模块的规格正文（归 `specs`）。 |
+| `docRoot.requirements` | `docs/core/requirements` · `docs/cli/requirements` · `docs/vsc/requirements` · `docs/desktop/requirements` · `docs/server/requirements` · `docs/RELEASE.md` | 需求层根：承载当前目标、功能点（用户可见功能点以用户故事表达）、边界、非功能要求与验收条件。不承载实现结构与执行步骤（归 `design`），也不承载批次过程（归 `batches`）与逐模块的规格正文（归 `specs`）。 |
 | `docRoot.specs` | `null`（本仓显式声明本层不存在） | 工程规格层根：承载跨模块的硬约定——接口契约、协议、数据格式与取值约束——每个模块一份规格，形态由各项目自己的规格档定义。与 `standards` 的分工：标准出跨主题的规则与门槛，规格出单个模块的取值、落点与验收，引用标准而不复制标准正文。与 `requirements` 的分工：需求出板块级的目标与验收条件，规格把它们落到单个模块的取值与落点。默认根嵌在 `requirements` 根之内，落此根下的档判 `specs` 而不是 `requirements`（默认值见 `docs/core/design/MANIFEST.md` §2.3）。 |
 | `docRoot.design` | 六个板块的 `design/` 根 | 设计层根：承载当前结构、接口、关键决策、持久理由与实现归属。不承载一次性执行清单、失效方案、函数体、逐步算法、补丁；施工账归 `batches` 的过程记录，代码归源码。 |
 | `docRoot.modules` | `docs/core/design/modules` | 模块级设计面：逐模块的设计档，与代码树同一模块边界，写该模块的结构、接口、实现归属与持久理由。它通常住在 `design` 声明的根之内；判层按最长声明根前缀优先，所以模块档判 `modules` 而不是 `design`。 |
@@ -32,14 +32,14 @@
 
 | 层 | 内容 | 不承载 |
 |---|---|---|
-| 需求 | 当前目标、功能点、边界、非功能要求和验收条件 | 实现步骤和批次过程 |
+| 需求 | 当前目标、功能点（用户可见功能点以用户故事表达）、边界、非功能要求和验收条件 | 实现步骤和批次过程 |
 | 规格 | 跨模块的硬约定：接口契约、协议、数据格式与取值约束；每个模块一份规格，形态由各项目自己的规格档定义 | 板块级需求条目与发布要求（归需求层）；跨主题共用的规则与门槛（归标准层） |
 | 设计 | 当前结构、接口、关键决策、持久理由和实现归属 | 一次性执行清单、失效方案、函数体、逐步算法、补丁 |
 | 标准 | 跨需求、设计、编码和评审共用的规则 | 单一模块的实现细节 |
 | 手册 | 最终用户的操作说明与常见排障：命令面怎么用、界面怎么操作、卡住时怎么自查 | 需求与设计正文（归需求层、设计层）；跨主题的规则与门槛（归标准层） |
 | 地图 | 当前文档的主题归属和入口 | 规则正文、库存计数和迁移史 |
 | 批次 | 一轮工作的设计任务、评审、实施和收口记录 | 需要长期独立存在的权威规则 |
-| RTM | 业务故事、集成用例和覆盖状态 | 未执行测试的通过声明 |
+| RTM | 用户故事、集成用例和覆盖状态 | 未执行测试的通过声明 |
 
 **规格形态的项目实例引证**（不作层定义）：本仓的工程规格取六节形态——① 模块目标 ② 功能点 ③ 边界 ④ 验收 ⑤ 依赖 ⑥ 解析模型。层定义以本节层表的「规格」行为准；本仓这一形态只是一例，形态本身归各项目自己的规格档。
 
@@ -61,6 +61,14 @@
 - 地图与 RTM 不是 `docRoot` 层：它们在仓内的位置不落入上述任何声明根，按路径归 `unlayered`。
 
 层的判定跟着**属辖声明**走：一份档先取它的属辖声明（沿祖先链最近的项目 manifest），再按该声明的 `docRoot` 折层。会话项目之外、落在某个声明公共源里的档，用那个仓自己的声明判层，不借会话项目的根。
+
+层信息的消费分两面，两面都跟声明走（2026-12-04 收正）：
+
+- **标识面**：输出行里的 `[<层键>]` 标签、`authority` 标志下的检索保底名额——只读，不改选档。
+- **选档面**：文档根/域（`docLocation`）、分域汇总（`buildDocDistribution`，其排版 `formatDocDistribution` 随前者入参）、同域判断（`sameDocDomain`）、唯一迁移候选（`uniqueMigrationCandidate`）、层级优先级（`docTypeRank`）、需求↔设计配对（`pairedDocPath` / `isPairedLayerDoc`）。这六处原先靠硬编码目录名（`/\/design\//`、`DOC_LAYER_DIRS`），与声明脱钩——改 `docRoot` 的根目录，标签跟着变而选档逻辑不变。现统一按 `docRoot` 声明根判：实现单源 = `doc-graph/doc-types.mjs`，层表由已持有声明的调用方解析后**注入**（纯函数不 import `declaration.mjs`，同 `context-pack.mjs` 的 `standardsDocsOf` 一条闭包纪律）。
+  - **层级优先级的 `modules` 秩**：`docTypeRank` 给 `modules` 与 `design` 同秩（0）。模块档住在 `design` 声明的根之内，是设计面的模块细分，动笔前与所属设计档同列必读首位；且这样两路对齐——回落路的 `/\/design\//` 命中 `docs/core/design/modules/x.md` 时秩也是 0。这条不违反「权威层 = `standards` ∪ `requirements` ∪ `design`，其余层不享受检索注入的保底名额」：那条管的是**标识面**的保底名额（`authority` 标志下的注入名额），`modules` 仍是非权威层、不进保底名额；本处给的是**排序名次**，两者不同面。
+
+两面的退路相同：声明缺席（无 manifest / `docRoot` 全 `null`）时逐字回落原有目录名启发式，零行为变化——“不依赖 `PROJECT-MANIFEST.json` 也能开箱即用”这条契约不变。
 
 层投影与两个导出的接口契约住 `docs/core/design/MANIFEST.md` §2.13，本节不复述签名。
 

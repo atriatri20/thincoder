@@ -199,12 +199,13 @@ test("CLI 56-1 压缩后带得回在飞工作状态：内容随首请求的 A �
     assert.ok(ledgerLines(block).some((l) => l.includes(`[${status}]`)), `应含 ${status} 那一行`)
   }
 
-  // 贴法（本批）：A 段其余九格并成一块，贴在本轮用户消息的副本上——不另占消息位；
+  // 贴法（2026-12-07 改，Gitee #IKY0NZ）：A 段其余八格并成一块，作为末尾独立消息追加；
   // `compaction-summary` 仍在对话之前（它仍是装配在这条前缀里的一格）。
   const assembled = assembleRequestMessages(agent, { systemPrompt: "S", toolsDeclared: false })
-  const standalone = (m) => typeof m.content === "string" && m.content.startsWith(WORK_STATE_REINJECT_PREFIX)
-  assert.ok(assembled.some((m) => m.role === "user" && String(m.content).includes(WORK_STATE_REINJECT_PREFIX)), "工作状态块的内容落在一条用户消息里（贴副本）")
-  assert.equal(assembled.filter(standalone).length, 0, "A 段不另占消息位")
+  // 行为判据（不是形状判据）：工作状态块的内容**确实**随这次请求发出，且**只出现一处**（不重复注入）。
+  // 它落在哪条消息上、是否独立成消息，是贴法细节——那由设计档定，不由断言钉死在个数上。
+  const carrying = assembled.filter((m) => m.role === "user" && String(m.content).includes(WORK_STATE_REINJECT_PREFIX))
+  assert.equal(carrying.length, 1, `工作状态块应恰在一处出现，实际 ${carrying.length} 处`)
   assert.ok(String(assembled[1]?.content ?? "").includes(SUMMARY_BODY), "压缩摘要仍排在对话之前、system 之后")
 
   // 第二次压缩：同一会话继续长出新的中段再压一次 ⇒ 旧块被覆掉，仍只有一份

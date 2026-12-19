@@ -45,7 +45,9 @@ async function addAndConnect(ctx, srv) {
     pushLine(`${srv.name} (${desc}) connected, ${tools.length} tools:`, C.tool)
     for (const t of tools) pushLine(`  ${t.name}: ${t.description.slice(0, 100)}`, C.dim)
   } catch (error) {
-    pushLine(`[mcp] ${srv.name}: ${error.message} (config saved, retry after restart)`, C.error)
+    // 向导回退批（台账 #252）：旧措辞 `(config saved, retry after restart)` 与事实不符——`/mcp connect <name>`
+    // 即可重连，零重启。措辞指向已有的 Reconnect 动作，不造新路径。
+    pushLine(`[mcp] ${srv.name}: ${error.message} (config saved — reconnect later with /mcp connect ${srv.name})`, C.error)
   }
 }
 
@@ -154,6 +156,23 @@ export async function handleMcpCommand(ctx, args = []) {
     }
   }
 
+  /** F4（向导回退批 · 台账 #252）：AI 生成失败的改选面——三处失败点（非 JSON ∥ 缺 name ∥ chat 异常）
+   *  不再只推一行报错即 return（用户无路可走），给改选 picker：Retry AI ∥ 三传输 ∥ Cancel。
+   *  Retry 走 addWithAI 重入（再败再回本面——用户驱动，不递归自发）。 */
+  async function aiFallbackFlow(reason) {
+    pushLine(`[mcp] ${reason}`, C.error)
+    const choice = await showPicker("Add MCP server", [
+      { type: "header", text: "AI generation unavailable — retry or add manually" },
+      { type: "item", text: "↻ Retry AI generation", action: "ai" },
+      { type: "item", text: "HTTP (https://…)", action: "http" },
+      { type: "item", text: "WebSocket (ws://…)", action: "ws" },
+      { type: "item", text: "stdio (local command)", action: "stdio" },
+      { type: "item", text: "Cancel", action: "cancel" },
+    ])
+    if (!choice || choice.action === "cancel") return
+    await addWithTransport(choice.action)
+  }
+
   /** F4：AI 生成配置（transport picker 末位——文案不再首推）。生成的 entry 同走
    *  预览+探活+确认环（F2 语义一致——D-Q1：✓ 直接保存 / ✗ 回表单）。 */
   async function addWithAI() {
@@ -194,9 +213,9 @@ Return ONLY the JSON object:`,
         },
       })
       const jsonMatch = (res.content ?? "").match(/\{[\s\S]*\}/)
-      if (!jsonMatch) { pushLine("[mcp] AI response not valid JSON", C.error); return }
+      if (!jsonMatch) { await aiFallbackFlow("AI response not valid JSON"); return }
       const srv = JSON.parse(jsonMatch[0])
-      if (!srv.name) { pushLine("[mcp] AI response missing 'name' field", C.error); return }
+      if (!srv.name) { await aiFallbackFlow("AI response missing 'name' field"); return }
       // F2：同一预览+探活+确认环；探活失败回 fieldPicker 重输（AC2——AI 生成的 entry
       // 字段不完整时可在表单里补齐/修正，mode add = name 可改）
       const saved = await confirmLoop(srv, async (cur) => {
@@ -211,7 +230,7 @@ Return ONLY the JSON object:`,
       if (saved) await addAndConnect(ctx, saved)
       else pushLine("[mcp] Cancelled", C.dim)
     } catch (err) {
-      pushLine(`[mcp] AI generation failed: ${err.message}`, C.error)
+      await aiFallbackFlow(`AI generation failed: ${err.message}`)
     }
   }
 

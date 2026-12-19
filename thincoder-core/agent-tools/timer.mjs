@@ -128,6 +128,21 @@ export const timerTool = {
     const now = ctx.now ?? Date.now() // 时钟缝单点（§6.30.18）：at 过时判定 ∥ every/daily 首投换算 ∥ id 撞号基准
     const agent = ctx.agent
 
+    // 参数须是普通对象：非对象（数组 ∥ 标量）在入口显式拒，不落到下面 `args.xxx` 的 TypeError。
+    if (args == null) args = {}
+    else if (typeof args !== "object" || Array.isArray(args)) {
+      throw new Error(`timer: args must be an object, got: ${JSON.stringify(args).slice(0, 120)}`)
+    }
+    // 未知参数键 ⇒ 入口显式拒（判序先于形式解算）：拼错的键名（如 `at0` ∥ `message0`）若被静默忽略，
+    // 调用方只会收到「seconds is required … got none」的缺参报错，看不出错在键名上。
+    const validKeys = Object.keys(timerTool.parameters.properties)
+    const unknownKeys = Object.keys(args ?? {}).filter((k) => !validKeys.includes(k))
+    if (unknownKeys.length > 0) {
+      throw new Error(
+        `timer: unknown argument${unknownKeys.length > 1 ? "s" : ""}: ${unknownKeys.join(", ")} — valid keys: ${validKeys.join(" | ")}`,
+      )
+    }
+
     // 动作解析 + 互斥（至多一式；cancel ∥ list 与一切设置式互斥、与彼此互斥）——违例显式拒。
     const hasSeconds = args.seconds !== undefined && args.seconds !== null
     const hasAt = args.at !== undefined && args.at !== null

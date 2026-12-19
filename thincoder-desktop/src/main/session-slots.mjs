@@ -4,10 +4,10 @@
  *
  * 单源 = 核（`@thincoder/core/session-slots.mjs` / `session.mjs` / `session-slot-write.mjs`）：
  * 存储契约与算法全在核 —— 本档只有端身份面与绑定转口，**零算法副本**（读源判据 = 零**会话存储**
- * 直读 ∧ 零就地解析；本档唯一自读 = 本端 `package.json` 的 `version`，供客户端标识声明，PROVIDER.md §6.17；
+ * 直读 ∧ 零就地解析；本档唯一自读 = 本端 `package.json` 的 `version`，供客户端标识声明，PROVIDER.md §8 请求头；
  * 先例 = `thincoder-vscode/src/extension/session-slots.mjs`）：
  *   ① 端名声明：`END = "desktop"` 经 `setSessionEnd(END)` 一次声明（核缺省取值 = 进程端名
- *      `sessionEnd()` —— CLI 进程零声明即得 `"cli"`）；同处一次客户端标识声明（`setClientIdentity`——PROVIDER.md §6.17）；
+ *      `sessionEnd()` —— CLI 进程零声明即得 `"cli"`）；同处一次客户端标识声明（`setClientIdentity`——PROVIDER.md §8 请求头）；
  *   ② 转口八项（判据分层 —— 端参绑定 6 / 同形转口 1 / 纯 re-export 1）：端参绑定 = `endMarkerPath` /
  *      `readEndMarker` / `writeEndMarker` / `resumeSlot` / `switchToSlot` / `deleteSlot` —— 一律
  *      `(…) => 核同名(…)` 形态、端参取本档 `END`（`resumeSlot` 走 `{ end: END }`、async；`switchToSlot` /
@@ -56,10 +56,15 @@ import {
   loadSlotFile, sessionReading,
 } from "@thincoder/core/session.mjs"
 // 装配面（打开态播种出参）：`providersList` / `provider` 两值由核 `loadConfig` 出（单源）——
-// 档位取**本会话自己的槽**（`resolveSessionWorkMode(data, config.agent)`）：槽里的 `mode` 才是该会话的权威档，
-// 配置档只在槽未记档时兜底（`docs/core/design/SESSION.md` §8「mode 是会话级 tiny/normal/engineering 权威值」）。
+// 档位取**本会话自己的槽**（`resolveSessionWorkMode(data, agentConfig)`）：槽里的 `mode` 才是该会话的权威档，
+// 配置档**不是恢复权威**——槽未记 mode 时先看槽内旧 engineering 布尔，二者都缺 ⇒ `normal`
+// （`docs/core/requirements/SESSION.md` §6「二者都缺时使用 normal」∥ 核 `resolveSessionWorkMode` 头注同调）。
+// 配置里的 `agent.mode` 只播种**新会话**（见下 `newSession`），不参与恢复。
 // 与同回执的 `slotFlags` 同源：打开态百分比与模式位不会一屏两个分母。
 import { loadConfig, resolveSessionWorkMode } from "@thincoder/core/config.mjs"
+// 会话级 provider 态投影（2026-12-07 三端一致批）：判据单源 = 核 `model-ref.mjs` 的 `sessionProviderState`
+// ——本档 `providerStateOf` 是薄转口（端参 = slot）。
+import { sessionProviderState } from "@thincoder/core/model-ref.mjs"
 // 历史页读面（本批增）：窗口切分与页尺的**单源**在核。
 import { HISTORY_PAGE_SIZE, historyWindow } from "@thincoder/core/history-window.mjs"
 // 会话级偏好写面（本批增）：核写口转口 —— 本档零算法副本（只补回读投影）。
@@ -84,7 +89,7 @@ export const END = "desktop"
 /** 端名声明（§6.20 判据句 1）：一次、模块求值期 —— 核 marker 家族与物化入口缺省取之。 */
 setSessionEnd(END)
 
-/** 客户端标识声明（PROVIDER.md §6.17）：端名声明同处一次 —— 版本取**本端** `package.json`，
+/** 客户端标识声明（PROVIDER.md §8 请求头）：端名声明同处一次 —— 版本取**本端** `package.json`，
  *  不是 materialize 下来的核树版本（那棵树会滞后）。 */
 const DESKTOP_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version
 setClientIdentity({ surface: "desktop", version: DESKTOP_VERSION })
@@ -175,19 +180,15 @@ export function slotFlags(data, agentConfig) {
 }
 
 /** provider 态**投影**（#841 —— 三回执族同形载荷单源：`history:page` ∥ `msg:send` 成功 ∥ 设置写成功）：
- *  核 `loadConfig` 三键 + 解析产物 ⇒ `{ state, channel, model, reason, invalidReason }`（形 ∥ 在场单源 =
+ *  核 `loadConfig` 三键 + 解析产物 ⇒ `{ state, channel, model, reason, invalidReason, sessionUsable }`（形 ∥ 在场单源 =
  *  `docs/desktop/design/IPC.md` §2「provider 态投影注」项 2）：`channel` ∥ `model` = **config 级**解析
  *  产物（不可解析 ⇒ `null`）；`reason` = 核语义源串（禁串嗅探 —— 渲染面按 `state` 出词）；`invalidReason`
- *  = 核 `providerInvalidReason` 快照（provider 不完整 ⇒ 非空 —— invalid 类合成式的一半）。纯函数。 */
-export function providerStateOf(config) {
-  const str = (value) => (typeof value === "string" && value !== "" ? value : null)
-  return {
-    state: str(config?.providerState),
-    channel: str(config?.provider?.name),
-    model: str(config?.provider?.model),
-    reason: str(config?.providerStateReason),
-    invalidReason: str(config?.providerInvalidReason),
-  }
+ *  = 核 `providerInvalidReason` 快照（provider 不完整 ⇒ 非空 —— invalid 类合成式的一半）。
+ *  **`sessionUsable`（2026-12-07 三端一致批）**：核 `sessionProviderState`（判据单源）——喂 `slot` ⇒ **会话级
+ *  可用性**（用户选定模型即真，哪怕 config 级 `state` 仍 `fallback`）。渲染面按它判提示行退场；
+ *  `state` 语义不动（KD-841-3 config 级）。纯函数。 */
+export function providerStateOf(config, slot = null) {
+  return sessionProviderState(config, slot)
 }
 
 /** 打开态播种面（`history:page` 回执 `seed` —— 形态 / 在场 / 缺席降级单源 = `docs/desktop/design/IPC.md`
@@ -237,11 +238,17 @@ export function pageHistory(cwd, payload) {
   const total = history.length
   const end = before == null ? total : Math.max(0, Math.min(before, total))
   const next = hasOlder ? Math.max(0, end - HISTORY_PAGE_SIZE) : null
-  // 同一次配置读同时供旧槽模式回退与 provider 投影；失败时 mode 走 core 的 normal 缺省。
+  // 同一次配置读同时供旧槽模式回退与 provider 投影；失败时 mode 走核的 normal 缺省（配置档不参与恢复）。
   let config = null
   try { config = loadConfig() } catch (error) { console.error("[session-slots] config unavailable:", error) }
   const receipt = { ok: true, messages, hasOlder, next, meta: slotMeta(data), flags: slotFlags(data, config?.agent) }
-  if (config !== null) receipt.providerState = providerStateOf(config)
+  // 会话级 provider 态（2026-12-07 三端一致批）：喂本槽复合 ⇒ `sessionUsable` 含会话选定。槽键 = `data.activeProvider/activeModel`。
+  if (config !== null) {
+    receipt.providerState = providerStateOf(config, {
+      provider: data.activeProvider ?? null,
+      model: data.activeModel ?? null,
+    })
+  }
   if (before == null) receipt.seed = openingSeed(data)
   return receipt
 }

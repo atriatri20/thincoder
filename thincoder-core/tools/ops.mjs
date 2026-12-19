@@ -156,7 +156,7 @@ export const getCurrentTimeTool = {
 // ─── wait_for ───────────────────────────────────────────────────
 
 /** wait_for bounds: a BUILT-IN ceiling replaces the unbounded
- *  sleep-then-wait — timeout_ms defaults to 30s (config.json agent.waitForTimeoutMs
+ *  sleep-then-wait — timeout defaults to 30s (config.json agent.waitForTimeoutMs
  *  overrides), capped at WAIT_FOR_MAX_TIMEOUT_MS (600s — the execute-tool timeout
  *  convention, Math.min(t, 600_000)); interval_ms defaults to 1s with a 100ms
  *  floor so polling never busy-spins. */
@@ -314,7 +314,7 @@ export const waitForTool = {
     properties: {
       condition: { type: "string", description: 'Condition expression — "advisor settled", "subagent id:N done", "consult done", "bash id:N done", "browser id:N done", "file exists:path", "port open:N"' },
       interval_ms: { type: "integer", description: "Poll interval in ms (default 1000, floor 100)" },
-      timeout_ms: { type: "integer", description: "Overall timeout in ms (default 30000, cap 600000; config.json agent.waitForTimeoutMs overrides the default)" },
+      timeout: { type: "integer", description: "Overall timeout in ms (default 30000, cap 600000; config.json agent.waitForTimeoutMs overrides the default). Same parameter name as bash / browser / execute / ssh (one concept, one name across tools)." },
     },
     required: ["condition"],
   },
@@ -324,8 +324,12 @@ export const waitForTool = {
     if (!condition) return "Error: condition is required"
     const intervalMs = Math.max(WAIT_FOR_MIN_INTERVAL_MS, Math.floor(args?.interval_ms ?? WAIT_FOR_DEFAULT_INTERVAL_MS))
     const cfgTimeout = ctx?.agent?.config?.agent?.waitForTimeoutMs
-    const base = Number.isFinite(args?.timeout_ms)
-      ? args.timeout_ms
+    // 读键 = Number 强转（强转环节同 browser 面 budgetFor；采纳条件不同：budgetFor 要
+    // `> 0` 才采纳，本面对有限值一律采纳后钳至 1ms——既有语义，不改）。字符串数字 "5000"
+    // 采纳，非数值（NaN）静默落配置/默认——拒收由 schema 面声明 integer，执行面不另设门。
+    const wanted = Number(args?.timeout)
+    const base = Number.isFinite(wanted)
+      ? wanted
       : Number.isFinite(cfgTimeout) && cfgTimeout > 0 ? cfgTimeout : WAIT_FOR_DEFAULT_TIMEOUT_MS
     const timeoutMs = Math.min(Math.max(1, Math.floor(base)), WAIT_FOR_MAX_TIMEOUT_MS)
     const started = Date.now()

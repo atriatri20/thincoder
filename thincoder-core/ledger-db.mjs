@@ -23,6 +23,7 @@ import { join, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
 import { configDir } from "./config-io.mjs"
+import { contentHashOfItemRow } from "./ledger-content-hash.mjs"
 import { MANIFEST_REL, owningProject } from "./manifest.mjs"
 // 无根报明面的候选来源 = 统一解析层（`docs/core/design/PATH-RESOLUTION.md` §2.3——本档不自持候选枚举）。
 import { resolvePathTarget } from "./path-resolve.mjs"
@@ -174,8 +175,9 @@ export const QUERY_PAGE_SIZE = 10
  *  2 = `resume_when` 可空列（设计档 §3.4 P5）。
  *  3 = 同库第二张表 `doc_edges` 与两条索引（文档锚点图 · 机制单源 = `docs/core/design/LEDGER.md` §2
  *  ——边表与台账行住同一个 SQLite 文件，不新建第二个库；历史兼容面，现役图设计归 `docs/core/design/REPO-GRAPH.md`）。
- *  4 = `items.uid` 跨机唯一行身份（UUIDv7——设计档 §2「行身份」；整数 `id` 原样不动）。 */
-export const LEDGER_SCHEMA_VERSION = 4
+ *  4 = `items.uid` 跨机唯一行身份（UUIDv7——设计档 §2「行身份」；整数 `id` 原样不动）。
+ *  5 = `items.content_hash` 内容指纹（md5——同步「相等即跳过」判据；见 `ledger-content-hash.mjs`）。 */
+export const LEDGER_SCHEMA_VERSION = 5
 
 /** 六态允许迁移表（ledgerUpdate 迁移前判，不在表内 → 拒）。
  *  `待讨论 → 在途` 是建档点火边；`在途 / 待核销 → 待讨论` 是未完成行的退回边；
@@ -217,6 +219,7 @@ CREATE TABLE IF NOT EXISTS items (
   updated_at TEXT,
   closed_at  TEXT,
   resume_when TEXT,
+  content_hash TEXT,                            -- 内容指纹（md5——同步「相等即跳过」判据；见 ledger-content-hash.mjs）
   CHECK (status NOT IN ('在途','待核销') OR (task_book IS NOT NULL AND task_book <> ''))
 );
 CREATE TABLE IF NOT EXISTS doc_edges (
@@ -265,6 +268,18 @@ function backfillUids(db) {
   if (rows.length === 0) return 0
   const upd = db.prepare("UPDATE items SET uid = ? WHERE id = ?")
   for (const r of rows) upd.run(newUid(), r.id)
+  return rows.length
+}
+
+/** 老库 `content_hash` 回填（本机 schema v5）：对 `content_hash IS NULL` 的行按内容补算指纹。
+ *  **只在写面开库跑**（读面 `readOnly` 零 DDL / 零回填——同 `backfillUids` 纪律）。
+ *  幂等：无 NULL 行时只是一次空 SELECT。指纹口径 = `contentHashOfItemRow`（`ledger-content-hash.mjs`）。
+ *  @returns {number} 本笔回填行数（0 = 无待补） */
+function backfillContentHashes(db) {
+  const rows = db.prepare("SELECT id, status, title, evidence, closed_at FROM items WHERE content_hash IS NULL").all()
+  if (rows.length === 0) return 0
+  const upd = db.prepare("UPDATE items SET content_hash = ? WHERE id = ?")
+  for (const r of rows) upd.run(contentHashOfItemRow(r), r.id)
   return rows.length
 }
 
@@ -324,7 +339,9 @@ export function openLedger(cwd, { create = false, readOnly = false, boundary } =
     ensureColumn(db, "executor")
     ensureColumn(db, "resume_when")
     ensureColumn(db, "uid")
+    ensureColumn(db, "content_hash")
     backfillUids(db)
+    backfillContentHashes(db)
     // 部分唯一索引：回填前允许 NULL 并存（老库过渡态），回填后自然唯一。
     db.exec("CREATE UNIQUE INDEX IF NOT EXISTS items_uid ON items(uid) WHERE uid IS NOT NULL")
     markSchemaVersion(db)

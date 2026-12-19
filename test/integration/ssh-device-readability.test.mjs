@@ -108,7 +108,7 @@ after(async () => {
 test("CLI 22-1 正常：20 000 字符长配置夹不可见序列 ⇒ 零残留 ∥ 头尾俱在 ∥ 中段可取回", { timeout: 120_000 }, async () => withSession(async (id) => {
   const { plain } = buildShowRun()
 
-  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "show run", timeoutMs: 30_000 })
+  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "show run", timeout: 30_000 })
   assert.equal(receipt.startsWith("Error:"), false, `send 必须成功，实读：${receipt}`)
   const { body, settle } = splitReceipt(receipt)
 
@@ -138,7 +138,7 @@ test("CLI 22-1 正常：20 000 字符长配置夹不可见序列 ⇒ 零残留 �
   assert.ok(plain.endsWith(trimEnd(tail)), "尾段是设备原文的后缀（`--More--` 在）")
 
   // ⑥ 再 read 一次把中段补齐，三段拼合与设备原文逐字一致
-  const back = await ssh({ action: "read", id: `ssh#${id}`, maxChars: 40_000, timeoutMs: 10_000 })
+  const back = await ssh({ action: "read", id: `ssh#${id}`, maxChars: 40_000, timeout: 10_000 })
   assert.equal(back.startsWith("Error:"), false, `read 必须成功，实读：${back}`)
   const middle = splitReceipt(back).body
   const expectedMiddle = plain.slice(head.length, plain.length - tail.length)
@@ -149,7 +149,7 @@ test("CLI 22-1 正常：20 000 字符长配置夹不可见序列 ⇒ 零残留 �
 // ---------- 行 22-2 ----------
 
 test("CLI 22-2 正常：回显后静默 3 s 再出 [OK] ⇒ 结论 = 提示符命中，未在静默窗交出", { timeout: 120_000 }, async () => withSession(async (id) => {
-  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "write memory", timeoutMs: 30_000 })
+  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "write memory", timeout: 30_000 })
   assert.equal(receipt.startsWith("Error:"), false, `send 必须成功，实读：${receipt}`)
   const { body, settle } = splitReceipt(receipt)
 
@@ -163,12 +163,12 @@ test("CLI 22-2 正常：回显后静默 3 s 再出 [OK] ⇒ 结论 = 提示符�
 // ---------- 行 22-3 ----------
 
 test("CLI 22-3 边界：设备半路停吐 ⇒ 硬超时内返回可读句并点名未过的门，会话仍存活", { timeout: 120_000 }, async () => withSession(async (id) => {
-  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "stall", timeoutMs: 1_500 })
+  const receipt = await ssh({ action: "send", id: `ssh#${id}`, data: "stall", timeout: 1_500 })
   assert.equal(receipt.startsWith("Error:"), false, `硬超时是正常返回（不是错误），实读：${receipt}`)
   const { body, settle } = splitReceipt(receipt)
 
   assert.match(settle, /not settled after [\d.]+s/, `硬超时结论形，实读：${settle}`)
-  // 「硬超时**内**」必须被钉住：只看结论形的话，把 `timeoutMs: 1_500` 丢成缺省仍然绿
+  // 「硬超时**内**」必须被钉住：只看结论形的话，把 `timeout: 1_500` 丢成缺省仍然绿
   //（传输面缺省 = `SSH_TIMEOUT_MS` = 60_000），而这条故事要防的正是「慢操作把用户挂住」。
   const waited = Number((settle.match(/not settled after ([\d.]+)s/u) ?? [])[1])
   assert.ok(Number.isFinite(waited) && waited <= 4, `必须在调用方给的 1.5 s 预算附近收场，实读：${settle}`)

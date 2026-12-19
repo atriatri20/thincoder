@@ -152,7 +152,7 @@ test("CLI 63 新批从「未授权」起读，收口收掉授权的那一笔回�
 
     // —— §1 `edit` 那一笔同样带授权行（§4.24 回执面 = 每次 §1 写入） ——
     const edited = String(await tool.execute(
-      { action: "edit", segment: "§1", oldText: "范围 = 状态面全链", newText: "范围 = 状态面全链（改）" },
+      { action: "edit", segment: "§1", old_string: "范围 = 状态面全链", new_string: "范围 = 状态面全链（改）" },
       ctx,
     ))
     assert.ok(

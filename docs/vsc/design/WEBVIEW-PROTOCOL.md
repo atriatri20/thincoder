@@ -30,7 +30,7 @@
 | `sessions` | `{sessions,active,ledger?}` | 行含 `slot,title,count,updated,provider,active`；ledger 异常时才携 `{refused,reason,scene}`。 |
 | `project` | `{folders,current,multi,followActive,chosen}` | folders 项为 `{name,path}`。 |
 | `models` | `{models,prefs,unavailable?,rollback?}` | models 项含 `id,label,provider,group,reasoning,effortDefault?`；prefs 为 `{provider,model,reasoning?}`；unavailable 为 `{provider,reason}[]`。 |
-| `providerStatus` | `{keyOk,status}` | status.providerState 为 `{state,channel,model,reason,invalidReason}`；keyOk 仅在非 invalid 类时为 true。 |
+| `providerStatus` | `{keyOk,status}` | status.providerState 为 `{state,channel,model,reason,invalidReason,sessionUsable}`（`sessionUsable` = 本会话可用性，2026-12-07 · 台账 #178；旧宿主不发该键 ⇒ 消费面按 false）；keyOk 仅在非 invalid 类时为 true。 |
 | `providerError` | `{scope,reason}` | 设置写入/连接失败；scope 为设置段名或 `panel`，reason 为错误码或原样串。 |
 | `providerKeySaved` | `{name}` | 仅保存成功的受理回执；拒绝径只发 providerError。 |
 | `providerContextSaved` | `{name,model,k,kText}` | k 为 K 数或 null，kText 为宿主格式化读数。 |
