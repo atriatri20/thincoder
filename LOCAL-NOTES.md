@@ -93,5 +93,6 @@ npm run quickcheck   （用系统 Edge；9 段全绿 = 可交付）
 ## 远端（2026-10-05 起）
 
 - `origin` = `atriatri20/thincoder`（**私有仓库**——工作备份，codex-ui 为主分支）
-- `upstream` = `xinbo-tech/thincoder`（官方 GitHub 镜像，同步上游用：`git fetch upstream && git rebase upstream/main`）
+- `upstream` = Gitee `shanghai-xinbo/thincoder`（`https://gitee.com/shanghai-xinbo/thincoder.git`，2026-12-19 起——
+  官方 GitHub 镜像 `xinbo-tech/thincoder` 已于 2026-12-12 转私 404；匿名 fetch 可用，同步上游用 `git fetch upstream`）
 - gh CLI 走代理需显式：`HTTPS_PROXY=http://127.0.0.1:7897`（git 自身已配代理，不受影响）
