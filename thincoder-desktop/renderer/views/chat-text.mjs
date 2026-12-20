@@ -23,6 +23,7 @@ import { md, mdInline } from "/rc/md.mjs"
 import { paintLabel } from "/rc/flow/queued-mark.mjs"
 import { reasoningSummaryText } from "/rc/flow/reasoning.mjs"
 import { paintReasoningTarget, paintStreamTarget } from "/rc/flow/stream.mjs"
+import { pinFace } from "../chat-pin.mjs" // fork 2026-12-20：钉底批量径（帧内入队、帧出口一次冲刷；批外同步 = 原行为）
 
 /** 块文本（`data-raw` 值源单源；复制面对齐批迁入 —— 自建复制面档整删，本函数随文本面留存）：`block.text` 非串
  *  ⇒ `""`（工具卡等无文本块 —— 空串照落锚，判据归就地更新面）。 */
@@ -108,10 +109,12 @@ export function patchTextBlock(node, block, key, handlers = {}) {
 }
 
 /** 推理块新建即落底（帧尾尾段挂载后补一次 —— 与 VSC 首帧同形）：内容区 `scrollTop = scrollHeight`
- *  （无条件钉底；后续增量钉底归核画笔 `paintReasoningTarget`）。 */
+ *  （无条件钉底；后续增量钉底归核画笔 `paintReasoningTarget`）。
+ *  fork 2026-12-20：写入经 `renderer/chat-pin.mjs` `pinFace`——帧内（`app.mjs` `paintChat` 的钉底批）只入队、帧出口一次冲刷
+ *  （原逐块读 = 每个新建推理块一次强制布局：长会话跳转实测 229 次 ∕ 6.6 秒）；批外同步钉底 = 原行为。 */
 export function pinReasoning(node) {
   const face = typeof node?.querySelector === "function" ? node.querySelector(".reasoning-content") : null
-  if (face) face.scrollTop = face.scrollHeight
+  if (face) pinFace(face)
 }
 
 /** 全根推理块首帧钉底（构造径一次 —— 首帧 ∥ 词面变 ∥ 整置（页回执首屏 ∥ 换会话 ∥ 关页 ∥ 退流清空）诸径新建的

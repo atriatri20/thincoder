@@ -39,6 +39,7 @@ import {
   refreshArchived, refreshRail, resumeOpened, unarchiveSession,
 } from "./mount-sessions.mjs"
 import { attachSettings } from "./mount-settings.mjs"
+import { attachSettingsSearch } from "./settings-search.mjs" // 设置搜索（导航卡搜索框：行过滤 ∕ 命中高亮 ∕ 导航命中数 —— fork 2026-12-20）
 import { createMenuActions } from "./menu-actions.mjs" // 菜单动作分派（D36 · #811 —— `ev:menu` 窄口消费；零第二实现）
 import { createPanelReadout } from "./panel-readout.mjs" // 实况回读上报（子代理面板批 —— `panel:state` 渲染→主单向；帧出口挂点见 `applyFrame`）
 import { initPoolWidth, refreshResizerLabel, initPoolCollapse, refreshPoolCollapseLabel } from "./pool-width.mjs" // 右栏宽度拖动 ∕ 整列折叠（D30 · #742 —— chrome 级直写面）
@@ -50,6 +51,9 @@ import { attachChatImages } from "./chat-images.mjs"
 import { wireImagePreview } from "./image-preview.mjs"
 import { wireMsgActions } from "./msg-actions.mjs"
 import { attachChatWork } from "./chat-work.mjs"
+import { attachDensity } from "./chat-density.mjs" // 对话流稠密态标记（content-visibility 仅大窗启用 —— fork 2026-12-20）
+import { attachScrollIntent, createScrollIntent } from "./chat-follow.mjs" // 跟随意图登记（停跟只认真实滚动输入 —— fork 2026-12-20）
+import { runPinBatch } from "./chat-pin.mjs" // 推理钉底批（fork 2026-12-20 —— 帧内入队、帧出口一次冲刷）
 import { attachUserCollapse } from "./user-collapse.mjs" // 用户长文折叠（ZCode ConversationUserInputBody 移植）
 import { attachSidebar, unhideProject } from "./mount-sidebar.mjs" // unhideProject：重开目录解隐（移除=隐藏 · fork 2026-10-06）
 import { reasoningBulkExpanded, setReasoningBulkExpanded } from "./reasoning-pref.mjs"
@@ -58,7 +62,7 @@ import { configuredFlag, patchSettings, returnToBottom, setFollowing, store } fr
 import { attachHeader } from "./mount-header.mjs" // 统一 Header（fork 2026-10-06——全局菜单五钮 ∕ 词面随动）
 import { initTitleTips } from "./title-tips.mjs" // title 浮窗接管（fork 2026-10-05——原生 tooltip 旧样式 → 美化面卡）
 import { initAccent, initTheme } from "./theme.mjs" // 主题三态 + 主题色（D33 · #743 · fork 主题色批 —— chrome 级状态直写面；装配期一次 + 切片播种）
-import { MAX_RENDER_BLOCKS, attachScroll, compensateTop, nextWindow } from "./views/chat-scroll.mjs" // #910：compensateTop = 回填全重建视口补偿
+import { MAX_RENDER_BLOCKS, SMOOTH_MS, attachScroll, compensateTop, nextWindow } from "./views/chat-scroll.mjs" // #910：compensateTop = 回填全重建视口补偿
 import { chatModel, retrySourceOf } from "./views/chat-model.mjs"
 import { mountChat, settleFrame } from "./views/chat.mjs"
 import { focusAutofocus, syncChrome } from "./views/chat-chrome.mjs"
@@ -82,6 +86,7 @@ attachSecretPrompt(host)
 // `onProvidersChanged`（全渠扇出批 · #3）= 设置面 provider 写成功 ⇒ 输入区候选面强制刷新（迟绑定：`composer` 于下行装配）；
 // 返回面 `team.refresh`（登录面补全批）= 团队面启动读口（于下行触发）。
 const settingsFace = attachSettings(host, { onProjectOpened: openDir, onProvidersChanged: () => composer.refreshCandidates() })
+attachSettingsSearch({ store }) // 设置搜索（fork 2026-12-20 —— 出档 `renderer/settings-search.mjs`；设置槽观察，树重建后回填）
 // **fork 差异（2026-10-13 上游合并批）**：上游团队面启动读（`settingsFace.team?.refresh()`）退场——
 // 团队面（设置段 ∥ 状态栏段）本 fork 隐藏，不再触发 `team:status` ∕ `team:verify` 读（零无谓 IPC）。
 // 输入区一族（挂载 + deps 构造 → 核件工厂；出档 `renderer/mount-composer.mjs`）：`openSettings(group?)` = 控件行第 7 钮 ∥
@@ -116,13 +121,14 @@ attachSidebar({
 })
 attachHeader() // 统一 Header（菜单钮 ∕ 词面；toggle 接线在 mount-sidebar——折叠逻辑单源）
 attachChromeWords() // 核件控件行静态字面语言补丁（中文模式收正批 —— 出档 `renderer/chrome-words.mjs`；序须在 `attachComposer` 后）
-attachMinimap() // 对话小地图（美化形大改批 —— 出档 `renderer/minimap.mjs`；自持三观察，零帧路径涉入）
+attachMinimap({ store, onJump: revealBlock }) // 对话轮导航（美化形大改批 —— 出档 `renderer/minimap.mjs`；自持观察，零帧路径涉入；fork 2026-12-20 改数据驱动——条目取完整历史、点击经 `revealBlock`）
 attachReasoningTimes() // 思考耗时摘要增量回写（同批 —— 出档 `renderer/reasoning-times.mjs`；补增量挂载径的摘要缝）
 attachChatImages() // 用户消息图文缩略图回填（模型参数批 · 2026-10-10 —— 出档 `renderer/chat-images.mjs`）
 wireImagePreview() // 缩略图点击预览 lightbox（ZCode ImagePreviewDialog 对位 · 2026-10-12 —— 出档 `renderer/image-preview.mjs`）
 wireMsgActions() // 消息操作行复制委托（ZCode MessageActions 对位 · 2026-10-12 —— 出档 `renderer/msg-actions.mjs`）
-attachChatWork()
-attachUserCollapse() // 用户长文折叠（气泡 >120px 折叠 ∕ 渐隐 ∕ 居中箭头钮——ZCode 同值） // 工作过程折叠（ZCode ConversationTurnGroup 语义移植 —— 出档 `renderer/chat-work.mjs`；DOM 后处理，块机制零涉）
+attachChatWork() // 工作过程折叠（ZCode ConversationTurnGroup 语义移植 —— 出档 `renderer/chat-work.mjs`；DOM 后处理，块机制零涉）
+attachUserCollapse() // 用户长文折叠（气泡 >120px 折叠 ∕ 渐隐 ∕ 居中箭头钮——ZCode 同值）
+attachDensity() // 对话流稠密态标记（fork 2026-12-20 —— 出档 `renderer/chat-density.mjs`；构造刻钩子，先于首次布局）
 /** 菜单动作分派（D36 · #811 ∥ 设置菜单升级批 · #817 —— `ev:menu` 窄口消费）：六动作 ⇒ 既有单一实现（零第二份）；`searchFace` 迟绑定（装配序在下行）。 */
 const menuActions = createMenuActions({
   createSession, openDir, openSearch: () => searchFace?.openSearch(),
@@ -260,13 +266,20 @@ function returnToLatest() {
   store.set(returnToBottom(store.get()))
   frame.flush()
   chatScroll?.returnToBottom()
+  // 回底收窗补帧（fork 2026-12-20）：收窗落在「复跟后的下一帧」，而平滑回底的 `SMOOTH_MS` 窗内滚动监听被屏蔽 ⇒ 不再有帧
+  // （空闲会话窗一直不收）⇒ 动画窗过后主动补一帧。
+  setTimeout(() => frame.mark(["following"]), SMOOTH_MS + 80)
 }
+
+/** 对话流帧入口（fork 2026-12-20）：帧体外包钉底批 `runPinBatch`（`renderer/chat-pin.mjs`）——帧内新建推理块的钉底读数
+ *  入队、出口一次冲刷（原逐块读 = 每个新建推理块一次强制布局：长会话跳转实测 229 次 ∕ 6.6 秒）。 */
+function paintChat(state = store.get()) { return runPinBatch(() => paintChatFrame(state)) }
 
 /** 对话流帧出口（**唯一帧面**，订阅分流调用）：窗限 ⇒ 模型 ⇒ **两径** ——
  *  构造径（无账 ∥ 作业含 `build` ∥ 词面变）⇒ `mountChat`（整树构造）+ 同帧态刷；结算径 ⇒ 卡族先补挂（卡高不入
  *  头侧增量），账 + 作业单交 `settleFrame` 整数结算（单源 = `docs/desktop/design/RENDERER.md` §1.1「流面结算步」条）。
  *  **清账 = 两径同清**（root 缺位不清 —— 未消费不退账）。记账末行 = 本帧 `{ state, mounted, hidden }`（下帧账）。 */
-function paintChat(state = store.get()) {
+function paintChatFrame(state = store.get()) {
   const root = document.querySelector(FLOW_SLOT)
   const inFlight = state.history?.inFlight === true
   const prev = chatFrame?.state ?? null
@@ -275,6 +288,10 @@ function paintChat(state = store.get()) {
   // 大会话切回即全量挂 4700+ 块——快照径也被拖慢）。
   if (prev !== null && state.activeSession !== prev.activeSession) chatLimit = MAX_RENDER_BLOCKS
   const following = state.following === true
+  // 回底收窗（fork 2026-12-20 · ZCode 时间线「屏外行卸载」的有界版）：跟滚态的后续帧把窗收回初始窗——上滚翻旧历史增长的窗
+  // （近顶 +300 ∕ 非跟滚逐页）在用户回到最新后不再滞留（真机：3150 块 ∕ 11.4 万节点常驻 ⇒ 每帧对账 ∕ 折叠扫描 O(窗)）。
+  // 不在翻回跟滚的那一帧收（药丸平滑回底 420ms 窗内不拆视口上方内容）；收回走上游帧计划的「头段越位摘」既有径（零重挂）。
+  if (following && prev?.following === true && chatLimit > MAX_RENDER_BLOCKS) chatLimit = MAX_RENDER_BLOCKS
   // 增长门（卡顿批）：跟滚（贴底）时预载链并入的头侧块**不进渲染窗**（DOM 恒 ≤ 窗限）——
   // 非跟滚（用户上滚读旧）才随并入增。流式尾追加不经此门（inFlight 不翻 → 原样零增，尾侧天然在窗内）。
   chatLimit = nextWindow({ limit: chatLimit, inFlight: prev?.history?.inFlight === true }, inFlight, following ? 0 : added)
@@ -284,8 +301,12 @@ function paintChat(state = store.get()) {
   // 尾指纹不变 ⇒ 窗内容逐字相同 ⇒ 零 DOM 作业整帧退（原 = 每页一次 O(窗) 的整帧重绘——O(n²) 卡顿源）。
   const tailFp = (b) => (Array.isArray(b) && b.length > 0 ? `${b.at(-1)?.kind ?? ""}:${String(b.at(-1)?.text ?? "").length}:${String(b.at(-1)?.text ?? "").slice(-24)}` : "")
   const backfillBuild = ops.some((op) => op?.kind === "build" && op.source === "backfill")
-  if (following && backfillBuild && !ops.some((op) => op?.kind === "build" && op.source !== "backfill") && chatFrame !== null && tailFp(prev?.blocks) === tailFp(state.blocks) && state.blocks.length >= (prev?.blocks?.length ?? 0)) {
-    chatFrame = { state, mounted: chatFrame.mounted, hidden: chatFrame.hidden, tailKey: tailFp(state.blocks) }
+  // 账面一致门（fork 2026-12-20 修复）：① 窗内块数 = 已挂块数——否则新页的块落进窗内（首帧 100 块 < 窗限 150），窗内容已变，
+  // 跳过 = 窗头缺块；② 跳过时账面窗起点随前插同步到当前值——原留旧值 ⇒ 预载几十页后账面与真实起点差几十块，下一个实帧
+  // （停跟 ∕ 流式）按错位的账对出「尾段整重挂 + 头段整摘」，中间态高度让补偿算式算出负滚动位（真机：上滚 300px 视口飞走 2400px
+  // 并误触近顶增窗）。
+  if (following && backfillBuild && !ops.some((op) => op?.kind === "build" && op.source !== "backfill") && chatFrame !== null && tailFp(prev?.blocks) === tailFp(state.blocks) && state.blocks.length >= (prev?.blocks?.length ?? 0) && chatFrame.mounted.length === model.blocks.length) {
+    chatFrame = { state, mounted: chatFrame.mounted, hidden: model.hidden, tailKey: tailFp(state.blocks) }
     if (root !== null) store.set({ flowOps: [] }) // 清账（跳过径同清——stale build 不滞留）
     return
   }
@@ -320,6 +341,21 @@ function paintChat(state = store.get()) {
   focusAutofocus(root)
   if (root !== null && ops.length > 0) store.set({ flowOps: [] }) // 清账（两径同清；root 缺位不清）
   chatFrame = { state, mounted, hidden: model.hidden, limit: chatLimit }
+}
+
+/** 轮导航跳转出口（fork 2026-12-20 · `renderer/minimap.mjs` `onJump`）：先停跟（点击落在流外，没有滚动意图可判——
+ *  不停跟则下一帧贴底把视口拉回）；目标块在渲染窗外（头侧未挂）⇒ 渲染窗按需增长到含该块（窗恒尾锚 ⇒ 窗限 = 总块数 −
+ *  目标下标；走结算径「头段前插」既有径）。同步重画后返回目标节点（调用方 instant 滚到位）；下标表外 ⇒ `null`。 */
+function revealBlock(index) {
+  const state = store.get()
+  const blocks = Array.isArray(state.blocks) ? state.blocks : []
+  if (!Number.isInteger(index) || index < 0 || index >= blocks.length) return null
+  if (state.following === true) store.set(setFollowing(state, false))
+  if (chatLimit < blocks.length - index) chatLimit = blocks.length - index
+  paintChat(store.get())
+  const mounted = document.querySelector(FLOW_SLOT)?.querySelectorAll("[data-block-id]")
+  const head = blocks.length - (mounted?.length ?? 0)
+  return mounted !== undefined && index >= head ? (mounted[index - head] ?? null) : null
 }
 
 /** 首屏引导层随动（R1 —— 静态件住 `renderer/index.html`）：`ok` ⇒ 撤层（零残留）；`error` ⇒ 错误面
@@ -391,9 +427,15 @@ document.addEventListener("DOMContentLoaded", boot)
  *  回执帧成**收束帧**（上帧在飞 ∧ 本帧坍落 ∧ 非跟滚 ⇒ 视口补偿门可达）；不 flush ⇒ 两态并入同帧 ⇒ 门不可判（漏补偿）。
  *  **`onScrollTick`**（E4-JS 支）：平滑窗门后每 scroll 事件 ⇒ `frame.mark(["segView"])`（**哨兵键 —— 非切片**；
  *  巨块段窗滚动作 —— 帧合并节流 ≥50ms ⇒ ≤20 拍 ∕ 秒）。 */
+/** 跟随意图（fork 2026-12-20 · 出档 `renderer/chat-follow.mjs`）：停跟只认近期真实滚动输入——布局 ∕ 程序化滚动引起的
+ *  scroll 事件不改跟随态（预载期布局未稳的瞬时事件不再把长会话判成「用户上滚」）。复跟仍走上游几何判据，不设门。 */
+const followIntent = createScrollIntent()
+attachScrollIntent(document.querySelector(FLOW_SLOT), followIntent)
 chatScroll = attachScroll(document.querySelector(FLOW_SLOT), {
-  // onBackfill 退役（统一批 · fork 2026-10-06——加载唯一 = 开会话预载链；滚动只管跟滚两态）  onFollow: () => store.set(setFollowing(store.get(), true)),
-  onUnfollow: () => store.set(setFollowing(store.get(), false)),
+  // onBackfill 退役（统一批 · fork 2026-10-06——加载唯一 = 开会话预载链；滚动只管跟滚两态）。
+  // onFollow（fork 2026-12-20 修复）：原行被并进上一行注释 ⇒ 自 2026-10-06 起停跟后手动滚回底部永不复跟（只剩药丸一条路）。
+  onFollow: () => store.set(setFollowing(store.get(), true)),
+  onUnfollow: () => { if (followIntent.recent()) store.set(setFollowing(store.get(), false)) }, // 设门：无近期滚动输入 ⇒ 零写
   guards: () => ({ hasOlder: store.get().history?.hasOlder === true, inFlight: store.get().history?.inFlight === true }),
   onScrollTick: () => frame.mark(["segView"]),
   // 上滚增长（2026-10-24 · 卡顿批）：近真顶 ∧ state 有窗外块 ⇒ 渲染窗 +300 重挂（挂载自 state——

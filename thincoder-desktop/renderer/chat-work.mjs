@@ -9,6 +9,10 @@
  * 正文**（最后一块若为 assistant 型）留区外展开；折叠头 = 「已工作 ${d}」∕ 无时长「已工作」。
  * 本档 = **DOM 后处理**（沿 `chrome-words.mjs` ∕ `reasoning-times.mjs` 先例）——块树 ∕ 帧差分 ∕ 窗限
  * 三机制零涉：块保持平铺，折叠 = `work-hidden` 类（display:none），工作头 = 非块节点（digest 行先例）。
+ * **落形时刻（fork 2026-12-20 · 对齐 ZCode 4 「折叠态随数据走」）**：整树构造 ∥ 帧内结构步之后**同步**落形
+ * （`flow-hooks.mjs` 构造刻钩子——树未挂上即折叠）⇒ DOM 里没有「先展开后收起」的中间态。此前折叠由观察器
+ * 200ms 去抖事后补：历史预载每并入一页上游即整窗重建一次，末轮每次都被画成全展开再收起（长会话 = 四万像素
+ * 高 → 五千像素的整幅跳变，连翻十余次——空白帧之源）。观察器仍在：结构变更即刻补落形（兜底），属性变化去抖刷时长词。
  * 忙态源 = `busyOf`（store `tabBadges.running` —— 与输入区同式）：末轮忙 ⇒ **不分组**（活流全展开——
  * ZCode running 段不折叠）；闲 ⇒ 末轮也分组。展开态 = 会话内 Map（按用户块 id），默认收起。
  * 纪律：刻度持 id 不持元素引用；只做幂等增删（自观察不震荡）；零 `node:` ∕ 零裸包。
@@ -16,9 +20,25 @@
 import { locale, t } from "./i18n.mjs"
 import { store } from "./store.mjs"
 import { busyOf } from "./views/chrome.mjs"
+import { registerAfterConstruct } from "./flow-hooks.mjs"
 
 /** 折叠收编的非块行族（轮内状态行 —— 非交互；审批 ∕ 提问 ∕ 计划 ∕ 目标卡与药丸 ∕ 摘要不收）。 */
 const FOLD_ROW_SEL = ".chat-digest, .chat-ledger, .chat-help, .chat-timer, .chat-stopped, .compress-status"
+
+/** 结构变更判据（观察器兜底径）：块 ∕ 可折叠行族的增删 —— 自产工作头不算（paint 自插，计则自激）。 */
+const STRUCTURAL_SEL = `${FOLD_ROW_SEL}, [data-block-kind]`
+function structuralRecord(record) {
+  if (record.type !== "childList") return false
+  for (const node of record.addedNodes) {
+    if (node.nodeType !== 1 || node.classList.contains("chat-workhead")) continue
+    if (node.matches(STRUCTURAL_SEL) || node.querySelector(STRUCTURAL_SEL) !== null) return true
+  }
+  for (const node of record.removedNodes) {
+    if (node.nodeType !== 1 || node.classList.contains("chat-workhead")) continue
+    if (node.matches(STRUCTURAL_SEL) || node.querySelector(STRUCTURAL_SEL) !== null) return true
+  }
+  return false
+}
 
 /** 展开态（用户手动展开 ⇒ 本会话内保持；按用户块 id 键）。 */
 const openMap = new Map()
@@ -168,11 +188,13 @@ function paint(flow) {
   }
 }
 
-/** 装配（一次性 —— `renderer/app.mjs` 消费）：流观察（childList ∕ flow data-state）+ store 订阅（busy 翻转）
- *  ⇒ 去抖重涂。返回 `{ repaint }`。 */
+/** 装配（一次性 —— `renderer/app.mjs` 消费）：构造刻钩子（同步落形）+ 流观察（childList ∕ flow data-state）
+ *  + store 订阅（busy 翻转）⇒ 结构变更即刻 ∕ 其余去抖重涂。返回 `{ repaint, detach }`。 */
 export function attachChatWork() {
   const flow = document.querySelector('[data-slot="flow"]')
-  if (flow === null) return { repaint: () => {} }
+  // 构造刻落形：整树构造（脱离树——挂上即终态）∥ 帧内结构步之后（`t1` 读数前）同步折叠。
+  const unregister = registerAfterConstruct((root) => paint(root))
+  if (flow === null) return { repaint: () => {}, detach: unregister }
   let timer = 0
   const schedule = () => {
     if (timer !== 0) return
@@ -181,8 +203,16 @@ export function attachChatWork() {
       paint(flow)
     }, 200)
   }
-  new MutationObserver(schedule).observe(flow, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "data-started", "data-ts", "data-done"] })
-  const detach = store.subscribe(schedule)
+  // 观察器兜底径：块 ∕ 可折叠行族增删 ⇒ 本任务内同步落形（观察器回调 = 微任务，先于绘制）；
+  // 属性变化 ∕ 自产工作头 ⇒ 去抖刷新（时长词等——结构未变）。
+  new MutationObserver((records) => {
+    if (records.some(structuralRecord)) paint(flow)
+    else schedule()
+  }).observe(flow, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "data-started", "data-ts", "data-done"] })
+  const unsubscribe = store.subscribe(schedule)
   paint(flow)
-  return { repaint: () => paint(flow), detach }
+  return {
+    repaint: (root) => paint(root ?? flow),
+    detach: () => { unsubscribe(); unregister() },
+  }
 }

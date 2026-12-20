@@ -69,12 +69,19 @@ body .auto-confirm { border-radius: 14px; padding: 16px; box-shadow: var(--shado
 body .paste-toast { border-radius: 12px; }
 
 /* ── 对话流（chat.css 覆盖）：居中阅读列 + 宽松节奏 ─────────────────────── */
-/* 原生虚拟化（统一批 · fork 2026-10-06）：content-visibility 屏外块跳过布局∕绘制——
-   全量挂载（预载链）下滚动∕绘制恒轻；contain-intrinsic-size auto = 上次实高记忆 ∕ 兜底估计。 */
-.block {
+/* 原生虚拟化（统一批 · fork 2026-10-06）：content-visibility 屏外块跳过布局∕绘制——大窗（用户上滚翻旧历史）下滚动∕绘制恒轻；
+   contain-intrinsic-size auto = 上次实高记忆 ∕ 兜底估计。
+   **仅稠密态启用**（fork 2026-12-20 · 出档 `renderer/chat-density.mjs`）：流根落 `flow-dense` 类（窗内块数 > 300）才生效。
+   原因：新挂块首帧按估算高 320 排版、下一帧才落真实高度（真机实测尾部块 320→454 ∕ 320→348），贴底写入落在估算布局上，
+   之后内容再长出 ~170px = 「离底 170 + 回到最新药丸」之源；加载后 2~3 秒内尾部还持续单帧抖动。跟随态窗恒 150 块
+   （上游同款基线）⇒ 全窗真实排版，贴底即终高、零估算抖动。 */
+.flow-dense .block {
   content-visibility: auto;
   contain-intrinsic-size: auto 320px;
 }
+/* 稠密态尾部免虚拟：流末 30 个子块恒真实排版——贴底视口内的块不参与估算往返（全是最矮的工作过程头时 ≈ 810px，
+   紧邻其上的块可见即相关，不抖）。 */
+.flow-dense .block:nth-last-child(-n+30) { content-visibility: visible; }
 /* 列宽（fork 2026-10-06 五调 —— 用户「缩小窗口两侧缺留白」）：width 抄 ZCode conversationLayout
    `calc(100% − 6rem)`——**宽窗两侧恒保 3rem 留白**；窄窗回退 100%（ZCode 同条件
    `@min-[864px]/conversation:`——否则 minimap 让位 ∕ pool ∕ 留白叠加把列挤扁）。 */
@@ -350,24 +357,97 @@ select.settings-field { min-inline-size: 12rem; }
 .settings-mark { border-radius: 999px; }
 .settings-modal { border-radius: 16px; box-shadow: var(--shadow-pop); }
 
+/* ── 设置字段行两栏 + 成组卡片（fork 2026-12-20 · 对齐 ZCode 4 SettingsRow：弹性文字列 `minmax(0,1fr)` + 右对齐控件列；
+   组卡 = 零内距 ∕ 行间细线 ∕ 行内距 12×16）。原形 = 标签定宽 6rem（长标签折成 2~6 行）+ 控件吃满余宽（≈800px 输入框）。
+   字段行的宿主有两种：段体 `.settings-section-body`（agent 参数等）∥ 表单 `.settings-form`（渠道序列 ∕ MCP 增）——两者同治。
+   只管「标签 + 控件」两子元素的行；复选拨杆行沿原形；文本域行给 24~32rem 控件列并顶对齐。控件列 = 内容宽（下限 = 控件
+   自身 min-inline-size：普通 12rem ∕ 长串模型 24rem——上面两条用户口径不动）。列表行（渠道 ∕ 模型 ∕ MCP 卡）不在本段。 ── */
+:is(.settings-section-body, .settings-form):has(> .settings-field-row) {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+}
+:is(.settings-section-body, .settings-form):has(> .settings-field-row) > :not(.settings-field-row) { padding: 12px 16px; }
+:is(.settings-section-body, .settings-form) > .settings-field-row { padding: 12px 16px; }
+:is(.settings-section-body, .settings-form) > .settings-field-row:has(> :nth-child(2):last-child) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(40rem);
+  align-items: center;
+  justify-items: end;
+  column-gap: 16px;
+}
+:is(.settings-section-body, .settings-form) > .settings-field-row + .settings-field-row { border-top: 1px solid var(--line); }
+:is(.settings-section-body, .settings-form) > .settings-field-row > .settings-field-label { flex: none; justify-self: start; min-width: 0; color: var(--fg); }
+:is(.settings-section-body, .settings-form) > .settings-field-row > .settings-field:not([type="checkbox"]):not(textarea) { flex: none; width: auto; min-width: 12rem; }
+:is(.settings-section-body, .settings-form) > .settings-field-row:has(> textarea) { grid-template-columns: minmax(0, 1fr) minmax(24rem, 32rem); align-items: start; }
+:is(.settings-section-body, .settings-form) > .settings-field-row:has(> textarea) > textarea { width: 100%; }
+/* 段壳让位：字段行组成卡后，段壳不再套一层卡（标题在上 ∕ 组卡在下——ZCode SettingsGroupCard 同形）。 */
+.settings-section:has(> .settings-section-body > .settings-field-row) { padding: 0; border-color: transparent; background: transparent; }
+
+/* ── 设置搜索（fork 2026-12-20 · 出档 `renderer/settings-search.mjs`）：导航卡顶部搜索框 + 命中数读数 ∕ 导航条目命中徽标 ∕
+   命中行高亮 ∕ 未命中行隐藏。 ── */
+.settings-search {
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: var(--lh);
+}
+.settings-search::placeholder { color: var(--fg-muted); }
+.settings-search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.settings-search-status { padding: 2px 10px 6px; color: var(--fg-muted); font-size: 12px; }
+.settings-search-status:empty { display: none; }
+.settings-nav[data-searching] > .settings-nav-item:not(.active):not([data-hits]) { opacity: 0.5; }
+.settings-nav-item[data-hits]::after {
+  content: attr(data-hits);
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+.settings-search-hide { display: none !important; }
+.settings-field-row.settings-search-hit { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.settings-field-row.settings-search-hit > .settings-field-label { color: var(--accent-text); font-weight: 500; }
+.settings-row.settings-search-hit { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
 /* ══════════════════════════════════════════════════════════════════════════
    ── 美化形工作区布局（大改批 · 2026-10-04）：三列栅格（边栏 ∣ 会话 ∣ 活动池）──
    面单 = `renderer/mount-sidebar.mjs`（边栏挂载）+ 本段皮肤；chrome.css 两列栅格被本段
-   三列覆盖（同选择器后置胜出）。边栏 = 深底（`--bg`）+ 发丝右线；主区 ∕ 池 = 升底。 ═══ */
+   三列覆盖（同选择器后置胜出）。
+   面板框架（fork 2026-12-20 · ZCode 4 工作区「独立面板」几何 · 对齐第一档项 2）：窗底（`--bg`）上三块**独立面板**
+   ——面板间 4px 缝 ∕ 距窗左右缘 6px、各自 1px 边线 + 圆角、无投影（投影在窄缝里互渗）；统一 Header（满顶）∥
+   状态栏（贴底）仍是窗级件，落在窗底上、与面板行隔 4px。原「三列贴边零缝 + 发丝分割线」覆盖撤销。 ═══ */
 .app {
   grid-template-columns: auto minmax(0, 1fr) clamp(15rem, var(--pool-w), max(36rem, 100vw - 30rem));
   grid-template-rows: auto minmax(0, 1fr) auto; /* 统一 Header 批：首行 = Header（auto）*/
-  gap: 0; /* 覆盖上游 0.12.2+ chrome.css 的 12px 卡片缝：三列贴边 ∕ 统一 Header 满顶 ∕ 状态栏贴底 */
-  padding: 0;
+  column-gap: 4px;
+  row-gap: 4px;
+  padding: 0 6px;
 }
-.session, .pool { border-radius: 0; box-shadow: none; } /* 保持平铺三栏 + 发丝分割线（撤销上游卡片圆角投影） */
-/* 窄窗守卫：上游 chrome.css 在 <=1100px 会把 .app 覆写成两列并重加 8px 缝，吞掉侧栏列 ⇒ 此处保三列零缝。 */
+.sidebar, .session, .pool {
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+/* 窄窗守卫：上游 chrome.css 在 <=1100px 会把 .app 覆写成两列并重加缝，吞掉侧栏列 ⇒ 此处保三列。 */
 @media (max-width: 1100px) {
-  .app { grid-template-columns: auto minmax(0, 1fr) clamp(15rem, min(var(--pool-w), 38vw), 28rem); gap: 0; padding: 0; }
+  .app { grid-template-columns: auto minmax(0, 1fr) clamp(15rem, min(var(--pool-w), 38vw), 28rem); column-gap: 4px; row-gap: 4px; padding: 0 6px; }
   body.pool-collapsed .app { grid-template-columns: auto minmax(0, 1fr) 30px; }
 }
 @media (max-width: 640px) {
-  .app { grid-template-columns: auto minmax(0, 1fr) clamp(12rem, min(var(--pool-w), 36vw), 18rem); gap: 0; padding: 0; }
+  .app { grid-template-columns: auto minmax(0, 1fr) clamp(12rem, min(var(--pool-w), 36vw), 18rem); column-gap: 4px; row-gap: 4px; padding: 0 6px; }
 }
 
 /* ── 统一 Header（fork 2026-10-06 —— 双层 Top Bar 合并）：单行 40px 承载品牌 ∕ 全局菜单 ∕ 会话控制 ──
@@ -379,8 +459,9 @@ select.settings-field { min-inline-size: 12rem; }
   gap: 4px;
   height: 40px;
   padding: 0 8px 0 6px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-raised);
+  /* 窗级件（面板框架批）：落在窗底上，不做白底横条 + 底线（面板自带的边线已足够分层）。 */
+  border-bottom: 0;
+  background: transparent;
   -webkit-app-region: drag; /* 全行拖拽移窗 */
 }
 .app-header button { -webkit-app-region: no-drag; }
@@ -453,9 +534,7 @@ body:not(.session-window) .win-btn[data-win="pin"] { display: none; }
   flex-direction: column;
   width: 264px;
   min-height: 0;
-  overflow: hidden;
-  background: var(--bg);
-  border-right: 1px solid var(--line);
+  overflow: hidden; /* 底色 ∕ 边线 ∕ 圆角归上面板框架规则（原深底 + 发丝右线撤） */
 }
 .sidebar-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px; }
 .sidebar-brand { font-size: 13px; font-weight: 600; letter-spacing: 0.01em; }

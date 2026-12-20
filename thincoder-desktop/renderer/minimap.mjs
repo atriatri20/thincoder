@@ -2,20 +2,35 @@
  * minimap.mjs — 会话轮导航栏（Codex ∕ ZCode 形 · 2026-10-04；**实现参照 zai-org/ZCode
  * `packages/ui/src/v4/ConversationTurnNavigator.tsx` + `conversationTurnNavigatorHelpers.ts`** —— 用户点单
  * 「拿 ZCode 当参考，不用自己造轮子」；第五轮的比例小地图形废除——用户「散开的」）：
- * 面 = 会话列左缘 Rail：**每条用户提问一根刻度，等距 10px 纵列**（轨可滚 —— 轮多自滚），与文档比例无关；
+ * 面 = 会话列左缘 Rail：**每条用户提问一根刻度，等距纵列**，与文档比例无关；
  * 视觉 = ZCode 同款「山峰」：活动刻度 scaleX 2.6 ∕ opacity 1，距离 1 → 1.7 ∕ 0.86，2 → 1.25 ∕ 0.72，
  * 余 1 ∕ 0.58（`barVisual` 同表）；活动轮 = 视口顶所在轮（滚动随动 ∕ 轨自滚保活动可见）；
  * 悬浮卡 = 用户预览（≤220 字 ∕ ≤2 段）+ 助手预览（同限）—— ZCode HoverCard 同构；点击跳对应提问
- * （**instant** —— unfollow 树重建会取消 smooth，第五轮实测）。轮 < 2 ∕ 不可滚 ⇒ 整体退场。
- * 数据面零新通道：轮组 = `.flow` DOM 直读（用户块开轮 —— 沿原判据；无头组零条目 = ZCode realUser 口径）。
- * 更新径 = 流 MutationObserver（150ms 去抖）+ flow ResizeObserver + scroll（活动态随动）。
- * 纪律：刻度持 `data-block-id`（不持元素引用 —— 重渲染换节点，detach 引用 scrollIntoView 无操作 —— 真机实测）；
+ * （**instant** —— unfollow 树重挂会取消 smooth，第五轮实测）。轮 < 2 ∕ 不可滚 ⇒ 整体退场。
+ *
+ * **数据面（2026-12-20 · ZCode `renderUnits` 轮目录同义）**：条目 = **完整历史数据**里的用户提问（`store.blocks`——
+ * 历史预载链已把全部页读入状态），与已挂载的渲染窗无关。原扫 `.flow` DOM ⇒ 渲染窗恒为尾部 150 块之后只剩末几轮
+ * （用户实测「统一显示 5 条，不知道对话长短」）。已挂块恒为尾侧 N 块 ⇒ 块下标 = 窗头下标（总块数 − N）+ 窗内序；
+ * 活动轮只量已挂块。点击 = 跳转出口 `onJump(块下标)`（app.mjs `revealBlock`：先停跟；目标在窗外 ⇒ 渲染窗按需
+ * 增长到含该块；返回节点后 instant 滚到位）——ZCode「目录全列、内容按需挂载」同义。
+ * 轨距恒 10px、**不压缩**（用户裁定 2026-12-20：ZCode 对超量刻度也不压缩，视觉一致优先）：条目超出轨高 ⇒ 轨纵向自滚
+ * （CSS `overflow-y: auto` ∕ 藏滚动条——鼠标在轨上滚动即滚轨；ZCode `estimateSize: () => 10` + `overflow-y-auto` 同形），
+ * 活动刻度出轨 ⇒ 轨滚到其居中位（ZCode `scrollToIndex(active)` 同义）；轨原已滚到底 ⇒ 条目增减后仍粘底（新刻度不落在可视缘外）。
+ * 更新径 = 流 MutationObserver（150ms 去抖）+ flow ResizeObserver + scroll（活动态随动）+ store 订阅（块序列变）。
+ * 纪律：刻度持块下标（不持元素引用 —— 重渲染换节点，detach 引用 scrollIntoView 无操作 —— 真机实测）；
  * 查询缺席 ⇒ 空转；零 `node:` ∕ 零裸包。
  */
 import { t } from "./i18n.mjs"
 
+/** 轨距（像素）：ZCode `estimateSize: () => 10` 同值；恒定不压缩（超量由轨滚动承接）。 */
+export const SLOT_PX = 10
+/** 预览取材的截断长度（规整只看前两段——长正文不必全量扫）。 */
+const PREVIEW_SOURCE_CHARS = 4000
+/** 视口顶容差：块顶在视口顶下方 80px 以内仍算「已在视口顶」。 */
+const ACTIVE_TOLERANCE_PX = 80
+
 /** 预览规整（ZCode `normalizePreviewParagraphs` ∕ `truncatePreview` 同口径）：≤2 段 ∕ ≤220 字。 */
-function normalizePreview(text, { maxChars = 220, maxParagraphs = 2 } = {}) {
+export function normalizePreview(text, { maxChars = 220, maxParagraphs = 2 } = {}) {
   const paragraphs = String(text ?? "")
     .trim()
     .split(/\n\s*\n/u)
@@ -27,67 +42,62 @@ function normalizePreview(text, { maxChars = 220, maxParagraphs = 2 } = {}) {
   return `${joined.slice(0, Math.max(8, maxChars) - 3).trimEnd()}...`
 }
 
-/** 块摘句原料（预览取材）：文本 = `[data-raw]` ∕ 工具 = 头行 ∕ 推理 = 摘要。 */
-function rawTextOf(block) {
-  const raw = block.querySelector?.("[data-raw]")?.getAttribute("data-raw")
-  if (typeof raw === "string" && raw !== "") return raw
-  return String(block.querySelector?.(".tool-head")?.textContent ?? "").trim()
+/** 剥附件指引行（`[Attached images: …]` ∕ `[Attached file: …]`——用户块原文尾部的机器行，DOM 径由 `chat-images` 剥）。 */
+export function stripAttachmentLines(text) {
+  return String(text ?? "").replace(/^\[Attached (?:images?|files?):.*$/gmu, "").trim()
 }
 
-/** 轮组（用户块开新轮；首块非用户 ⇒ 首组无头 = 零条目 —— ZCode realUser 口径）。 */
-function turnGroups(flow) {
-  const blocks = [...flow.querySelectorAll("[data-block-id]")]
-  const flowRect = flow.getBoundingClientRect()
-  const total = flow.scrollHeight
-  const groups = []
+const previewOf = (text) => normalizePreview(String(text ?? "").slice(0, PREVIEW_SOURCE_CHARS))
+
+/**
+ * 轮目录（纯函数）：逐用户提问一条——`at` = 提问块在完整历史里的下标；用户预览 = 提问正文；
+ * 助手预览 = 该轮内正文块（跳过消化回执行 `[digest-ack …]`）；轮内无正文 ⇒ 首个带文本的其它块。首块非用户 ⇒ 无头段零条目
+ * （ZCode realUser 口径）。
+ */
+export function turnItemsOf(blocks) {
+  const list = Array.isArray(blocks) ? blocks : []
+  const raw = []
   let current = null
-  for (const block of blocks) {
-    const kind = block.getAttribute("data-block-kind")
-    if (kind === "user" || current === null) {
-      current = { head: kind === "user" ? block : null, body: [], error: false }
-      groups.push(current)
-    }
-    current.body.push(block)
-    if (kind === "error") current.error = true
+  for (let at = 0; at < list.length; at += 1) {
+    const block = list[at]
+    const kind = block?.kind
+    const text = typeof block?.text === "string" ? block.text : ""
+    if (kind === "user") {
+      current = { at, userPreview: previewOf(stripAttachmentLines(text)), assistantTexts: [], fallback: "", error: false }
+      raw.push(current)
+    } else if (current === null) continue
+    else if (kind === "error") current.error = true
+    else if (text.trim() === "") continue
+    else if (kind === "assistant" && !/^\[digest-ack\b/u.test(text)) current.assistantTexts.push(text)
+    else if (current.fallback === "" && kind !== "assistant") current.fallback = text
   }
-  return groups.filter((group) => group.head !== null)
+  return raw.map(({ at, userPreview, assistantTexts, fallback, error }) => ({
+    at,
+    userPreview,
+    error,
+    assistantPreview: assistantTexts.length > 0 ? previewOf(assistantTexts.join("\n\n")) : previewOf(fallback),
+  }))
 }
 
-/** 条目构建（ZCode `buildConversationTurnNavigatorItems` 同构）：逐用户提问一条 —— 用户预览 + 助手预览 + 起止比例。 */
-function buildItems(flow) {
-  const total = flow.scrollHeight
-  const flowRect = flow.getBoundingClientRect()
-  const pctOf = (block) => (block.getBoundingClientRect().top - flowRect.top + flow.scrollTop) / total
-  return turnGroups(flow).map((group, index, groups) => {
-    const end = index + 1 < groups.length ? pctOf(groups[index + 1].head) : 1
-    const bodyBlocks = group.body.slice(1)
-    const assistantTexts = bodyBlocks
-      .filter((block) => block.getAttribute("data-block-kind") === "assistant")
-      .map((block) => rawTextOf(block))
-      .filter(Boolean)
-    const assistantPreview = assistantTexts.length > 0
-      ? normalizePreview(assistantTexts.join("\n\n"))
-      : normalizePreview(bodyBlocks.map((block) => rawTextOf(block)).find(Boolean) ?? "")
-    return {
-      id: group.head.getAttribute("data-block-id"),
-      userPreview: normalizePreview(rawTextOf(group.head)),
-      assistantPreview,
-      startPct: pctOf(group.head),
-      endPct: Math.max(end, pctOf(group.head)),
-      error: group.error,
-    }
-  })
+/** 窗头下标：已挂块恒为尾侧 N 块 ⇒ 窗内首块在完整历史里的下标 = 总块数 − N（非负钳 0）。 */
+export function headIndexOf(blockCount, mountedCount) {
+  return Math.max(0, (Number(blockCount) || 0) - (Number(mountedCount) || 0))
 }
 
-/** 活动条目解析（ZCode `resolveActiveUnitIndex` 简化口径）：视口顶落在哪轮的 [start, end) ⇒ 该轮；缺 ⇒ 末轮。 */
-function resolveActiveIndex(items, flow) {
+/** 活动条目解析（ZCode `resolveActiveUnitIndex` 简化口径）：视口顶落在哪轮 ⇒ 该轮；只量已挂块；
+ *  一轮都不满足（视口顶在窗头上方的留白里）⇒ 首个已挂轮；缺 ⇒ -1。 */
+export function resolveActiveIndex(items, flow, headIndex, mounted) {
   if (items.length === 0) return -1
-  const viewportTop = flow.scrollTop
+  const flowTop = flow.getBoundingClientRect().top
   let active = -1
+  let firstMounted = -1
   for (let index = 0; index < items.length; index += 1) {
-    if (items[index].startPct * flow.scrollHeight <= viewportTop + 80) active = index
+    const ordinal = items[index].at - headIndex
+    if (ordinal < 0 || ordinal >= mounted.length) continue
+    if (firstMounted === -1) firstMounted = index
+    if (mounted[ordinal].getBoundingClientRect().top - flowTop <= ACTIVE_TOLERANCE_PX) active = index
   }
-  return active === -1 ? 0 : active
+  return active === -1 ? firstMounted : active
 }
 
 /** 山峰视觉（ZCode `resolveBarVisualState` 同表）：距离 0 → 2.6 ∕ 1；1 → 1.7 ∕ 0.86；2 → 1.25 ∕ 0.72；余 1 ∕ 0.58。 */
@@ -100,25 +110,32 @@ function barVisual(itemIndex, focusIndex) {
   return { scale: 1, opacity: 0.58, focus: false }
 }
 
-const SLOT_PX = 10
-
-/** 单帧重涂：条目数或签名变 ⇒ 全量重建；否则仅刷活动态 ∕ 轨随动（悬浮期零重建 —— 卡不闪）。 */
+/** 单帧重涂：条目签名 ∕ 轨距变 ⇒ 全量重建；否则仅刷活动态 ∕ 轨随动（悬浮期零重建 —— 卡不闪）。 */
 function paint(strip, list, tip, flow, state) {
-  const items = buildItems(flow)
+  const blocks = state.readBlocks()
+  const items = turnItemsOf(blocks)
+  const mounted = [...flow.querySelectorAll("[data-block-id]")]
+  state.mounted = mounted
+  state.headIndex = headIndexOf(blocks.length, mounted.length)
   const scrollable = flow.scrollHeight > flow.clientHeight * 1.15
   strip.toggleAttribute("data-empty", items.length < 2 || !scrollable)
+  state.items = items
   if (items.length < 2 || !scrollable) {
-    state.items = items
     state.signature = ""
     return
   }
-  const signature = items.map((item) => item.id).join("|")
+  const signature = items.map((item) => item.at).join("|")
   if (signature !== state.signature) {
+    // 轨末粘附：重列前轨已滚到底（跟随中的常态）⇒ 重列后仍到底——条目增减时活动刻度往往未变（不触发轨随动），
+    // 新刻度会落在轨的可视缘之外（真机：185 条时轨停在 747/757，末条被裁）。
+    const rail = list.parentElement
+    const atEnd = rail === null || rail.scrollTop >= rail.scrollHeight - rail.clientHeight - 1
     list.textContent = ""
     items.forEach((item, index) => {
       const button = document.createElement("button")
       button.type = "button"
       button.className = "minimap-item"
+      button.style.height = `${SLOT_PX}px`
       button.style.transform = `translateY(${index * SLOT_PX}px)`
       button.dataset.index = String(index)
       button.dataset.userPreview = item.userPreview
@@ -130,8 +147,12 @@ function paint(strip, list, tip, flow, state) {
       if (item.error) bar.classList.add("error")
       button.append(bar)
       button.addEventListener("click", () => {
-        const target = flow.querySelector(`[data-block-id="${CSS.escape(item.id)}"]`)
+        // 跳转出口在场 ⇒ 一律经它（先停跟——点击落在流外，没有滚动意图可判，否则下一帧贴底把视口拉回）。
+        const target = typeof state.onJump === "function"
+          ? state.onJump(item.at)
+          : (state.mounted[item.at - state.headIndex]?.isConnected === true ? state.mounted[item.at - state.headIndex] : null)
         target?.scrollIntoView({ block: "start", behavior: "instant" })
+        scheduleFrom(state)
       })
       button.addEventListener("mouseenter", () => {
         state.focus = Number(button.dataset.index)
@@ -161,9 +182,9 @@ function paint(strip, list, tip, flow, state) {
       list.append(button)
     })
     list.style.height = `${items.length * SLOT_PX}px`
+    if (rail !== null && atEnd) rail.scrollTop = rail.scrollHeight
     state.signature = signature
   }
-  state.items = items
   applyActive(list, flow, state)
 }
 
@@ -178,9 +199,12 @@ function applyVisual(list, focusIndex) {
   }
 }
 
-/** 活动态解析 + 轨随动（活动条目出轨 ⇒ 轨滚到其居中位）。 */
+/** 活动态解析 + 轨随动（活动条目出轨 ⇒ 轨滚到其居中位）。缓存的已挂块若已脱离树（重挂后、重涂前的空档）⇒ 现查。 */
 function applyActive(list, flow, state) {
-  const active = resolveActiveIndex(state.items, flow)
+  const mounted = state.mounted.length > 0 && state.mounted[0].isConnected !== true
+    ? [...flow.querySelectorAll("[data-block-id]")]
+    : state.mounted
+  const active = resolveActiveIndex(state.items, flow, state.headIndex, mounted)
   if (active === state.active) return
   state.active = active
   for (const button of list.children) {
@@ -194,12 +218,23 @@ function applyActive(list, flow, state) {
   }
 }
 
-/** 装配（一次性 —— `renderer/app.mjs` 消费）：容器缺位 ⇒ 空转；返回 `{ repaint }`。
+/** 去抖调度（150ms）：`state.timer` 持句柄。 */
+function scheduleFrom(state) {
+  if (state.timer !== 0) return
+  state.timer = setTimeout(() => {
+    state.timer = 0
+    state.repaint()
+  }, 150)
+}
+
+/**
+ * 装配（一次性 —— `renderer/app.mjs` 消费）：容器缺位 ⇒ 空转；返回 `{ repaint }`。
  *  **定位面 = `.flow-area`（只包对话流），非 `.session`**（2026-10-10 修：后者还含会话控制条与输入区
  *  ⇒ `.minimap { inset-block: 0 }` 把刻度一路铺到输入框下方 —— 用户真机圈红「最低刻度落在输入区」。
  *  同 ZCode：导航栏挂 `@container/conversation`（对话区容器，与输入区兄弟）上、`inset-y-0` 只覆盖对话区）。
- *  `has-minimap` 仍落 `.session`（让位公式锚 = `.session.has-minimap .flow` —— 选择器零改）。 */
-export function attachMinimap() {
+ *  `has-minimap` 仍落 `.session`（让位公式锚 = `.session.has-minimap .flow` —— 选择器零改）。
+ *  `store` = 状态树（条目取 `state.blocks`——缺位 ⇒ 零条目）；`onJump(blockIndex)` = 跳转出口（返回目标节点；缺位 ⇒ 只跳已挂块）。 */
+export function attachMinimap({ store = null, onJump = null } = {}) {
   const session = document.querySelector(".session")
   const flow = document.querySelector('[data-slot="flow"]')
   const area = document.querySelector(".flow-area") ?? session // 兜底：旧骨架（无 flow-area）退原径
@@ -219,20 +254,22 @@ export function attachMinimap() {
   area.append(strip, tip)
 
   // `column` 名沿旧（= 提示卡 ∕ 刻度条的定位面）——值与 `tip` 的 offsetParent 同源，rect 数学才自洽。
-  const state = { signature: "", items: [], active: -1, focus: -1, column: area }
-  let timer = 0
-  const schedule = () => {
-    if (timer !== 0) return
-    timer = setTimeout(() => {
-      timer = 0
-      paint(strip, list, tip, flow, state)
-    }, 150)
+  const state = {
+    signature: "", items: [], mounted: [], headIndex: 0, active: -1, focus: -1, column: area, onJump, timer: 0,
+    readBlocks: () => (typeof store?.get === "function" ? store.get()?.blocks : []),
+    repaint: () => paint(strip, list, tip, flow, state),
   }
-  new MutationObserver(schedule).observe(flow, { childList: true, subtree: true })
-  if (typeof ResizeObserver === "function") new ResizeObserver(schedule).observe(flow)
+  new MutationObserver(() => scheduleFrom(state)).observe(flow, { childList: true, subtree: true })
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => scheduleFrom(state)).observe(flow)
+  if (typeof store?.subscribe === "function") {
+    store.subscribe((next, changedKeys) => {
+      const keys = Array.isArray(changedKeys) ? changedKeys : ["blocks"]
+      if (keys.includes("blocks") || keys.includes("activeSession")) scheduleFrom(state)
+    })
+  }
   flow.addEventListener("scroll", () => applyActive(list, flow, state), { passive: true })
   rail.addEventListener("scroll", () => { state.focus = -1; applyVisual(list, state.focus) })
 
-  paint(strip, list, tip, flow, state)
-  return { repaint: () => paint(strip, list, tip, flow, state) }
+  state.repaint()
+  return { repaint: state.repaint }
 }

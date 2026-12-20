@@ -57,6 +57,9 @@ import { chatModel } from "./chat-model.mjs"
 import { blockAnchor, syncChrome } from "./chat-chrome.mjs"
 // 构树面出档（留档批 · #719 拆分预案执行 —— 原 `errorNode` / `blockNode` / `chatTree` 迁入；重建径按记录位次复列）。
 import { blockNode, chatTree } from "./chat-tree.mjs"
+// fork 钩子（2026-12-20 · 工作过程折叠改构造刻落形）：整树构造 ∥ 帧内结构步之后、任何高度读数之前同步调用——
+// DOM 里不出现「末轮先展开后收起」的中间态（历史预载每页整窗重建时的四万像素整幅跳变 ∕ 空白帧之源）。
+import { runAfterConstruct } from "../flow-hooks.mjs"
 export { chatTree } // 保名面（旧 import 面零改 —— 沿 `chat-chrome.mjs` 再出口先例）
 // 消化行族（单档 `renderer/views/chat-digest-rows.mjs` —— 帧刷一键；入流步（出生 ∕ 换代）亦引本件）。
 import { syncDigest } from "./chat-digest-rows.mjs"
@@ -113,6 +116,7 @@ export function mountChat(root, state, handlers = {}, limit = MAX_RENDER_BLOCKS)
   const openSet = echoOpenSet(root)
   const segWindows = captureSegmentWindows(root) // 重挂转移：先捕旧账（后建新树）
   const tree = build(chatTree(model, handlers))
+  runAfterConstruct(tree, model, root) // fork 钩子：脱离树上即落折叠态（先于挂载 ⇒ 零展开态布局读数）；流根同传（流根态标记先于首次布局）
   for (const name of tree.getAttributeNames()) root.setAttribute(name, tree.getAttribute(name))
   clear(root)
   for (const child of [...tree.childNodes]) root.append(child)
@@ -202,6 +206,9 @@ export function settleFrame(root, model, scroll, handlers = {}, account = null) 
   }
   for (const entry of plan.drop) entry.node.remove() // 步①续：退流摘（作业命中 —— 按位）
   for (const item of plan.build) mountItem(root, model, handlers, item) // 步①续：尾段追加 ∥ 中洞就位
+  // fork 钩子（读数前半）：尾段步产出的新节点先落折叠态 ⇒ 读数 `t0` 量的即终态高度——否则下半钩子的折叠收缩量
+  // 混进补偿算式的 ΔH（真机实测：停跟首帧算出负滚动位 → 钳 0 → 误触近顶增窗 → 视口飞离底部）。
+  if (plan.refresh.length + plan.drop.length + plan.build.length > 0) runAfterConstruct(root, model)
   const readMetrics = () => (typeof scroll?.readMetrics === "function" ? scroll.readMetrics() : {
     scrollTop: Number.isFinite(root.scrollTop) ? root.scrollTop : 0,
     scrollHeight: Number.isFinite(root.scrollHeight) ? root.scrollHeight : 0,
@@ -213,6 +220,10 @@ export function settleFrame(root, model, scroll, handlers = {}, account = null) 
   syncChrome(root, model, handlers) // 步③
   for (const entry of plan.head.drop) entry.node.remove() // 步④：头段越位摘（按数）
   for (const item of plan.head.build) mountItem(root, model, handlers, item) // 步④：头段前插（按数）
+  // fork 钩子：本帧有结构变更（摘 ∕ 造 ∕ 刷）⇒ 读数 `t1` 之前同步落折叠态（补偿算式量到的即终态高度）。
+  if (plan.refresh.length + plan.drop.length + plan.build.length + plan.head.drop.length + plan.head.build.length > 0) {
+    runAfterConstruct(root, model)
+  }
   const writing = tailAction({ following: model.following, headMoves: moves })
   if (writing === "stick") stickToBottom(root)
   else if (writing === "compensate") {
