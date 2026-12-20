@@ -11,7 +11,7 @@
  * ≤ 最近 10 ∖ 当前项目会话数，零键控差分成本）。纪律：零 `node:` ∕ 零裸包；文案一律经 `t()`；字形面
  * （+ ∕ ⌂ ∕ ⚙ ∕ ☰ ∕ 徽标点）住 `beauty.css` `content`（视图档零字形字面 —— 沿 `chrome.css` 纪律）。
  */
-import { build, clear, el } from "./dom.mjs"
+import { build, el } from "./dom.mjs"
 import { t } from "./i18n.mjs"
 import { store } from "./store.mjs"
 import { sessionModel } from "./views/session-control.mjs"
@@ -630,14 +630,18 @@ function sidebarTree(model, handlers) {
   }
 }
 
-/** 整树重挂（纯读现态 —— 容器缺位 ⇒ 空转；树小 ⇒ 零键控差分）。前向引用（搜索框 onInput 消费）。 */
+/** 整树重挂（纯读现态 —— 容器缺位 ⇒ 空转；树小 ⇒ 零键控差分）。前向引用（搜索框 onInput 消费）。
+ *  **fork 2026-12-20（侧栏拖宽）**：只换内容根（`.sidebar-body`）—— 骨架里的静态件（拖柄 `[data-sidebar-resizer]`）留在槽内，
+ *  不随重绘被清（原 `clear(root)` 会把它一并清掉）。 */
 let paintSidebarFace = () => {}
 
 function paintSidebar(handlers) {
   const root = document.querySelector(SIDEBAR_SLOT)
   if (!root || typeof root.append !== "function") return null
-  clear(root)
-  root.append(build(sidebarTree(sidebarModel(store.get()), handlers)))
+  const tree = build(sidebarTree(sidebarModel(store.get()), handlers))
+  const prev = [...root.children].find((child) => child.classList?.contains("sidebar-body"))
+  if (prev !== undefined) prev.replaceWith(tree)
+  else root.append(tree)
   return true
 }
 

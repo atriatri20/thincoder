@@ -44,6 +44,7 @@
 import { initDict } from "./i18n.mjs"
 import { configuredFlag, patchSettings, setProviderState } from "./store.mjs"
 import { setAccent, setCustomAccent, setTheme } from "./theme.mjs"
+import { setUiFont } from "./ui-font.mjs" // 界面字号（fork 2026-12-20 —— chrome 级 `--fs` 单写者）
 import { presetValue } from "./mount-onboarding.mjs"
 import { createSegmentExits } from "./mount-settings-segments.mjs"
 import { createMcpExits } from "./mount-settings-segments-mcp.mjs"
@@ -316,6 +317,15 @@ export function createExits(deps = {}) {
     store.set({ accent: landed })
   }
 
+  /** 界面字号出口（fork 2026-12-20 —— `renderer/ui-font.mjs` `setUiFont` 单写者 + 切片写）：归一钳位 ⇒ inline `--fs`
+   *  落地 + 落存储 ⇒ 全仓字号随动；`SETTINGS_KEYS` 含 `uiFont` ⇒ 输入框回显钳位后的值。非法 ⇒ `null`（面零变更）。 */
+  function setUiFontFace(value) {
+    const landed = setUiFont(value)
+    if (landed === null) return null
+    store.set({ uiFont: landed })
+    return landed
+  }
+
   function setThemeFace(target) {
     const landed = setTheme(target)
     if (landed === null) return
@@ -422,6 +432,7 @@ export function createExits(deps = {}) {
     onToggleLang: (target) => void toggleLang(target),
     onSetTheme: (target) => setThemeFace(target),
     onSetAccent: (id) => setAccentFace(id),
+    onSetUiFont: (value) => setUiFontFace(value), // 界面字号（fork 2026-12-20 —— 外观伪段数值输入，回车 ∕ 失焦提交）
     // 自定义取色两段出口（views/settings.mjs input[type=color]）：**input = 预览段** —— 只落 `documentElement` +
     // localStorage（`setCustomAccent`），**零 store 写**（SETTINGS_KEYS 含 accent ⇒ store 写即设置面重绘 ⇒
     // 重绘销毁 input 节点 ⇒ 原生取色弹层失锚即关 —— 用户「点一下就退出 ∕ 没法试色」根因）；

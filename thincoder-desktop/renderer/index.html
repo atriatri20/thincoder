@@ -53,7 +53,11 @@
           <button class="win-btn win-close" type="button" data-win="close" aria-label="Close"></button>
         </div>
       </header>
-      <aside class="sidebar" data-slot="sidebar"></aside>
+      <aside class="sidebar" data-slot="sidebar">
+        <!-- 侧栏拖柄（fork 2026-12-20 · 可拖宽）：静态件住槽内 —— 侧栏重绘只换内容根（`.sidebar-body`），本件不随重绘被清；
+             接线 = `renderer/sidebar-width.mjs`（可及名经词表 `sidebar.resize` 注入）。 -->
+        <div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-orientation="vertical" tabindex="0"></div>
+      </aside>
       <main class="session">
         <div data-slot="session-control"></div>
         <!-- 对话区容器（2026-10-10 增 · 小地图纵向锚）：**只包对话流**，与输入区 ∕ 会话控制条兄弟 ——

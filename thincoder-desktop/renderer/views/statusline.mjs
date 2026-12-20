@@ -43,8 +43,9 @@ import { BADGE_WORD } from "./chrome.mjs"
 // 开合 = 本地态与就地施用，住 `renderer/views/goal.mjs`）。
 import { goalBadgeVisible, toggleGoalPanel } from "./goal.mjs"
 // 段构建器族（R4 出档 —— 本批先拆后改）：本档只装配（段序 / 切片取值）与构树；逐段判据 = 该档档头与逐函数注释。
+// fork 2026-12-20：`contextSegment`（段 9 上下文读数）不再装配 —— 读数移到输入区控件行的用量圆环（`renderer/context-ring.mjs`）。
 import {
-  attentionSegment, badgeCodes, contextSegment, elapsedSegment, enterSegment, ledgerSegment, quietSegment, stateSegment,
+  attentionSegment, badgeCodes, elapsedSegment, enterSegment, ledgerSegment, quietSegment, stateSegment,
   tasksSegment, teamSegment, timerSegment, titleSegment, tokensSegment, toolSegment, turnSegment,
 } from "./statusline-segments.mjs"
 
@@ -87,9 +88,11 @@ export function setTeamPanelApplier(fn) {
  *  + 「本批注（团队登录态段 · 2026-10-10）」表行 16；旁置 1 / 不适用 1 不在本集）。
  *  banner 四码取自 `renderer/views/statusline-banner.mjs` `BANNER_CODES`（段构树与段码同源，不两处罗列）。 */
 export const STATUS_SEGMENTS = Object.freeze([
-  "attention", ...BANNER_CODES, "state", "tool", "elapsed", "quiet", "tasks", "turn", "tokens", "context", "ledger", "timer", "title", "enter",
+  "attention", ...BANNER_CODES, "state", "tool", "elapsed", "quiet", "tasks", "turn", "tokens", "ledger", "timer", "title", "enter",
   // **fork 差异（2026-10-13 上游合并批）**：上游 B1 团队段（`team`）退场——团队面依赖上游服务端登录，
   // 本 fork 隐藏该面（段词 ∕ 切片 ∕ `mount-team.mjs` 保留在场以备解冻；`teamSegment` 不再被段表引用）。
+  // **fork 差异（2026-12-20 · 第二档项 5）**：`context` 段退场——上下文读数移到输入区控件行的用量圆环
+  // （`renderer/context-ring.mjs`；`contextSegment` 保留在场以备还原）。
 ])
 
 /** 告警码集（状态栏取值 = 三码中入告警的子集；`done` / `idle` 不入 —— 完成 / 空闲非跨会话告警面）。 */
@@ -127,7 +130,7 @@ export function statusModel({
     tasksSegment(tasks, active),
     turnSegment(turns, active),
     tokensSegment(tokens, active),
-    contextSegment(usage, usageTokens, active),
+    // 上下文读数段随 fork 2026-12-20 退场（移到输入区控件行的用量圆环）—— 见段表注。
     ledgerSegment(ledgerMarker, ledgerDetail),
     timerSegment(timers, active),
     titleSegment(sessions, active),

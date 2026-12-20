@@ -38,6 +38,9 @@ export const SETTINGS_DICT = Object.freeze({
     "settings.accent.green": "Green",
     "settings.accent.orange": "Orange",
     "settings.accent.rose": "Rose",
+    // ── 界面字号（fork 2026-12-20 · 第二档项 6 —— 外观伪段数值输入；文案只讲可见结果，不讲 rem ∕ 根字号）──
+    "settings.uiFont": "Interface font size",
+    "settings.uiFont.hint": "Changes text size only — icons and layout dimensions stay the same. Range 12–20; press Enter or click away to apply.",
     "settings.theme.system": "System",
     "settings.theme.light": "Light",
     "settings.theme.dark": "Dark",
@@ -243,6 +246,8 @@ export const SETTINGS_DICT = Object.freeze({
     "settings.accent.green": "绿色",
     "settings.accent.orange": "橙色",
     "settings.accent.rose": "玫红",
+    "settings.uiFont": "界面字号",
+    "settings.uiFont.hint": "只改文字大小，图标和布局尺寸不变。范围 12–20，回车或点别处生效。",
     "settings.theme.system": "跟随系统",
     "settings.theme.light": "亮色",
     "settings.theme.dark": "暗色",

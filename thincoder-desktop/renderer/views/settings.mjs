@@ -30,6 +30,7 @@
 import { build, clear } from "../dom.mjs"
 import { t } from "../i18n.mjs"
 import { ACCENTS, THEMES } from "../theme.mjs"
+import { UI_FONT_DEFAULT, UI_FONT_MAX, UI_FONT_MIN, normalizeUiFont } from "../ui-font.mjs" // 界面字号取值域 ∕ 归一（fork 2026-12-20 —— 外观伪段数值输入）
 import { wire } from "./chat-tool.mjs"
 import { channelFormTree, verifyControl } from "./settings-controls.mjs"
 import { agentBody, consultAddBody, envBody, mcpBody, mcpFormBody, modelBody, modelIdOf, modelsBody, providerAddBody, providersBody, teamAdminBody, toolsBody, usageBody } from "./settings-sections.mjs"
@@ -116,6 +117,11 @@ function themeOf(state) {
   return THEMES.includes(state?.theme) ? state.theme : "system"
 }
 
+/** 界面字号读数（fork 2026-12-20）：顶层切片 `uiFont` —— 整数 ∧ 在取值域内才取；表外 / 缺 ⇒ 缺省值（不猜）。 */
+function uiFontOf(state) {
+  return Number.isInteger(state?.uiFont) && state.uiFont >= UI_FONT_MIN && state.uiFont <= UI_FONT_MAX ? state.uiFont : UI_FONT_DEFAULT
+}
+
 /** 列表切片：缺 / 非数组 ⇒ 空表（零节点 —— 禁假数据）。 */
 const listOf = (value) => (Array.isArray(value) ? value : [])
 
@@ -178,6 +184,7 @@ export function settingsModel(state) {
     lang: langOf(state),
     accent: (typeof state?.accent === "string" && state.accent !== "" && (ACCENTS.some((a) => a.id === state.accent) || /^#[0-9a-f]{3}|#[0-9a-f]{6}$/i.test(state.accent))) ? state.accent : "blue",
     theme: themeOf(state),
+    uiFont: uiFontOf(state),
     notice: notice === null ? null : { scope, text: reasonWord(notice.reason) },
     providers: {
       state: stateOf(settings.providers),
@@ -321,6 +328,10 @@ function themeBody(model, handlers) {
   { tag: "div", props: { class: "settings-row", "data-pref": "accent" }, children: [
     { tag: "span", props: { class: "settings-row-name" }, children: [t("settings.accent")] },
     accentNode(model, handlers),
+  ] },
+  { tag: "div", props: { class: "settings-row", "data-pref": "uiFont" }, children: [
+    { tag: "span", props: { class: "settings-row-name" }, children: [t("settings.uiFont")] },
+    uiFontNode(model, handlers),
   ] }]
 }
 
@@ -365,6 +376,53 @@ function accentNode(model, handlers) {
     props: { class: "accent-swatches", role: "group", "aria-label": t("settings.accent") },
     children: [...ACCENTS.map(swatch), custom],
   }
+}
+
+/** 界面字号数值输入（fork 2026-12-20 · ZCode 外观规格同形：数值输入而非拖动条，回车 ∕ 失焦提交）：出口 = `onSetUiFont(value)`
+ *  ⇒ `renderer/ui-font.mjs` `setUiFont`（归一钳位 ⇒ inline `--fs` 落地 ∕ 落存储 ⇒ 返落地值；非法 ⇒ `null`）。
+ *  钳位后的落地值回写输入框；非法 ⇒ 还原当前值。`data-draft` = 上游视图保真域（重绘后输入值 ∕ 焦点自持）。
+ *  缺 handlers ⇒ `disabled`（诚实非死控——沿 wire 通则）。 */
+function uiFontNode(model, handlers) {
+  const onSet = typeof handlers?.onSetUiFont === "function" ? handlers.onSetUiFont : null
+  const current = uiFontValue(model)
+  const commit = (event) => {
+    const input = event?.target
+    if (onSet === null || !input) return
+    // 归一后的值须在出口之前写回输入框：出口写 store 会同步触发设置面重绘，重绘的草稿保真捕获的是此刻输入框里的值
+    //（先调出口再回写 ⇒ 回写落在已被换下的旧节点上，新节点带着越界原值「30」回来——真机实测）。
+    const normalized = normalizeUiFont(input.value)
+    if (normalized === null) {
+      input.value = String(current) // 非法（空 ∕ 非数）⇒ 还原当前值，零提交
+      return
+    }
+    input.value = String(normalized)
+    onSet(input.value)
+  }
+  const props = {
+    type: "number", class: "settings-field settings-uifont-input", "data-action": "settings:uiFont", "data-draft": "uiFont",
+    min: String(UI_FONT_MIN), max: String(UI_FONT_MAX), step: "1", value: String(current),
+    "aria-label": t("settings.uiFont"), title: t("settings.uiFont.hint"),
+    onBlur: commit,
+    onKeydown: (event) => {
+      if (event?.key !== "Enter") return
+      event.preventDefault?.()
+      commit(event)
+    },
+  }
+  if (onSet === null) props.disabled = true // 缺出口 ⇒ 禁用（诚实非死控——沿 wire 通则；不借 wire 挂点击）
+  return {
+    tag: "div",
+    props: { class: "settings-uifont", "data-ui-font": "" },
+    children: [
+      { tag: "input", props, children: [] },
+      { tag: "span", props: { class: "settings-uifont-unit", "aria-hidden": "true" }, children: ["px"] },
+    ],
+  }
+}
+
+/** 字号当前值（模型读数；缺 ⇒ 缺省）。 */
+function uiFontValue(model) {
+  return Number.isInteger(model?.uiFont) ? model.uiFont : UI_FONT_DEFAULT
 }
 
 function langNode(model, handlers) {

@@ -52,6 +52,9 @@ import { wireImagePreview } from "./image-preview.mjs"
 import { wireMsgActions } from "./msg-actions.mjs"
 import { attachChatWork } from "./chat-work.mjs"
 import { attachDensity } from "./chat-density.mjs" // 对话流稠密态标记（content-visibility 仅大窗启用 —— fork 2026-12-20）
+import { attachContextRing } from "./context-ring.mjs" // 上下文用量圆环（输入区控件行右端 —— fork 2026-12-20 第二档项 5）
+import { initSidebarWidth, refreshSidebarResizerLabel } from "./sidebar-width.mjs" // 侧栏拖宽（fork 2026-12-20 第二档项 7）
+import { initUiFont } from "./ui-font.mjs" // 界面字号（chrome 级 `--fs` 直写 + 切片播种 —— fork 2026-12-20 第二档项 6）
 import { attachScrollIntent, createScrollIntent } from "./chat-follow.mjs" // 跟随意图登记（停跟只认真实滚动输入 —— fork 2026-12-20）
 import { runPinBatch } from "./chat-pin.mjs" // 推理钉底批（fork 2026-12-20 —— 帧内入队、帧出口一次冲刷）
 import { attachUserCollapse } from "./user-collapse.mjs" // 用户长文折叠（ZCode ConversationUserInputBody 移植）
@@ -129,6 +132,7 @@ wireMsgActions() // 消息操作行复制委托（ZCode MessageActions 对位 ·
 attachChatWork() // 工作过程折叠（ZCode ConversationTurnGroup 语义移植 —— 出档 `renderer/chat-work.mjs`；DOM 后处理，块机制零涉）
 attachUserCollapse() // 用户长文折叠（气泡 >120px 折叠 ∕ 渐隐 ∕ 居中箭头钮——ZCode 同值）
 attachDensity() // 对话流稠密态标记（fork 2026-12-20 —— 出档 `renderer/chat-density.mjs`；构造刻钩子，先于首次布局）
+attachContextRing({ store }) // 上下文用量圆环（fork 2026-12-20 —— 出档 `renderer/context-ring.mjs`；挂在输入区之后，自持订阅）
 /** 菜单动作分派（D36 · #811 ∥ 设置菜单升级批 · #817 —— `ev:menu` 窄口消费）：六动作 ⇒ 既有单一实现（零第二份）；`searchFace` 迟绑定（装配序在下行）。 */
 const menuActions = createMenuActions({
   createSession, openDir, openSearch: () => searchFace?.openSearch(),
@@ -401,6 +405,7 @@ async function boot() {
     store.set({ ...patchSettings(store.get(), { configured: configuredFlag(payload.configured) }), locale: initDict(payload) })
     composer.refresh() // 词面到位 ⇒ 输入面板重派生（面板挂载先于词表下发 —— 注册面后到，缺 ⇒ 占位符停留为键名）
     refreshResizerLabel() // 同因（词面到位 ⇒ 拖柄可及名注入 —— en 首启等值零通知窗不达 locale 支，父侧 2026-09-30 裁决 B）
+    refreshSidebarResizerLabel() // 同因（侧栏拖柄 —— fork 2026-12-20）
     refreshPoolCollapseLabel()
     await refreshRail()
     // 重载补启（D9 · 批档 §2.14a）：主进程仍持项目（`cwd` 非空串）⇒ 活跃会话自动接续 —— 复用「点开即续」同路
@@ -467,11 +472,12 @@ const searchFace = attachSearch()
 /** 右栏宽度拖动（D30 · 台账 #742 —— 出档 `renderer/pool-width.mjs`）：装配期一次（读存储 ⇒ 内联 `--pool-w` ⇒ 拖柄接线；先于首绘可及面 —— 引导层在场期完成 ⇒ 零可见跳变）；词面注入两处 = boot 词表置位点 + 帧分派 `locale` 支。 */
 initPoolWidth()
 initPoolCollapse() // 活动池整列折叠（美化形大改批 —— chrome 级直写面，沿宽度拖动同律）
+initSidebarWidth() // 侧栏拖宽（fork 2026-12-20 —— 出档 `renderer/sidebar-width.mjs`；同位：先于首绘可及面）
 
 /** 主题三态（D33 · 台账 #743 —— 出档 `renderer/theme.mjs`）：装配期一次（读存储 ⇒ 归一 ⇒ 写 `data-theme` ⇒ 切片播种
  *  —— 先于首绘可及面，同 `initPoolWidth` 位）；`dataset.theme` 写仍同步不经帧（设置面重绘键 = `SETTINGS_KEYS` 含 `theme`）。 */
 initTitleTips() // title 浮窗接管——先于首绘（否则首帧 title 原生弹旧样式）
-store.set({ theme: initTheme(), accent: initAccent() })
+store.set({ theme: initTheme(), accent: initAccent(), uiFont: initUiFont() }) // `uiFont` = 界面字号切片播种（fork 2026-12-20 —— 出档 `renderer/ui-font.mjs`）
 // 勾选态回读（D36 · 两写作点①装配初值）：报告落地主题 ⇒ 主进程菜单主题▸带勾（拒绝 ∥ ok 假 ⇒ 记错，零静默；菜单侧 fail-open 全零勾）。
 void host?.invoke("theme:state", { theme: store.get().theme })?.then(
   (receipt) => { if (receipt?.ok !== true) console.error(`[renderer] theme:state failed: ${receipt?.reason ?? "unknown"}`) },
@@ -501,6 +507,7 @@ function applyFrame(dirtyKeys) {
   if (dirtyKeys.includes("locale")) {
     document.documentElement.dataset.locale = state.locale
     refreshResizerLabel()
+    refreshSidebarResizerLabel() // 侧栏拖柄可及名随语（fork 2026-12-20）
     refreshPoolCollapseLabel()
     composer.refresh() // 词面重派生（沿拖柄两处先例：boot 词表置位点 + 帧分派 locale 支）
   }

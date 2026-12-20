@@ -94,6 +94,12 @@ npm run quickcheck   （用系统 Edge；9 段全绿 = 可交付）
   `app.mjs` 的 `paintChat` 三处（同尾跳过须「窗内块数 = 已挂块数」且账面窗起点取 `model.hidden`；跟滚后续帧收窗回 150；
   帧体改名 `paintChatFrame`、`paintChat` = 外包 `runPinBatch`）+ `revealBlock`（轮导航跳转出口）；滚动接线两处（`onFollow` 在位；
   `onUnfollow` 只认 `chat-follow` 的近期滚动输入）；`views/chat-text.mjs` `pinReasoning` 一处（写入经 `chat-pin.mjs` `pinFace`）。
+- **第二档的 fork 落点**（2026-12-20 · 观感四项，批测试 `docs/batches/2026-12-20-tier-two-look.test.mjs`）：`index.html` 侧栏槽内的
+  静态拖柄；`mount-sidebar.mjs` `paintSidebar`（只换 `.sidebar-body`，不再清槽）；`views/statusline.mjs`（段表与模型去掉 `context` 段、
+  导入面去掉 `contextSegment`）；`views/settings.mjs` `themeBody`（外观段第三行 + `uiFontNode`）与 `settingsModel` 的 `uiFont` 键；
+  `mount-settings-exits.mjs` 的 `onSetUiFont`；`mount-settings.mjs` `SETTINGS_KEYS` 含 `uiFont`；`app.mjs` 三处装配
+  （`attachContextRing` 在 `attachComposer` 之后、`initSidebarWidth` 在 `initPoolCollapse` 之后、`initUiFont` 并入主题播种行）
+  + `refreshSidebarResizerLabel` 两处；`beauty.css` 里核件输入区字号覆写（运行时注入的核件样式晚于本表，靠多一类压过）。
 - **对话流真正的按轮虚拟化**（屏外轮卸载）未做：原先实测翻旧历史每涨 300 块卡 0.1–0.65 秒，CPU 剖面 32% 在上游
   `views/chat-text.mjs` `pinReasoning`（逐块强制排版——已改按帧批量，见下「推理钉底批」）。改后复测（5057 块会话上滚到顶，
   41 记滚轮 8.9 秒）：>100ms 帧 0、最大 83ms、p95 50ms；上滚途中仍会有几十毫秒的顿挫，按轮卸载要做须连同上游帧账本
@@ -154,3 +160,39 @@ Esc 先清查询。设置树每次重绘整棵重建 ⇒ 搜索框在重建后�
 **探针注意（侧栏）**：有同名项目组（两个 `stock_screener`）——定位会话行用「项目行 `data-project` + 其后会话行 `data-key`」，
 别按标题取第一个；非当前项目的行点击 = 开项目并接续其活跃会话（要切到该行得再点一次）；切换后要等 `activeSession` 落定
 再读数（否则读到的是上一个会话）。
+
+## 对齐 ZCode 4 · 第二档（观感 · 2026-12-20）
+
+四项，批测试 `docs/batches/2026-12-20-tier-two-look.test.mjs`（9 例）。
+
+**项 4 · 工具行去卡片**（`beauty.css` `.block-tool` 族）
+- 卡壳三件（描边 ∕ 底色 ∕ 投影）与圆角全撤。头行 = 弱化色单行（悬停只提亮文字、不出底），工具名稍深；展开结果 = 行下的
+  淡填充圆角块（左缘与头行文字同线，最高 240px 自滚）。ZCode `ToolSummaryRow` 同形：一行文字、行距 12px。
+- 实测对照（同一轮 149 条工具行）：改前是一叠浅灰描边卡，改后是夹在叙述文字之间的安静文字行。
+
+**项 5 · 上下文用量圆环**（新档 `renderer/context-ring.mjs`）
+- 本 fork 原先没有圆环——上下文读数是状态栏的一行文字。现在读数移到输入区控件行右端（附加钮左侧）：28px 幽灵钮 + 14px 圆环
+  （ZCode `ai-elements/context.tsx` `ContextIcon` 同值：半径 10 ∕ 线宽 4 ∕ 底环 25% · 进度弧 70% · 起点在 12 点）。
+- 悬停 ∕ 聚焦出卡：标题 + 「已用 / 上限 (百分比)」+ 进度条 + 缓存命中率（≥ 78% 才出，ZCode 同门）。≥ 80% 环与进度条转警示色。
+- 数据零新 IPC：`usage[会话键]`（核 `ev:usage` 的百分比——**分母是预算上限，可低于模型窗口**）+ `usageTokens[会话键]`；上限由两读数
+  反推（恒与显示的百分比自洽）。读数可越 100：环钳到满，数字照实显示（与核「不封顶」口径一致）。无读数 ⇒ 圆环不出。
+- 不写 `title`（`title-tips.mjs` 会接管成浮窗卡 ⇒ 叠出两张卡）。
+- 状态栏 `context` 段随之退场（`views/statusline.mjs`；`contextSegment` 保留在场以备还原）。
+
+**项 6 · 界面字号**（新档 `renderer/ui-font.mjs` + 外观段数值输入）
+- ZCode 规格同形：12–20px 数值输入、默认 14、回车或失焦提交；只驱动字号变量，图标和布局尺寸不动。
+- 载体 = `documentElement` 的 inline `--fs`（上游样式全走 `font-size: var(--fs)` 单源）；缺省值摘 inline（零覆写）。
+  `beauty.css` 里 53 处写死的文字像素值改成 `calc(var(--fs) ± Npx)`（一次性转换）；18 处字形件（伪元素图形 ∕ 图标钮）保持固定像素。
+- 核件输入区样式（运行时注入 ⇒ 晚于本表）写死的 12 ∕ 11px 靠「多一类」压过（`.ctrl-btn.ctrl-btn` 形）。
+- 坑：提交前须**先把归一后的值写回输入框再调出口**——出口写 store 会同步触发设置面重绘，重绘的草稿保真捕获的是此刻输入框里的值；
+  顺序反了新节点带着越界原值「30」回来。另 `Number("")` 是 0，空串要先拦（否则被钳成下限 12）。
+
+**项 7 · 侧栏可拖宽**（新档 `renderer/sidebar-width.mjs` + 骨架静态拖柄）
+- 数值参照 ZCode `WorkspaceShellLayout`：默认 ∕ 最小 264px，最大 = 窗宽一半（样式 `max-width: 50vw` 钳制；松手后读回实宽落存储）。
+  键盘：拖柄聚焦后 → +16px ∕ ← −16px。
+- 拖柄是侧栏槽内的静态件 ⇒ `paintSidebar` 改为只换内容根 `.sidebar-body`（原 `clear(root)` 会把它清掉）；指针监听挂
+  `document` ∕ `window`（拖动跨重绘不断），按下时指针捕获。
+- 实测：真实鼠标拖 264 → 474（落存储），面板间距保持 4px；拖到超限落到 1280（= 窗宽一半）；拖回 264；折叠态拖柄隐藏。
+
+**探针注意**：开发实例的窗口开在桌面上——探针合成拖动期间，**用户真实的鼠标划过窗口会混进同一次拖动**
+（读到 474 → 1280 的怪值、悬停卡被带走），不是功能问题；要稳定的读数用聚焦触发或直接写内联值驱动。

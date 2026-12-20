@@ -49,8 +49,9 @@ import { modelParamsModalTree } from "./views/settings-sections-modelparams.mjs"
 
 /** 设置 / 向导容器锚（**一容器两树互斥** —— 骨架属性住 `index.html`）。 */
 export const SETTINGS_SLOT = '[data-slot="settings"]'
-/** 重挂触发切片：`settings`（设置族全态）/ `locale`（词表切换重挂）/ `theme`（主题三态 —— 设置面头当前态随动；D33 · 台账 #743）。 */
-export const SETTINGS_KEYS = Object.freeze(["settings", "locale", "theme", "accent"])
+/** 重挂触发切片：`settings`（设置族全态）/ `locale`（词表切换重挂）/ `theme`（主题三态 —— 设置面头当前态随动；D33 · 台账 #743）/
+ *  `accent`（主题色）/ `uiFont`（界面字号 —— fork 2026-12-20：外观伪段数值输入回显钳位后的值）。 */
+export const SETTINGS_KEYS = Object.freeze(["settings", "locale", "theme", "accent", "uiFont"])
 
 /** 段名闭集（**由视图 `SECTIONS` 派生** —— 同源单份，零双抄；失败面段标域；表外 ⇒ `panel`）。
  *  **三端对齐批（KD-75 ①②）**：七 ⇒ 八 —— 增添加弹窗组名 `ADD_MODAL_GROUP`（`providerAdd`——非段名，
