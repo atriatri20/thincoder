@@ -174,15 +174,24 @@ test("⑥ 界面字号接线：外观段数值输入（取值域属性 + 回车 
   assert.match(app, /store\.set\(\{ theme: initTheme\(\), accent: initAccent\(\), uiFont: initUiFont\(\) \}\)/)
   const css = source("thincoder-desktop/renderer/beauty.css")
   // 写死像素的只应是字形件（伪元素图形 ∕ 图标钮）——规格：图标和布局尺寸不随文字大小变。按**规则选择器**判（规则体可跨行）。
-  const glyphSelectors = /^(?:\.msg-collapse-btn|\.header-toggle::before|\.win-btn::before|\.sidebar-toggle|\.sidebar-new::before|\.sidebar-project-row::before|\.sidebar-project-remove|\.sidebar-settings::before|\.session-new::before|\.session-reasoning::before|\.composer #controls-row #send-btn::after|\.settings-icon-btn|\.chat-workhead > button::before|\.sidebar-item-project-icon::before|\.image-preview-btn|\.image-preview-pill \.image-preview-btn|\.msg-action-btn|\.sidebar-item-archive)/
+  // 两种写法都判：`font-size: Npx` 声明与 `font: [字重] Npx/行高` 简写（发版前复核补——首版转换脚本只扫了声明，漏了 11 条简写：
+  // 7 条文字补转、2 条字形件补登记、2 条本已登记；另有 📂 一处被误转，归回字形件）。
+  const glyphSelectors = /^(?:\.msg-collapse-btn|\.header-toggle::before|\.win-btn::before|\.sidebar-toggle|\.sidebar-new::before|\.sidebar-new\.sidebar-open::before|\.sidebar-project-row::before|\.sidebar-project-remove|\.sidebar-settings::before|\.session-new::before|\.session-reasoning::before|\.composer #controls-row #send-btn::after|\.settings-icon-btn|\.chat-workhead > button::before|\.sidebar-item-project-icon::before|\.image-preview-btn|\.image-preview-pill \.image-preview-btn|\.msg-action-btn|\.sidebar-item-archive|\.sidebar-rename > button|\.pool-collapse)/
   const rules = [...css.matchAll(/^([^@\n][^{\n]*)\{([^}]*)\}/gm)]
   const pxRules = rules.filter((match) => /font-size:\s*[0-9.]+px/.test(match[2]))
   assert.ok(pxRules.length >= 15, `字形件规则读到了 ${pxRules.length} 条`)
   for (const match of pxRules) assert.match(match[1].trim(), glyphSelectors, `非字形件仍写死字号：${match[1].trim().slice(0, 70)}`)
   assert.equal(css.split("\n").filter((line) => /font-size:\s*[0-9.]+px/.test(line)).length, pxRules.length, "写死像素的行数 = 字形件规则数（一行一等式）")
-  // 改前 71 处写死像素 − 字形件 18 处 = 53 处转成相对算式（一次性转换脚本 `fs-convert.mjs`）；本批新增 3 条规则（用量卡摘要 +
-  // 核件输入区两条）= 56，另 1 处 `var(--fs)`。
-  assert.equal((css.match(/font-size: calc\(var\(--fs\) [+-] [0-9.]+px\)/g) ?? []).length, 56, "皮肤文字字号走相对基线算式（53 转换 + 3 新增）")
+  const shorthandPx = /font:\s*(?:[1-9]00\s+)?[0-9.]+px\s*\//
+  const shorthandRules = rules.filter((match) => shorthandPx.test(match[2]))
+  assert.ok(shorthandRules.length >= 2, `font 简写的字形件规则读到了 ${shorthandRules.length} 条`)
+  for (const match of shorthandRules) assert.match(match[1].trim(), glyphSelectors, `非字形件的 font 简写仍写死字号：${match[1].trim().slice(0, 70)}`)
+  assert.equal((css.match(new RegExp(shorthandPx.source, "g")) ?? []).length, shorthandRules.length, "写死像素的 font 简写处数 = 字形件规则数")
+  // 文字随基线共 62 处：`font-size` 声明 55（改前 71 处写死 − 字形件 19 = 52 转换，一次性转换脚本 `fs-convert.mjs`；本批新增 3 条
+  // = 用量卡摘要 + 核件输入区两条）+ `font` 简写 7（复核时补转）；另 1 处 `var(--fs)`。
+  assert.equal((css.match(/font-size: calc\(var\(--fs\) [+-] [0-9.]+px\)/g) ?? []).length, 55, "皮肤文字字号（font-size 声明）走相对基线算式（52 转换 + 3 新增）")
+  assert.equal((css.match(/font:\s*(?:[1-9]00\s+)?calc\(var\(--fs\) [+-] [0-9.]+px\)\s*\//g) ?? []).length, 7, "皮肤文字字号（font 简写）走相对基线算式（7 转换）")
+  assert.equal((css.match(/font-size:\s*[0-9.]+px/g) ?? []).length, 19, "写死像素的 font-size 声明共 19 处（全是字形件）")
   assert.equal((css.match(/font-size: var\(--fs\)/g) ?? []).length, 1)
   const composerRule = css.slice(css.indexOf(".composer .ctrl-btn,"), css.indexOf(".composer #reasoning-btn,"))
   assert.match(composerRule, /\.mm-filter\.mm-filter \{ font-size: calc\(var\(--fs\) - 2px\); \}/, "核件输入区 12px 族字号相对基线")

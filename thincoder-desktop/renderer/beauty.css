@@ -582,7 +582,7 @@ body:not(.session-window) .win-btn[data-win="pin"] { display: none; }
 /* 打开项目钮（重点功能升级批 · 2026-10-05）：沿 sidebar-new 胶囊形（同款 flex ∕ 高度 ∕ hover），
  * 字形 = 📂 覆写 "+"；两胶囊并排各半（sidebar-actions gap 6px）；折叠态由 body.sidebar-collapsed
  * 既有 label 隐藏 ∕ 32px 收窄规则自动接管（同 class 面）。 */
-.sidebar-new.sidebar-open::before { content: "📂"; font-size: calc(var(--fs) - 1px); }
+.sidebar-new.sidebar-open::before { content: "📂"; font-size: 13px; }
 .sidebar-new.sidebar-open { flex: 1; }
 .sidebar-new.sidebar-open + .sidebar-new { flex: 1; }
 .sidebar-new:hover { background: var(--hover-bg-strong); }
@@ -1077,7 +1077,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
 }
 .minimap-tip-user {
   margin: 0 0 8px;
-  font: 500 13px/1.5 var(--font);
+  font: 500 calc(var(--fs) - 1px)/1.5 var(--font);
   white-space: pre-line;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1086,7 +1086,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
 }
 .minimap-tip-assistant {
   margin: 0;
-  font: 13px/1.5 var(--font);
+  font: calc(var(--fs) - 1px)/1.5 var(--font);
   color: var(--fg-muted);
   white-space: pre-line;
   display: -webkit-box;
@@ -1162,7 +1162,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
   border-radius: 8px;
   background: transparent;
   color: var(--fg-muted);
-  font: 500 12px/1.6 var(--font);
+  font: 500 calc(var(--fs) - 2px)/1.6 var(--font);
   cursor: pointer;
 }
 .chat-workhead > button::before { content: "▸"; font-size: 10px; }
@@ -1205,7 +1205,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
   border-radius: 999px;
   background: var(--bg-raised);
   color: var(--fg);
-  font: 500 12.5px/1.6 var(--font);
+  font: 500 calc(var(--fs) - 1.5px)/1.6 var(--font);
   white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s, background 0.15s;
@@ -1275,7 +1275,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
   border-radius: 6px;
   background: transparent;
   color: var(--fg);
-  font: 13px/1.6 var(--font);
+  font: calc(var(--fs) - 1px)/1.6 var(--font);
   text-align: left;
   cursor: pointer;
 }
@@ -1291,7 +1291,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
   border-radius: 6px;
   background: var(--bg);
   color: var(--fg);
-  font: 13px/1.6 var(--font);
+  font: calc(var(--fs) - 1px)/1.6 var(--font);
   outline: none;
 }
 .sidebar-rename > button {
@@ -1317,7 +1317,7 @@ select optgroup::before { color: var(--fg-muted); font-weight: 500; }
   border-radius: 8px;
   background: var(--bg-raised);
   color: var(--fg);
-  font: 13px/1.6 var(--font);
+  font: calc(var(--fs) - 1px)/1.6 var(--font);
   outline: none;
 }
 .sidebar-search-input:focus { border-color: color-mix(in srgb, var(--fg) 30%, transparent); }
